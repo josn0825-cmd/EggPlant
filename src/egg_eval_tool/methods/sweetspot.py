@@ -6,6 +6,9 @@ resulting value. In M3 that table comes from cascade re-grading on the replay
 cache; in M1 it comes from fixtures. The search itself is final code.
 
 Targets are upper bounds (spec 5.15): ``{"group_grade", "type": ratio|count, "value"}``.
+Grades without an explicit target are held at their current value (``hold``): their
+implicit upper bound is ``current x (1 + tolerance)``. Metrics that are not grades
+(``NON_GRADE``, e.g. good-element loss) are not held unless targeted explicitly.
 """
 from __future__ import annotations
 
@@ -15,6 +18,9 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+
+NON_GRADE = {"good_loss"}
+SIDE_EFFECT_REL = 0.001  # any grade rising by more than 0.1 % of its current value is a side effect
 
 
 @dataclass
@@ -29,6 +35,7 @@ class SweetSpotResult:
     conflict_pairs: list
     impact: pd.DataFrame         # grade_impact rows
     curves: pd.DataFrame         # tidy rows for plotting
+    targets: list = None         # effective targets (explicit + hold)
 
     def to_row(self, targets: list[dict], checks: list[str]) -> dict:
         return {
@@ -54,8 +61,24 @@ def _intervals(ts: np.ndarray, ok: np.ndarray) -> list[list[float]]:
     return out
 
 
+def effective_targets(wide: pd.DataFrame, targets: list[dict], base_i: int, hold: dict | None) -> list[dict]:
+    explicit = [dict(t, hold=False) for t in targets if (t["group_grade"], t["type"]) in wide.columns]
+    if hold is None or hold.get("enabled", True) is False:
+        return explicit
+    tol = float(hold.get("tolerance", 0.0))
+    pref = hold.get("metric", "ratio")
+    done = {t["group_grade"] for t in explicit}
+    out = list(explicit)
+    for g in sorted({g for g, _ in wide.columns} - NON_GRADE - done):
+        metric = pref if (g, pref) in wide.columns else next(m for gg, m in wide.columns if gg == g)
+        cur = float(wide[(g, metric)].iloc[base_i])
+        out.append({"group_grade": g, "type": metric, "value": cur * (1 + tol), "hold": True})
+    return out
+
+
 def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
-           baseline: dict | None = None) -> SweetSpotResult:
+           baseline: dict | None = None, hold: dict | None = None,
+           side_effect_rel: float = SIDE_EFFECT_REL) -> SweetSpotResult:
     df = tradeoff[tradeoff["scenario_id"] == scenario_id].copy()
     if df.empty:
         raise KeyError(f"unknown scenario {scenario_id!r}")
@@ -64,13 +87,17 @@ def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
     wide = df.pivot_table(index=keys, columns=["grade_code", "metric"], values="value", aggfunc="first")
     wide = wide.sort_index()
     pts = wide.index.to_frame(index=False)
+    base_i = 0
+    if baseline:
+        d = sum((pts[k].to_numpy() - float(baseline.get(k, pts[k].iloc[0]))) ** 2 for k in keys)
+        base_i = int(np.argmin(d))
 
-    tgt = [t for t in targets if (t["group_grade"], t["type"]) in wide.columns]
+    tgt = effective_targets(wide, targets, base_i, hold)
     viol = np.zeros(len(wide))
     sat = {}
     for t in tgt:
         v = wide[(t["group_grade"], t["type"])].to_numpy()
-        excess = np.clip(v - float(t["value"]), 0, None) / max(float(t["value"]), 1e-12)
+        excess = np.clip(v - float(t["value"]), 0, None) / max(float(t["value"]), 1e-9, abs(float(t["value"])) * 1e-6)
         sat[(t["group_grade"], t["type"])] = excess == 0
         viol += excess
     ok = viol == 0
@@ -96,15 +123,13 @@ def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
         best_i = int(np.argmin(viol))
 
     conflicts = []
+    hmap = {(t["group_grade"], t["type"]): t.get("hold", False) for t in tgt}
     for a, b in itertools.combinations(sat.keys(), 2):
         if sat[a].any() and sat[b].any() and not (sat[a] & sat[b]).any():
-            conflicts.append([{"group_grade": a[0], "type": a[1]}, {"group_grade": b[0], "type": b[1]}])
+            conflicts.append([{"group_grade": a[0], "type": a[1], "hold": hmap.get(a, False)},
+                              {"group_grade": b[0], "type": b[1], "hold": hmap.get(b, False)}])
 
     best = {k: float(pts[k].iloc[best_i]) for k in keys}
-    base_i = 0
-    if baseline:
-        d = sum((pts[k].to_numpy() - float(baseline.get(k, pts[k].iloc[0]))) ** 2 for k in keys)
-        base_i = int(np.argmin(d))
     tmap = {(t["group_grade"], t["type"]): float(t["value"]) for t in tgt}
     rows = []
     for (g, metric) in wide.columns:
@@ -112,11 +137,14 @@ def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
         tv = tmap.get((g, metric))
         status = "none" if tv is None else ("met" if new <= tv else "exceeded")
         rel = (new - cur) / abs(cur) if cur else 0.0
-        side = bool(new > cur and ((tv is not None and new > tv) or (tv is None and rel > 0.10)))
+        side = bool(new > cur and (rel > side_effect_rel if cur else new > 0))
         rows.append({"proposal_id": scenario_id, "changed_checks_json": json.dumps(best),
                      "grade_code": g, "metric": metric, "cur_value": cur, "new_value": new, "delta": new - cur,
-                     "target_type": metric if tv is not None else None, "target_value": tv, "status": status,
-                     "side_effect": side})
+                     "target_type": ("hold" if hmap.get((g, metric)) else metric) if tv is not None else None,
+                     "target_value": tv, "status": status, "side_effect": side})
+    tg_grades = {g for g, _ in tmap}
+    rows = [r for r in rows if (r["grade_code"], r["metric"]) in tmap
+            or (r["grade_code"] not in tg_grades and (r["metric"] == "ratio" or r["grade_code"] in NON_GRADE))]
     impact = pd.DataFrame(rows)
     return SweetSpotResult(scenario_id, dims, bool(ok.any()), region, bbox, best, float(viol[best_i]),
-                           conflicts, impact, df)
+                           conflicts, impact, df, tgt)

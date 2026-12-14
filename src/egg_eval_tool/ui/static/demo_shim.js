@@ -28,15 +28,15 @@
     return json({ table: name, source: t.source, total: rows.length, rows: rows.slice(0, limit), columns: t.columns });
   }
 
-  /* Port of egg_eval_tool.methods.sweetspot.search (same rules). */
+  /* Port of egg_eval_tool.methods.sweetspot.search (same rules, incl. hold-current targets). */
+  const NON_GRADE = new Set(["good_loss"]);
   function search(body) {
     const trade = D.tables.tradeoff.rows;
     const scenarios = [...new Set(trade.map((r) => r.scenario_id))].sort();
     const sid = body.scenario_id || scenarios[0];
     const rows = trade.filter((r) => r.scenario_id === sid);
     const dims = rows.some((r) => r.t2 !== null && r.t2 !== undefined) ? 2 : 1;
-    const pts = new Map();
-    const cols = new Set();
+    const pts = new Map(), cols = new Set();
     rows.forEach((r) => {
       const k = dims === 2 ? r.t1 + "|" + r.t2 : String(r.t1);
       if (!pts.has(k)) pts.set(k, { t1: r.t1, t2: dims === 2 ? r.t2 : null, v: {} });
@@ -45,32 +45,31 @@
     });
     const P = [...pts.values()].sort((a, b) => a.t1 - b.t1 || (a.t2 ?? 0) - (b.t2 ?? 0));
     const colList = [...cols].sort();
-    const targets = (body.targets || []).filter((t) => t.value !== "" && t.value !== null && cols.has(t.group_grade + "|" + t.type))
-      .map((t) => ({ group_grade: t.group_grade, type: t.type, value: +t.value }));
-    const viol = P.map(() => 0);
-    const sat = {};
-    targets.forEach((t) => {
-      const k = t.group_grade + "|" + t.type;
-      sat[k] = P.map((p, i) => {
-        const ex = Math.max(0, p.v[k] - t.value) / Math.max(t.value, 1e-12);
-        viol[i] += ex;
-        return ex === 0;
+    const base = 0;
+    const hold = body.hold === undefined ? { tolerance: 0 } : body.hold;
+    const SER = body.side_effect_rel ?? 0.001;
+    const tg = (body.targets || []).filter((t) => t.value !== "" && t.value !== null && cols.has(t.group_grade + "|" + t.type))
+      .map((t) => ({ group_grade: t.group_grade, type: t.type, value: +t.value, hold: false }));
+    if (hold && hold.enabled !== false) {
+      const done = new Set(tg.map((t) => t.group_grade)), pref = hold.metric || "ratio", tol = +(hold.tolerance || 0);
+      [...new Set(colList.map((k) => k.split("|")[0]))].filter((g) => !NON_GRADE.has(g) && !done.has(g)).sort().forEach((g) => {
+        const metric = cols.has(g + "|" + pref) ? pref : colList.find((k) => k.startsWith(g + "|")).split("|")[1];
+        tg.push({ group_grade: g, type: metric, value: P[base].v[g + "|" + metric] * (1 + tol), hold: true });
       });
+    }
+    const viol = P.map(() => 0), sat = {};
+    tg.forEach((t) => {
+      const k = t.group_grade + "|" + t.type, den = Math.max(t.value, 1e-9, Math.abs(t.value) * 1e-6);
+      sat[k] = P.map((p, i) => { const ex = Math.max(0, p.v[k] - t.value) / den; viol[i] += ex; return ex === 0; });
     });
-    const ok = viol.map((v) => v === 0);
+    const ok = viol.map((v) => v === 0), idxOk = ok.map((f, i) => (f ? i : -1)).filter((i) => i >= 0);
     let region = [], bbox = null, bestI = 0;
-    const idxOk = ok.map((f, i) => (f ? i : -1)).filter((i) => i >= 0);
     if (idxOk.length) {
       if (dims === 1) {
         let start = null, prev = null;
-        P.forEach((p, i) => {
-          if (ok[i] && start === null) start = p.t1;
-          if (!ok[i] && start !== null) { region.push([start, prev]); start = null; }
-          prev = p.t1;
-        });
+        P.forEach((p, i) => { if (ok[i] && start === null) start = p.t1; if (!ok[i] && start !== null) { region.push([start, prev]); start = null; } prev = p.t1; });
         if (start !== null) region.push([start, P[P.length - 1].t1]);
-        const widest = region.reduce((a, r) => (r[1] - r[0] > a[1] - a[0] ? r : a), region[0]);
-        const mid = (widest[0] + widest[1]) / 2;
+        const widest = region.reduce((a, r) => (r[1] - r[0] > a[1] - a[0] ? r : a), region[0]), mid = (widest[0] + widest[1]) / 2;
         bestI = idxOk.reduce((a, i) => (Math.abs(P[i].t1 - mid) < Math.abs(P[a].t1 - mid) ? i : a), idxOk[0]);
         bbox = { t1: [region[0][0], region[region.length - 1][1]] };
       } else {
@@ -81,29 +80,27 @@
         const t1s = idxOk.map((i) => P[i].t1), t2s = idxOk.map((i) => P[i].t2);
         bbox = { t1: [Math.min(...t1s), Math.max(...t1s)], t2: [Math.min(...t2s), Math.max(...t2s)] };
       }
-    } else {
-      bestI = viol.reduce((a, v, i) => (v < viol[a] ? i : a), 0);
-    }
+    } else bestI = viol.reduce((a, v, i) => (v < viol[a] ? i : a), 0);
+    const hmap = Object.fromEntries(tg.map((t) => [t.group_grade + "|" + t.type, t.hold]));
     const keys = Object.keys(sat), conflicts = [];
     for (let a = 0; a < keys.length; a++) for (let b = a + 1; b < keys.length; b++) {
       const A = sat[keys[a]], B = sat[keys[b]];
       if (A.some(Boolean) && B.some(Boolean) && !A.some((x, i) => x && B[i])) {
         const [ga, ta] = keys[a].split("|"), [gb, tb] = keys[b].split("|");
-        conflicts.push([{ group_grade: ga, type: ta }, { group_grade: gb, type: tb }]);
+        conflicts.push([{ group_grade: ga, type: ta, hold: hmap[keys[a]] }, { group_grade: gb, type: tb, hold: hmap[keys[b]] }]);
       }
     }
     const best = dims === 2 ? { t1: P[bestI].t1, t2: P[bestI].t2 } : { t1: P[bestI].t1 };
-    const tmap = Object.fromEntries(targets.map((t) => [t.group_grade + "|" + t.type, t.value]));
+    const tmap = Object.fromEntries(tg.map((t) => [t.group_grade + "|" + t.type, t.value]));
+    const tgGrades = new Set(tg.map((t) => t.group_grade));
     const impact = colList.map((k) => {
-      const [g, metric] = k.split("|");
-      const cur = P[0].v[k], nw = P[bestI].v[k], tv = tmap[k];
-      const status = tv === undefined ? "none" : nw <= tv ? "met" : "exceeded";
-      const rel = cur ? (nw - cur) / Math.abs(cur) : 0;
-      return { proposal_id: sid, changed_checks_json: JSON.stringify(best), grade_code: g, metric, cur_value: cur, new_value: nw,
-        delta: nw - cur, target_type: tv === undefined ? null : metric, target_value: tv ?? null, status,
-        side_effect: nw > cur && ((tv !== undefined && nw > tv) || (tv === undefined && rel > 0.1)) };
-    });
-    return json({ source: D.tables.tradeoff.source, scenario_id: sid, dims, feasible: idxOk.length > 0, region, bbox, best,
+      const [g, metric] = k.split("|"), cur = P[base].v[k], nw = P[bestI].v[k], tv = tmap[k];
+      const status = tv === undefined ? "none" : nw <= tv ? "met" : "exceeded", rel = cur ? (nw - cur) / Math.abs(cur) : 0;
+      return { proposal_id: sid, changed_checks_json: JSON.stringify(best), grade_code: g, metric, cur_value: cur, new_value: nw, delta: nw - cur,
+        target_type: tv === undefined ? null : (hmap[k] ? "hold" : metric), target_value: tv ?? null, status,
+        side_effect: nw > cur && (cur ? rel > SER : nw > 0) };
+    }).filter((r) => tmap[r.grade_code + "|" + r.metric] !== undefined || (!tgGrades.has(r.grade_code) && (r.metric === "ratio" || NON_GRADE.has(r.grade_code))));
+    return json({ source: D.tables.tradeoff.source, scenario_id: sid, dims, feasible: idxOk.length > 0, targets: tg, hold, side_effect_rel: SER, region, bbox, best,
       violation_sum: viol[bestI], conflicts, impact, curves: rows,
       checks: [rows[0].check_1, rows[0].check_2].filter((c) => typeof c === "string" && c),
       scenarios, scenario_info: (D.status.fixture || {}).scenarios || {} });

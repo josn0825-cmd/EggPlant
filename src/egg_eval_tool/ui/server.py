@@ -177,9 +177,12 @@ class App:
         sid = body.get("scenario_id") or sorted(trade["scenario_id"].unique())[0]
         targets = [{"group_grade": t["group_grade"], "type": t["type"], "value": float(t["value"])}
                    for t in body.get("targets", []) if t.get("value") not in (None, "")]
-        res = search(trade, sid, targets, baseline=body.get("baseline"))
+        hold = body.get("hold", {"tolerance": 0.0})
+        rel = body.get("side_effect_rel", self.job.config["analysis"].get("sweetspot", {}).get("side_effect_rel", 0.001))
+        res = search(trade, sid, targets, baseline=body.get("baseline"), hold=hold, side_effect_rel=float(rel))
         sub = trade[trade["scenario_id"] == sid]
         return {"source": source, "scenario_id": sid, "dims": res.dims, "feasible": res.feasible,
+                "targets": res.targets, "hold": hold, "side_effect_rel": float(rel),
                 "region": res.region, "bbox": res.bbox, "best": res.best_point,
                 "violation_sum": res.violation_sum, "conflicts": res.conflict_pairs,
                 "impact": df_records(res.impact), "curves": df_records(sub),

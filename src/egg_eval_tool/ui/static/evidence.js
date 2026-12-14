@@ -142,7 +142,8 @@ const EV = (() => {
   function drawCurves(ctx, W, H, r, targets) {
     const L = 46, R = 16, T = 16, B = 30, cols = [TH.teal, TH.coral, TH.violet, TH.amber];
     const tg = targets.filter((t) => r.curves.some((c) => c.grade_code === t.group_grade && c.metric === t.type));
-    const ser = tg.map((t, n) => ({ t, col: cols[n % 4], pts: r.curves.filter((c) => c.grade_code === t.group_grade && c.metric === t.type).sort((p, q) => p.t1 - q.t1).map((c) => ({ t: c.t1, r: c.value / t.value, v: c.value })) }));
+    let ci = 0;
+    const ser = tg.map((t) => ({ t, col: t.hold ? TH.ink3 : cols[ci++ % 4], pts: r.curves.filter((c) => c.grade_code === t.group_grade && c.metric === t.type).sort((p, q) => p.t1 - q.t1).map((c) => ({ t: c.t1, r: c.value / t.value, v: c.value })) }));
     if (!ser.length) return null;
     const ts = ser[0].pts.map((p) => p.t), ymax = Math.max(1.3, ...ser.flatMap((s) => s.pts.map((p) => p.r))) * 1.05;
     const x = sc(Math.min(...ts), Math.max(...ts), L, W - R), y = sc(0, ymax, H - B, T);
@@ -151,7 +152,8 @@ const EV = (() => {
     axisY(ctx, W, L, R, y, 0, ymax, 5); axisX(ctx, x, Math.min(...ts), Math.max(...ts), H - 8);
     ctx.setLineDash([5, 5]); ctx.strokeStyle = TH.amberHi; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(L, y(1)); ctx.lineTo(W - R, y(1)); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = TH.amberHi; ctx.font = TH.fontB; ctx.textAlign = "right"; ctx.fillText("목표", W - R, y(1) - 8);
-    ser.forEach((s) => { ctx.beginPath(); s.pts.forEach((p, n) => (n ? ctx.lineTo(x(p.t), y(p.r)) : ctx.moveTo(x(p.t), y(p.r)))); ctx.strokeStyle = s.col; ctx.lineWidth = 2.5; ctx.stroke(); });
+    ser.forEach((s) => { ctx.beginPath(); s.pts.forEach((p, n) => (n ? ctx.lineTo(x(p.t), y(p.r)) : ctx.moveTo(x(p.t), y(p.r))));
+      ctx.strokeStyle = s.col; ctx.lineWidth = s.t.hold ? 1.2 : 2.5; ctx.setLineDash(s.t.hold ? [3, 3] : []); ctx.stroke(); ctx.setLineDash([]); });
     if (r.best && r.best.t1 != null) {
       const bx = x(r.best.t1); ctx.strokeStyle = TH.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(bx, T); ctx.lineTo(bx, H - B); ctx.stroke();
       ctx.fillStyle = TH.ink; ctx.textAlign = "left"; ctx.fillText(r.feasible ? "권장점" : "최소 위반", bx + 8, T + 14);
@@ -269,7 +271,7 @@ const EV = (() => {
     async function loadScenario(it) {
       if (it._loading) return; it._loading = true;
       try {
-        const r = await api.post("/api/sweetspot", { scenario_id: it.id, targets });
+        const r = await api.post("/api/sweetspot", { scenario_id: it.id, targets, hold: { tolerance: 0 } });
         SCN.set(it.key, r);
         const el = [...active.values()].find((e) => e._idx === items.indexOf(it)); if (el) fill(el, el._idx);
       } finally { it._loading = false; }
@@ -293,7 +295,7 @@ const EV = (() => {
       const ctx = off.getContext("2d"); ctx.scale(dpr, dpr);
       let geo = null;
       if (it.kind === "f") geo = job.j === 0 ? drawHist(ctx, job.W, job.H, M, it.i) : drawTrend(ctx, job.W, job.H, M, it.i);
-      else { const r = SCN.get(it.key); if (!r) return null; geo = r.dims === 1 ? drawCurves(ctx, job.W, job.H, r, targets) : drawHeat(ctx, job.W, job.H, r, targets); }
+      else { const r = SCN.get(it.key); if (!r) return null; geo = r.dims === 1 ? drawCurves(ctx, job.W, job.H, r, r.targets || targets) : drawHeat(ctx, job.W, job.H, r, r.targets || targets); }
       IMG.set(job.k, { img: off, geo }, off.width * off.height * 4);
       S.draws++;
       return { img: off, geo };

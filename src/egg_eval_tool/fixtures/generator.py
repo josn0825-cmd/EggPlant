@@ -204,48 +204,58 @@ def _targets(job: Job) -> list[dict]:
     return [{"group_grade": x["group_grade"], "type": x["type"], "value": float(x["value"])} for x in t[:2]]
 
 
+PER_EGG = 400.0  # fixture only: elements per egg used to express a ratio as a per-egg count
+
+
 def _tradeoff(cases: pd.DataFrame, targets: list[dict], m: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Designed trade-off grids. Every grade carries both metrics (ratio and per-egg count)."""
     ta, tb = targets
-    other = next((g for g in m["group_grade"].unique() if g not in (ta["group_grade"], tb["group_grade"])), "g0099")
+    others = [g for g in sorted(m["group_grade"].unique()) if g not in (ta["group_grade"], tb["group_grade"])][:3]
     cand = cases[(cases["group_grade"] == ta["group_grade"]) & cases["case_type"].isin(["case3", "case1"])]
     cand = cand.sort_values("score", ascending=False)["check_code"].tolist()
     pool = cand + [c for c in m.sort_values("score", ascending=False)["check_code"].unique() if c not in cand]
     c1 = pool[0]
     c2 = pool[1] if len(pool) > 1 else pool[0]
-    rows = []
-    scen = {}
+    rows, scen = [], {}
 
     def sig(x, x0, w):
         return 1 / (1 + np.exp(-(x - x0) / w))
 
-    def add(sid, check1, t1, check2, t2, vals):
-        for (grade, metric), v in vals.items():
-            rows.append({"scenario_id": sid, "check_1": check1, "t1": float(t1), "check_2": check2,
-                         "t2": float(t2) if t2 is not None else np.nan, "grade_code": grade, "metric": metric,
-                         "value": float(v)})
+    def as_ratio(t, v):  # target value expressed as a ratio
+        return v if t["type"] == "ratio" else v / PER_EGG
 
+    def add(sid, check1, t1, check2, t2, ratios: dict, loss: float):
+        for grade, r in ratios.items():
+            for metric, v in (("ratio", r), ("count", r * PER_EGG)):
+                rows.append({"scenario_id": sid, "check_1": check1, "t1": float(t1), "check_2": check2,
+                             "t2": float(t2) if t2 is not None else np.nan, "grade_code": grade, "metric": metric,
+                             "value": float(v)})
+        rows.append({"scenario_id": sid, "check_1": check1, "t1": float(t1), "check_2": check2,
+                     "t2": float(t2) if t2 is not None else np.nan, "grade_code": "good_loss", "metric": "ratio",
+                     "value": float(loss)})
+
+    ra, rb = as_ratio(ta, ta["value"]), as_ratio(tb, tb["value"])
     ts = np.linspace(0, 1, 41)  # normalised threshold position (0 = current limit)
-    for sid, b_scale, b_growth, title in (("S1_feasible", 0.6, 0.9, "single check, feasible band"),
-                                          ("S2_conflict", 0.9, 0.9, "single check, conflicting targets")):
+    for sid, b_scale, b_growth, o_growth, title in (
+            ("S1_feasible", 0.6, 0.9, (-0.15, 0.0, -0.05), "single check, feasible band"),
+            ("S2_conflict", 0.9, 0.9, (0.35, 0.0, 0.1), "single check, conflicting targets")):
         check = c1 if sid == "S1_feasible" else c2
         for t in ts:
-            s = sig(t, 0.5, 0.12)
-            add(sid, check, t, None, None, {
-                (ta["group_grade"], ta["type"]): ta["value"] * 1.4 * (1 - 0.7 * s),
-                (tb["group_grade"], tb["type"]): tb["value"] * b_scale * (1 + b_growth * s),
-                (other, "ratio"): 0.004 * (1 + 0.3 * s),
-                ("good_loss", "ratio"): 0.002 + 0.02 * s,
-            })
+            s_ = sig(t, 0.5, 0.12)
+            ratios = {ta["group_grade"]: ra * 1.4 * (1 - 0.7 * s_), tb["group_grade"]: rb * b_scale * (1 + b_growth * s_)}
+            for g, gr in zip(others, o_growth):
+                ratios[g] = 0.004 * (1 + gr * s_)
+            add(sid, check, t, None, None, ratios, 0.002 + 0.02 * s_)
         scen[sid] = {"title": title, "checks": [check], "dims": 1}
     t2s = np.linspace(0, 1, 21)
     for t in t2s:
         for u in t2s:
             s1, s2 = sig(t, 0.5, 0.15), sig(u, 0.5, 0.15)
-            add("S3_two_checks", c1, t, c2, u, {
-                (ta["group_grade"], ta["type"]): ta["value"] * 1.5 * (1 - 0.45 * s1 - 0.35 * s2),
-                (tb["group_grade"], tb["type"]): tb["value"] * 0.65 * (1 + 0.6 * s1 + 0.25 * s2),
-                ("good_loss", "ratio"): 0.002 + 0.012 * s1 + 0.01 * s2,
-            })
+            ratios = {ta["group_grade"]: ra * 1.5 * (1 - 0.45 * s1 - 0.35 * s2),
+                      tb["group_grade"]: rb * 0.65 * (1 + 0.6 * s1 + 0.25 * s2)}
+            for g in others[:2]:
+                ratios[g] = 0.004 * (1 - 0.1 * s1)
+            add("S3_two_checks", c1, t, c2, u, ratios, 0.002 + 0.012 * s1 + 0.01 * s2)
     scen["S3_two_checks"] = {"title": "two checks, 2-D region", "checks": [c1, c2], "dims": 2}
     return pd.DataFrame(rows), scen
 
@@ -326,7 +336,7 @@ def generate_fixtures(config_path: str | Path | None = None, out: str | Path | N
     tradeoff, scenarios = _tradeoff(cases, targets, m)
     sweet_rows, impacts = [], []
     for sid, info in scenarios.items():
-        res = search(tradeoff, sid, targets)
+        res = search(tradeoff, sid, targets, hold={"tolerance": 0.0})
         sweet_rows.append(res.to_row(targets, info["checks"]))
         impacts.append(res.impact)
     sweet = pd.DataFrame(sweet_rows)

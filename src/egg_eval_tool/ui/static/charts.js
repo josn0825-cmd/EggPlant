@@ -166,7 +166,8 @@ function curves1D(el, res, targets) {
   const cols = [C.teal, C.coral, C.violet, C.amber];
   const tg = targets.filter((t) => res.curves.some((c) => c.grade_code === t.group_grade && c.metric === t.type));
   if (!tg.length) { el.innerHTML = `<div class="empty">목표를 입력하세요</div>`; return; }
-  const series = tg.map((t, i) => ({ t, color: cols[i % cols.length],
+  let ci = 0;
+  const series = tg.map((t) => ({ t, color: t.hold ? C.ink3 : cols[ci++ % cols.length],
     pts: res.curves.filter((c) => c.grade_code === t.group_grade && c.metric === t.type).sort((a, b) => a.t1 - b.t1).map((c) => ({ t: c.t1, r: c.value / t.value, v: c.value })) }));
   const ts = series[0].pts.map((p) => p.t);
   const ymax = Math.max(1.3, ...series.flatMap((s) => s.pts.map((p) => p.r))) * 1.05;
@@ -176,7 +177,7 @@ function curves1D(el, res, targets) {
   niceTicks(0, ymax, 5).forEach((t) => { s += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="${C.grid}"/><text x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t, 2)}</text>`; });
   niceTicks(Math.min(...ts), Math.max(...ts), 6).forEach((t) => { s += `<text x="${x(t)}" y="${H - 8}" text-anchor="middle">${fmt(t, 2)}</text>`; });
   s += `<line x1="${L}" x2="${W - R}" y1="${y(1)}" y2="${y(1)}" stroke="${C.amberHi}" stroke-dasharray="5 5" stroke-width="1.5"/><text class="lab" x="${W - R}" y="${y(1) - 8}" text-anchor="end" style="fill:${C.amberHi}">목표</text>`;
-  series.forEach((sr) => { s += `<path d="${sr.pts.map((p, i) => `${i ? "L" : "M"}${x(p.t)},${y(p.r)}`).join("")}" fill="none" stroke="${sr.color}" stroke-width="2.5" stroke-linejoin="round"/>`; });
+  series.forEach((sr) => { s += `<path d="${sr.pts.map((p, i) => `${i ? "L" : "M"}${x(p.t)},${y(p.r)}`).join("")}" fill="none" stroke="${sr.color}" stroke-width="${sr.t.hold ? 1.2 : 2.5}" ${sr.t.hold ? 'stroke-dasharray="3 3" stroke-opacity=".7"' : ""} stroke-linejoin="round"/>`; });
   if (res.best && res.best.t1 != null) {
     const bx = x(res.best.t1);
     s += `<line x1="${bx}" x2="${bx}" y1="${T}" y2="${H - B}" stroke="${C.ink}" stroke-width="1.5"/>`;
@@ -187,7 +188,9 @@ function curves1D(el, res, targets) {
     const rows = series.map((sr) => { const p = sr.pts.find((q) => q.t === t); return `${esc(sr.t.group_grade)} ${fmt(p.v, 4)} (${fmt(p.r * 100, 0)}%)`; });
     s += `<rect x="${x(t) - 5}" y="${T}" width="10" height="${H - B - T}" fill="transparent"${tip(`기준선 ${fmt(t, 3)}<br>${rows.join("<br>")}`)}/>`;
   });
-  el.innerHTML = legend(series.map((sr) => ({ label: `${sr.t.group_grade} ÷ 목표`, color: sr.color, line: true })).concat([{ label: "달성 구간", color: C.tealRamp[2] }])) + s + "</svg>";
+  const nh = series.filter((sr) => sr.t.hold).length;
+  el.innerHTML = legend(series.filter((sr) => !sr.t.hold).map((sr) => ({ label: `${sr.t.group_grade} ÷ 목표`, color: sr.color, line: true }))
+    .concat(nh ? [{ label: `현상 유지 ${nh}개 등급 ÷ 현행`, color: C.ink3, line: true }] : []).concat([{ label: "달성 구간", color: C.tealRamp[2] }])) + s + "</svg>";
 }
 
 /* sweet spot 2-D feasibility map */
