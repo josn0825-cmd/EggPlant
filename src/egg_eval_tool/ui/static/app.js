@@ -15,14 +15,7 @@ const TITLES = { overview: "대시보드", run: "실행", ranking: "중요도 �
 const STATE = { running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패", idle: "대기" };
 const CASE = { case1: ["판정항목", "c1"], case2: ["타 등급 판정", "c2"], case3: ["신규 후보", "c3"], case1_weak: ["재검토", "cw"] };
 let STATUS = null, TIMER = null, SRC = "";
-const SKINS = [["report", "Report"], ["executive", "Executive"], ["enterprise", "Enterprise"], ["graphite", "Graphite"], ["midnight", "Midnight"]];
-function getSkin() { try { return localStorage.getItem("egg-skin-v2") || "report"; } catch (e) { return "report"; } }
-function applySkin(k) {
-  document.documentElement.dataset.skin = k;
-  try { localStorage.setItem("egg-skin-v2", k); } catch (e) { /* storage unavailable */ }
-  refreshTheme();
-}
-applySkin(getSkin());
+
 
 function caseTag(c) { const v = CASE[c]; return v ? `<span class="tag ${v[1]}">${v[0]}</span>` : ""; }
 function dirTag(theta) { return theta < 0 ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>`; }
@@ -365,13 +358,6 @@ async function route() {
   try { await V[key](param ? decodeURIComponent(param) : undefined); } catch (e) { view(`<div class="card"><div class="bad-t">${esc(e.message)}</div></div>`); }
 }
 addEventListener("hashchange", route);
-(function skinPicker() {
-  const sel = document.createElement("select");
-  sel.id = "skin"; sel.title = "테마";
-  sel.innerHTML = SKINS.map(([k, n]) => `<option value="${k}" ${k === getSkin() ? "selected" : ""}>${n}</option>`).join("");
-  sel.onchange = () => { applySkin(sel.value); route(); };
-  $(".top").appendChild(sel);
-})();
 addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
 refreshHeader().then(route);
 setInterval(refreshHeader, 4000);
