@@ -139,6 +139,8 @@ const EV = (() => {
     return { type: "trend", pts: P.map((p, n) => ({ ...p, px: x(n) })) };
   }
 
+  const COPY_BTN = `<button class="evcopy" type="button" title="클립보드에 복사 (이미지 + 텍스트)" aria-label="클립보드에 복사"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg><svg class="okic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>`;
+
   function drawCurves(ctx, W, H, r, targets) {
     const L = 46, R = 16, T = 16, B = 30, cols = [TH.teal, TH.coral, TH.violet, TH.amber];
     const tg = targets.filter((t) => r.curves.some((c) => c.grade_code === t.group_grade && c.metric === t.type));
@@ -226,19 +228,95 @@ const EV = (() => {
 
     const at = (yy) => { let lo = 0, hi = tops.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tops[m] <= yy) lo = m; else hi = m - 1; } return lo; };
 
+    /* ---- copy a card to the clipboard: PNG of the card (as shown) + plain-text summary ---- */
+    function cardText(n) {
+      const it = items[n];
+      if (it.kind === "f") {
+        const m = it.m;
+        return [`${m.group_grade} × ${m.check_code}`, `CASE ${m.case_type || "-"} · ${m.theta_shrunk < 0 ? "낮음 ▼" : "높음 ▲"}`,
+          `효과 δ ${fmt(m.theta_shrunk, 3)} · score A ${fmt(m.score, 3)} · lfsr ${fmt(m.lfsr, 3)} · 안정성 π ${fmt(m.pi_stability, 3)}`].join("\n");
+      }
+      const r = SCN.get(it.key), u = (x, v) => x.metric === "ratio" ? fmt(v * 100, 3) + "%" : fmt(v, 2) + "개";
+      const lines = [`기준 시나리오 ${it.checks.join(" + ")}`, r ? (r.feasible ? "모든 목표 달성 가능" : "동시 달성 불가") : ""];
+      if (r) {
+        if (r.good) lines.push(`${r.good.grade_code} ${fmt(r.good.cur * 100, 2)}% → ${fmt(r.good.new * 100, 2)}%`);
+        lines.push("등급\t현행\t변경 후\t목표\t상태");
+        r.impact.filter((x) => x.target_type && x.target_type !== "hold" || x.side_effect || x.status === "exceeded")
+          .forEach((x) => lines.push([x.grade_code === "good_loss" ? "정상 손실" : x.grade_code, u(x, x.cur_value), u(x, x.new_value),
+            x.target_value == null ? "-" : "≤ " + u(x, x.target_value), (x.status === "met" ? "달성" : x.status === "exceeded" ? "초과" : "") + (x.side_effect ? " 부작용" : "")].join("\t")));
+      }
+      return lines.filter(Boolean).join("\n");
+    }
+    function snapshot(el) {
+      const n = el._idx, box = el.getBoundingClientRect(), S2 = 2;
+      const c = document.createElement("canvas"); c.width = Math.round(box.width * S2); c.height = Math.round(box.height * S2);
+      const g = c.getContext("2d"); g.scale(S2, S2);
+      const rr = (x, y, w, h, r) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); };
+      const vis = (cs) => cs.display !== "none" && cs.visibility !== "hidden" && +cs.opacity > 0.05;
+      const walk = (node) => {
+        if (node.nodeType === 1) {
+          if (node.classList.contains("evcopy")) return;
+          const cs = getComputedStyle(node); if (!vis(cs)) return;
+          const b = node.getBoundingClientRect(), x = b.left - box.left, y = b.top - box.top;
+          if (b.width && b.height) {
+            const bg = cs.backgroundColor, rad = parseFloat(cs.borderTopLeftRadius) || 0;
+            if (bg && !/rgba\(.*,\s*0\)$/.test(bg) && bg !== "transparent") { g.fillStyle = bg; rr(x, y, b.width, b.height, rad); g.fill(); }
+            const bw = parseFloat(cs.borderTopWidth) || 0;
+            if (bw && cs.borderTopStyle !== "none" && parseFloat(cs.borderLeftWidth) === bw) { g.strokeStyle = cs.borderTopColor; g.lineWidth = bw; rr(x + bw / 2, y + bw / 2, b.width - bw, b.height - bw, rad); g.stroke(); }
+            else if ((parseFloat(cs.borderBottomWidth) || 0) && cs.borderBottomStyle !== "none") { g.strokeStyle = cs.borderBottomColor; g.lineWidth = parseFloat(cs.borderBottomWidth); g.beginPath(); g.moveTo(x, y + b.height - 0.5); g.lineTo(x + b.width, y + b.height - 0.5); g.stroke(); }
+          }
+          if (node.tagName === "CANVAS") {
+            const j = el._cv.indexOf(node);
+            let src = node;
+            if (j >= 0 && !node._geo) { const res = render({ n, j, W: node._W, H: node._H, k: keyOf(n, j, node) }); if (res) src = res.img; }
+            g.drawImage(src, x, y, b.width, b.height); return;
+          }
+          node.childNodes.forEach(walk);
+        } else if (node.nodeType === 3 && node.nodeValue.trim()) {
+          const pe = node.parentElement, cs = getComputedStyle(pe), rg = document.createRange(); rg.selectNodeContents(node);
+          const rs = rg.getClientRects(); if (!rs.length) return;
+          g.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; g.fillStyle = cs.color; g.textBaseline = "middle"; g.textAlign = "left";
+          const t = node.nodeValue.replace(/\s+/g, " ").trim(), r0 = rs[0];
+          g.fillText(t, r0.left - box.left, r0.top - box.top + r0.height / 2, Math.max(...[...rs].map((r) => r.right)) - r0.left + 2);
+        }
+      };
+      walk(el);
+      return c;
+    }
+    async function copyCard(el) {
+      const btn = el._copy, n = el._idx, txt = cardText(n);
+      const done = (label, ok = true) => { btn.classList.add(ok ? "ok" : "bad"); btn.dataset.l = label; setTimeout(() => { btn.classList.remove("ok", "bad"); delete btn.dataset.l; }, 1600); };
+      let png;
+      try { await document.fonts.ready; png = new Promise((res) => snapshot(el).toBlob(res, "image/png")); } catch (e) { png = null; }
+      try {
+        if (!png || !window.ClipboardItem || !navigator.clipboard || !navigator.clipboard.write) throw new Error("no image clipboard");
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": png, "text/plain": new Blob([txt], { type: "text/plain" }) })]);
+        return done("이미지 복사됨");
+      } catch (e) { /* fall through */ }
+      try { await navigator.clipboard.writeText(txt); return done("텍스트 복사됨"); } catch (e) { /* fall through */ }
+      try {  // last resort: legacy copy of the text, then offer the PNG as a file
+        const ta = document.createElement("textarea"); ta.value = txt; ta.style.cssText = "position:fixed;left:-9999px"; document.body.appendChild(ta); ta.select();
+        const ok = document.execCommand("copy"); ta.remove(); if (ok) return done("텍스트 복사됨");
+      } catch (e) { /* ignore */ }
+      if (png) { const blob = await png, a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = (items[n].key || "evidence").replace(/[^\w.-]+/g, "_") + ".png"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); return done("PNG 저장"); }
+      done("복사 실패", false);
+    }
+
     /* card skeletons with cached refs */
     function makeCard(kind) {
       const el = document.createElement("section");
       el.className = "card ev vcard " + (kind === "f" ? "evf" : "evs");
       el.innerHTML = kind === "f"
-        ? `<div class="ev-h"><h3></h3><span class="tags"></span></div><div class="stats">${"<div class=\"stat\"><div class=\"k\"></div><div class=\"v\"></div></div>".repeat(4)}</div>
+        ? `<div class="ev-h"><h3></h3><span class="tags"></span>${COPY_BTN}</div><div class="stats">${"<div class=\"stat\"><div class=\"k\"></div><div class=\"v\"></div></div>".repeat(4)}</div>
            <div class="ev-2"><div><div class="ev-t">분포</div><canvas class="cv" data-tip=""></canvas>${legend([{ label: "정상", color: TH.teal, line: true }, { label: "등급", color: TH.coral, line: true }, { label: "마지널", color: TH.amberHi }])}</div>
            <div><div class="ev-t">주별 효과</div><canvas class="cv" data-tip=""></canvas></div></div>`
-        : `<div class="ev-h"><h3></h3><span class="tags"></span></div><div class="verdict"><i></i><span></span></div><canvas class="cv big" data-tip=""></canvas><div class="tbl"></div>`;
+        : `<div class="ev-h"><h3></h3><span class="tags"></span>${COPY_BTN}</div><div class="verdict"><i></i><span></span></div><canvas class="cv big" data-tip=""></canvas><div class="tbl"></div>`;
       el._kind = kind; el._h3 = el.querySelector("h3"); el._tags = el.querySelector(".tags");
       el._k = [...el.querySelectorAll(".stat .k")]; el._v = [...el.querySelectorAll(".stat .v")];
       el._cv = [...el.querySelectorAll("canvas")]; el._ver = el.querySelector(".verdict"); el._tbl = el.querySelector(".tbl");
       el._cv.forEach((cv) => { cv._ctx = cv.getContext("2d"); cv.addEventListener("mousemove", hover); });
+      el._copy = el.querySelector(".evcopy");
+      el._copy.addEventListener("click", (e) => { e.stopPropagation(); copyCard(el); });
       vin.appendChild(el); S.created++;
       return el;
     }
@@ -264,7 +342,7 @@ const EV = (() => {
         el._ver.className = "verdict " + (r ? (r.feasible ? "ok" : "no") : "");
         el._ver.firstElementChild.textContent = r ? (r.feasible ? "✓" : "✕") : "…";
         el._ver.lastElementChild.textContent = r ? (r.feasible ? "모든 목표 달성 가능" : "동시 달성 불가") : "";
-        el._tbl.innerHTML = r ? (r._tbl || (r._tbl = impactTable(r.impact))) : "";
+        el._tbl.innerHTML = r ? (r._tbl || (r._tbl = impactTable(r.impact.filter((x) => (x.target_type && x.target_type !== "hold") || x.side_effect || x.status === "exceeded")))) : "";
         if (!r) loadScenario(it);
       }
       el._cv.forEach((cv, j) => paint(cv, n, j));
