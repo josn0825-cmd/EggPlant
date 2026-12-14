@@ -32,7 +32,14 @@
   const NON_GRADE = new Set(["good_loss"]);
   /* demo only: target sets live in this browser (localStorage may be unavailable -> memory) */
   let memSets = [];
-  const loadSets = () => { try { return JSON.parse(localStorage.getItem("egg-target-sets") || "[]"); } catch (e) { return memSets; } };
+  const seedSets = () => {  // two example presets so the demo shows the list
+    const t = (D.overview.targets || []).filter((x) => x.group_grade !== D.overview.good_grade);
+    const tight = t.map((x) => ({ ...x, value: +(x.value * 0.85).toPrecision(4) }));
+    return [{ name: "품질 우선", targets: tight, tolerance: 0.001, objective: "max_good", saved_at: 0 },
+            { name: "손실 최소", targets: t.slice(0, 1).concat([{ group_grade: "good_loss", type: "ratio", value: 0.004 }]), tolerance: 0.005, objective: "max_good", saved_at: 0 }];
+  };
+  memSets = seedSets();
+  const loadSets = () => { try { const v = localStorage.getItem("egg-target-sets"); return v === null ? memSets : JSON.parse(v); } catch (e) { return memSets; } };
   const saveSets = (v) => { memSets = v; try { localStorage.setItem("egg-target-sets", JSON.stringify(v)); } catch (e) { /* memory only */ } };
   Object.values(D.tables).forEach((t) => {  // columnar tables -> rows
     if (!t.cols) return;
