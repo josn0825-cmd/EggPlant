@@ -4,39 +4,41 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>egg_eval_tool</title>
-<meta name="claude:search" content="달걀 평가 데이터 분석 도구의 웹 화면 데모입니다. 합성 데이터로 등급별 중요 평가 항목 랭킹, CASE 분류, 판정 기여율, 합격 기준 제안, 목표치 기반 스윗스팟 탐색을 살펴볼 수 있습니다. 왼쪽 메뉴와 표, 막대·분포·히트맵 차트로 구성된 분석 대시보드 형태입니다.">
+<meta name="claude:search" content="달걀 평가 데이터 분석 도구의 다크 테마 분석 콘솔입니다. 합성 데이터로 등급별 중요 평가 항목 랭킹, 신호 맵, CASE 분류, 판정 기여율, 합격 기준 제안, 목표치 기반 스윗스팟 탐색을 살펴봅니다. 왼쪽 메뉴와 KPI 카드, 히트맵·막대·분포 차트로 구성된 대시보드입니다.">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header>
-  <h1>달걀 평가 분석</h1>
-  <span class="job" id="hdr-job"></span>
-  <span class="chip" id="hdr-state"><span class="dot"></span><span>-</span></span>
-  <span class="spacer"></span>
-  <span class="badge" id="hdr-source"></span>
-  <span class="job" id="hdr-version"></span>
-</header>
-<div class="layout">
-  <nav id="nav">
-    <div class="group">실행</div>
-    <a href="#overview">개요</a>
-    <a href="#run">실행 제어</a>
-    <a href="#config">설정</a>
-    <div class="group">결과</div>
-    <a href="#ranking">중요도 랭킹</a>
-    <a href="#grade">등급별 분석</a>
-    <a href="#cases">CASE 분류</a>
-    <a href="#firstfail">판정 기여율</a>
-    <div class="group">기준</div>
-    <a href="#proposals">기준 제안</a>
-    <a href="#sweetspot">스윗스팟</a>
-    <div class="group">공유·관리</div>
-    <a href="#evidence">근거 패키지</a>
-    <a href="#storage">저장소</a>
-  </nav>
-  <main id="view"></main>
+<div class="shell">
+  <aside>
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4fe0cb"/><stop offset="1" stop-color="#8a78f0"/></linearGradient></defs><path d="M16 3c6 0 10 8.5 10 15a10 10 0 0 1-20 0C6 11.5 10 3 16 3z" fill="url(#bg)"/><path d="M11 19.5l3.2-3.4 2.6 2.4 4.4-5" fill="none" stroke="#0b0d12" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><b>Egg Eval</b><span id="ver">v0.1 · M1</span></div>
+    </div>
+    <nav id="nav">
+      <a href="#overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>대시보드</a>
+      <a href="#run"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l5.5 3.5-5.5 3.5z" fill="currentColor"/></svg>실행</a>
+      <div class="navsec">분석</div>
+      <a href="#ranking"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h11M4 18h6"/></svg>중요도 랭킹</a>
+      <a href="#grade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg>등급별</a>
+      <a href="#cases"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7" cy="7" r="3.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><path d="M7 13.5l3.5 7h-7z"/><circle cx="17" cy="17" r="3.5"/></svg>CASE</a>
+      <a href="#firstfail"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg>판정 기여</a>
+      <div class="navsec">기준</div>
+      <a href="#proposals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>기준 제안</a>
+      <a href="#sweetspot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>스윗스팟</a>
+      <div class="navsec">공유 · 관리</div>
+      <a href="#evidence"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7.5L12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5l9 4.5 9-4.5M12 12v9"/></svg>근거 패키지</a>
+      <a href="#storage"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>저장소</a>
+      <a href="#config"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>설정</a>
+    </nav>
+    <div class="foot" id="foot"></div>
+  </aside>
+  <div>
+    <div class="top"><h1 id="title">대시보드</h1><span class="sp"></span><span id="src"></span><span class="pill" id="state"><i></i><span>-</span></span></div>
+    <main id="view"></main>
+  </div>
 </div>
-<div class="drawer" id="drawer"><button class="close" onclick="closeDrawer()">닫기</button><div id="drawer-body"></div></div>
+<div class="scrim" id="scrim" onclick="closeDrawer()"></div>
+<div class="drawer" id="drawer"><button class="btn x" onclick="closeDrawer()">닫기</button><div id="drawer-body"></div></div>
 <div id="tooltip"></div>
 <script src="/static/charts.js"></script>
 <script src="/static/app.js"></script>

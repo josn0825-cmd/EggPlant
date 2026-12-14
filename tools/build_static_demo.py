@@ -11,6 +11,7 @@ changes to refresh the demo. The data is synthetic; never build it from real dat
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import json
 import shutil
@@ -82,6 +83,9 @@ def build(out: Path, profile: str) -> Path:
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     css = (STATIC / "style.css").read_text(encoding="utf-8")
     js = {n: (STATIC / n).read_text(encoding="utf-8") for n in ("charts.js", "demo_shim.js", "app.js")}
+    for font in ("PretendardVariable.woff2", "GeistMono-Variable.woff2"):
+        b64 = base64.b64encode((STATIC / "fonts" / font).read_bytes()).decode()
+        css = css.replace(f'url("/static/fonts/{font}")', f'url("data:font/woff2;base64,{b64}")')
     html = html.replace('<link rel="stylesheet" href="/static/style.css">', f"<style>\n{css}\n</style>")
     html = html.replace("<title>egg_eval_tool</title>", "<title>달걀 평가 분석 UI 데모</title>")
     scripts = (f"<script>window.DEMO_DATA = {blob};</script>\n"

@@ -32,6 +32,7 @@ from ..methods.sweetspot import search
 from ..state.store import FileStateStore
 
 STATIC = Path(__file__).parent / "static"
+mimetypes.add_type("font/woff2", ".woff2")
 
 
 def _clean(v):

@@ -1,356 +1,362 @@
-/* egg_eval_tool local UI. Views depend only on section-6 result tables (fixture or real). */
+/* egg_eval_tool console. Views depend only on section-6 result tables (fixture or real). */
 "use strict";
 
-const $ = (sel, root = document) => root.querySelector(sel);
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const api = {
-  async get(path) { const r = await fetch(path); const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j; },
-  async post(path, body) {
-    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  async get(p) { const r = await fetch(p); const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j; },
+  async post(p, b) {
+    const r = await fetch(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) });
     const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j;
   },
 };
-const STATE_LABEL = { running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패" };
-const CASE_LABEL = { case1: "CASE1 판정항목", case2: "CASE2 타 등급 판정항목", case3: "CASE3 비판정 신규후보", case1_weak: "CASE1 약함(재검토)" };
-let STATUS = null, TIMER = null;
-function notify(msg, isErr = true) {
-  let t = document.getElementById("toast");
+const TITLES = { overview: "대시보드", run: "실행", ranking: "중요도 랭킹", grade: "등급별 분석", cases: "CASE 분류", firstfail: "판정 기여",
+  proposals: "기준 제안", sweetspot: "스윗스팟", evidence: "근거 패키지", storage: "저장소", config: "설정" };
+const STATE = { running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패", idle: "대기" };
+const CASE = { case1: ["판정항목", "c1"], case2: ["타 등급 판정", "c2"], case3: ["신규 후보", "c3"], case1_weak: ["재검토", "cw"] };
+let STATUS = null, TIMER = null, SRC = "";
+
+function caseTag(c) { const v = CASE[c]; return v ? `<span class="tag ${v[1]}">${v[0]}</span>` : ""; }
+function dirTag(theta) { return theta < 0 ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>`; }
+function notify(msg, err = true) {
+  let t = $("#toast");
   if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
-  t.className = isErr ? "err" : "";
-  t.textContent = msg;
-  t.style.display = "block";
-  clearTimeout(t._h);
-  t._h = setTimeout(() => { t.style.display = "none"; }, 5000);
+  t.className = err ? "err" : ""; t.textContent = msg; t.style.display = "block";
+  clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = "none"; }, 4500);
 }
-
-function badge(source) {
-  if (source === "result") return `<span class="badge result">실제 결과</span>`;
-  if (source === "s2") return `<span class="badge s2">S2 실측</span>`;
-  return `<span class="badge fixture" title="M2/M3 연산 완료 전까지 고정 결과(fixture)로 표시">Fixture</span>`;
+function setSource(s) {
+  SRC = s;
+  $("#src").innerHTML = s === "result" ? `<span class="tag real">실제 결과</span>` : s ? `<span class="tag fx" title="M2/M3 연산 전 고정 결과">Fixture</span>` : "";
 }
-function casePill(c) { return c ? `<span class="case-pill ${c}">${esc(CASE_LABEL[c] || c)}</span>` : ""; }
-function statusIcon(ok, label) { return `<span class="status-icon ${ok === null ? "neutral" : ok ? "ok" : "bad"}">${ok === null ? "•" : ok ? "✓" : "✕"} ${esc(label)}</span>`; }
-function table(cols, rows, opts = {}) {
-  if (!rows.length) return `<div class="empty">${opts.empty || "표시할 행이 없습니다."}</div>`;
-  const head = cols.map((c) => `<th class="${c.num ? "num" : ""}">${esc(c.label)}</th>`).join("");
-  const body = rows.map((r, i) => `<tr class="${opts.onRow ? "click" : ""} ${opts.rowClass ? opts.rowClass(r) : ""}" data-i="${i}">${cols.map((c) =>
-    `<td class="${c.num ? "num" : ""}">${c.html ? c.html(r) : esc(c.fmt ? c.fmt(r[c.key], r) : (typeof r[c.key] === "number" ? fmt(r[c.key]) : r[c.key] ?? "-"))}</td>`).join("")}</tr>`).join("");
-  return `<div class="tablewrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
-}
-function bindRows(root, rows, fn) { root.querySelectorAll("tr[data-i]").forEach((tr) => tr.addEventListener("click", () => fn(rows[+tr.dataset.i]))); }
 function view(html) { $("#view").innerHTML = html; }
-function errorView(e) { view(`<div class="card"><h3>오류</h3><div class="msg err">${esc(e.message || e)}</div></div>`); }
 
-/* ------------------------------------------------------------------ header */
+/* inline-bar list: cols = [{w, html(row)}], fill(row) -> 0..1, color */
+function list(rows, cols, opts = {}) {
+  if (!rows.length) return `<div class="empty">없음</div>`;
+  const tpl = cols.map((c) => c.w).join(" ");
+  const head = opts.head === false ? "" : `<div class="lh" style="grid-template-columns:${tpl}">${cols.map((c) => `<span class="${c.r ? "r" : ""}">${c.h || ""}</span>`).join("")}</div>`;
+  return head + `<div class="list">${rows.map((r, i) => {
+    const f = opts.fill ? Math.max(0, Math.min(1, opts.fill(r))) : 0;
+    const col = opts.color ? opts.color(r) : "rgba(31,174,155,.16)";
+    return `<div class="row" data-i="${i}" style="grid-template-columns:${tpl}">${f ? `<span class="fill" style="width:${(f * 100).toFixed(1)}%;background:${col}"></span>` : ""}${cols.map((c) => `<span class="${c.cls || ""}">${c.html(r, i)}</span>`).join("")}</div>`;
+  }).join("")}</div>`;
+}
+function bindList(root, rows, fn) { $$(".row[data-i]", root).forEach((el) => el.addEventListener("click", () => fn(rows[+el.dataset.i]))); }
+function table(cols, rows, opts = {}) {
+  if (!rows.length) return `<div class="empty">없음</div>`;
+  return `<div class="scroll"><table><thead><tr>${cols.map((c) => `<th class="${c.n ? "n" : ""}">${c.h}</th>`).join("")}</tr></thead><tbody>${rows.map((r, i) =>
+    `<tr class="${opts.click ? "click" : ""} ${opts.rowClass ? opts.rowClass(r) : ""}" data-i="${i}">${cols.map((c) => `<td class="${c.n ? "n" : ""}">${c.html(r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+function bindTable(root, rows, fn) { $$("tr[data-i]", root).forEach((el) => el.addEventListener("click", () => fn(rows[+el.dataset.i]))); }
+const pct = (v) => fmt(v * 100, 1) + "%";
+
+/* ------------------------------------------------------------ header */
 async function refreshHeader() {
   try {
     STATUS = await api.get("/api/status");
     const st = STATUS.status || {};
-    const state = STATUS.worker_alive ? (st.state || "running") : (st.state || "idle");
-    $("#hdr-job").textContent = `job: ${STATUS.job_id}`;
-    $("#hdr-version").textContent = `v${STATUS.version} · M1`;
-    const chip = $("#hdr-state");
-    chip.className = "chip " + (state === "stopping" ? "paused" : state);
-    chip.lastElementChild.textContent = STATE_LABEL[state] || (state === "idle" ? "대기" : state);
-    $("#hdr-source").outerHTML = `<span id="hdr-source">${STATUS.fixture && STATUS.fixture.basis ? badge("fixture") : ""}</span>`;
+    const s = STATUS.worker_alive ? (st.state || "running") : (st.state || "idle");
+    const p = $("#state");
+    p.className = "pill " + s;
+    p.lastElementChild.textContent = (STATE[s] || s) + (st.units_total ? ` · ${st.units_done}/${st.units_total}` : "");
+    $("#foot").textContent = `job ${STATUS.job_id}`;
+    $("#ver").textContent = `v${STATUS.version} · M1`;
   } catch (e) { /* server restarting */ }
 }
 
-/* ---------------------------------------------------------------- drawer */
-function closeDrawer() { $("#drawer").classList.remove("open"); }
+/* ------------------------------------------------------------ drawer */
+function closeDrawer() { $("#drawer").classList.remove("open"); $("#scrim").classList.remove("on"); }
 async function openDetail(grade, check) {
-  $("#drawer").classList.add("open");
-  $("#drawer-body").innerHTML = `<div class="empty">불러오는 중…</div>`;
+  $("#drawer").classList.add("open"); $("#scrim").classList.add("on");
+  $("#drawer-body").innerHTML = `<div class="empty">…</div>`;
   try {
-    const d = await api.get(`/api/detail?grade=${encodeURIComponent(grade)}&check=${encodeURIComponent(check)}`);
+    const [d, cs] = await Promise.all([
+      api.get(`/api/detail?grade=${encodeURIComponent(grade)}&check=${encodeURIComponent(check)}`),
+      api.get(`/api/table/case_table?group_grade=${encodeURIComponent(grade)}&check_code=${encodeURIComponent(check)}&limit=1`)]);
     const m = d.meta || {};
-    const kv = [["효과 δ (축소)", m.theta_shrunk], ["lfsr", m.lfsr], ["π (안정성)", m.pi_stability], ["score_A", m.score], ["score_C", m.score_C],
-      ["경로", m.path], ["tray 수", m.n_units_present], ["n 합계", m.n_total], ["n_eff 합계", m.n_eff_total], ["τ²", m.tau2], ["I²", m.i2],
-      ["마지널 거리(σ)", m.margin_sigma]];
-    $("#drawer-body").innerHTML = `<h2>${esc(grade)} × ${esc(check)}</h2>
-      <p class="sub">${badge(d.source)} 점수 지표 · 분포와 추이는 ${badge("s2")}</p>
-      <div class="kv">${kv.map(([k, v]) => `<div><span>${k}</span>${esc(typeof v === "number" ? fmt(v, 4) : v ?? "-")}</div>`).join("")}</div>
-      <div class="card"><h3>분포 비교 (정상 vs ${esc(grade)})</h3><div id="d-hist"></div></div>
-      <div class="card"><h3>tray별 효과 추이</h3><div id="d-trend"></div></div>`;
+    const c = cs.rows[0];
+    const st = [["효과 δ", m.theta_shrunk], ["score A", m.score], ["lfsr", m.lfsr], ["안정성 π", m.pi_stability],
+      ["n", m.n_total], ["n_eff", m.n_eff_total], ["τ²", m.tau2], ["마지널 σ", m.margin_sigma]];
+    $("#drawer-body").innerHTML = `<h2>${esc(grade)} <em>×</em> ${esc(check)}</h2>
+      <div class="bar">${caseTag(c && c.case_type)} ${m.theta_shrunk != null ? dirTag(m.theta_shrunk) : ""} <span class="tag ${d.source === "result" ? "real" : "fx"}">${d.source === "result" ? "실제 결과" : "Fixture"}</span></div>
+      <div class="stats">${st.map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div>
+      <div class="card" style="margin-bottom:14px"><h3>분포</h3><div id="d-hist"></div></div>
+      <div class="card"><h3>tray별 효과</h3><div id="d-trend"></div></div>`;
     histCompare($("#d-hist"), d.dist);
     trendChart($("#d-trend"), d.trend);
-  } catch (e) { $("#drawer-body").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  } catch (e) { $("#drawer-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
-/* ---------------------------------------------------------------- views */
-const VIEWS = {
+/* ------------------------------------------------------------ views */
+const V = {
   async overview() {
-    const [o, st] = [await api.get("/api/overview"), STATUS || await api.get("/api/status")];
-    const s = st.status || {};
-    const nsig = o.per_grade.reduce((a, r) => a + (r.n_sig || 0), 0);
-    view(`<h2>개요</h2><p class="sub">작업 상태와 결과 요약 ${badge(o.source)}</p>
-      <div class="tiles">
-        <div class="tile"><div class="k">처리 tray (S2)</div><div class="v">${s.units_done ?? 0} / ${s.units_total ?? "-"}</div><div class="s">실패 ${s.units_failed ?? 0}</div></div>
-        <div class="tile"><div class="k">상태</div><div class="v" style="font-size:18px">${esc(STATE_LABEL[s.state] || s.state || "대기")}</div><div class="s">${esc(s.phase || "")}</div></div>
-        <div class="tile"><div class="k">분석 등급 수</div><div class="v">${o.grades.length}</div><div class="s">정상 등급 ${esc(o.good_grade)}</div></div>
-        <div class="tile"><div class="k">유의 (등급×항목)</div><div class="v">${nsig}</div><div class="s">score_A &gt; 0</div></div>
+    const [o, imp, meta, cases] = await Promise.all([api.get("/api/overview"), api.get("/api/table/importance?limit=400&sort=importance_volume"),
+      api.get("/api/table/meta_assoc?limit=100000&min_score=0.0000001"), api.get("/api/table/case_table?limit=100000")]);
+    setSource(o.source);
+    const s = (STATUS || {}).status || {};
+    const cmap = new Map(cases.rows.map((r) => [r.group_grade + "|" + r.check_code, r.case_type]));
+    const case3 = cases.rows.filter((r) => r.case_type === "case3").sort((a, b) => b.score - a.score);
+    const perGrade = o.per_grade.filter((g) => g.n_first_fail).sort((a, b) => b.n_first_fail - a.n_first_fail);
+    const nsig = meta.rows.length;
+    const kpi = (k, v, sub, color, m) => `<div class="card kpi s3"><div class="glow" style="background:${color}"></div><div class="k"><i style="background:${color}"></i>${k}</div><div class="v">${v}${sub ? `<small>${sub}</small>` : ""}</div>${m != null ? `<div class="m"><div style="width:${(m * 100).toFixed(1)}%"></div></div>` : ""}</div>`;
+    view(`<div class="grid">
+        ${kpi("처리 tray", s.units_done ?? 0, "/ " + (s.units_total ?? "–"), C.teal, s.units_total ? s.units_done / s.units_total : 0)}
+        ${kpi("분석 등급", o.grades.length, "", C.violet)}
+        ${kpi("유의 신호", nsig, "쌍", C.amberHi)}
+        ${kpi("신규 후보", case3.length, "CASE3", C.coral)}
       </div>
-      <div class="row">
-        <div class="card"><h3>등급별 요약 ${badge(o.source)}</h3>${table([
-          { key: "group_grade", label: "등급" }, { key: "n_sig", label: "유의 항목", num: true },
-          { key: "top", label: "최고 score_A", num: true }, { key: "n_first_fail", label: "최초 불합격 수", num: true }],
-          o.per_grade.sort((a, b) => (b.n_first_fail || 0) - (a.n_first_fail || 0)), { onRow: true })}</div>
-        <div class="card" style="flex:0 1 360px"><h3>목표 (config)</h3>${table([
-          { key: "group_grade", label: "등급" }, { key: "type", label: "단위", fmt: (v) => v === "ratio" ? "전체 비율" : "egg당 평균 개수" },
-          { key: "value", label: "상한", num: true }], o.targets, { empty: "config에 targets가 없습니다." })}</div>
+      <div class="grid">
+        <div class="card s8"><h3>신호 맵<span class="sp"></span><span class="legend" style="margin:0"><span><i style="background:${C.tealRamp[5]}"></i>등급군 높음</span><span><i style="background:${C.coralRamp[5]}"></i>등급군 낮음</span></span></h3><div id="map"></div></div>
+        <div class="card s4"><h3>등급별 불합격<span class="sp"></span><small>${perGrade.reduce((a, r) => a + r.n_first_fail, 0).toLocaleString()}</small></h3><div id="grades"></div></div>
+      </div>
+      <div class="grid">
+        <div class="card s6"><h3>중요 항목 Top 10</h3><div id="top"></div></div>
+        <div class="card s6"><h3>신규 기준 후보</h3><div id="new"></div></div>
       </div>`);
-    bindRows($("#view"), o.per_grade, (r) => { location.hash = "#grade/" + r.group_grade; });
+    // signal map
+    const topChecks = imp.rows.filter((r) => r.importance_volume > 0).slice(0, 18).map((r) => r.check_code);
+    case3.forEach((r) => { if (!topChecks.includes(r.check_code)) topChecks.push(r.check_code); });
+    const cells = meta.rows.filter((r) => topChecks.includes(r.check_code)).map((r) => ({ g: r.group_grade, c: r.check_code, score: r.score, dir: r.theta_shrunk, case: (CASE[cmap.get(r.group_grade + "|" + r.check_code)] || [""])[0] }));
+    const grades = perGrade.map((g) => g.group_grade).filter((g) => cells.some((c) => c.g === g));
+    signalMap($("#map"), cells, grades, topChecks, openDetail);
+    const gmax = Math.max(...perGrade.map((r) => r.n_first_fail), 1);
+    const gRows = perGrade.slice(0, 11);
+    $("#grades").innerHTML = list(gRows, [{ w: "70px", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="dim">신호 ${r.n_sig}</span>` },
+      { w: "70px", r: 1, cls: "num", html: (r) => r.n_first_fail.toLocaleString() }], { head: false, fill: (r) => r.n_first_fail / gmax, color: () => "rgba(138,120,240,.18)" });
+    bindList($("#grades"), gRows, (r) => { location.hash = "#grade/" + r.group_grade; });
+    const top = imp.rows.filter((r) => r.importance_volume > 0).slice(0, 10), tmax = Math.max(...top.map((r) => r.importance_volume), 1e-9);
+    $("#top").innerHTML = list(top, [{ w: "28px", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "1fr", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+      { w: "70px", html: (r) => `<span class="dim mono">${esc(r.best_grade)}</span>` }, { w: "90px", html: (r) => caseTag(r.case_type) }, { w: "64px", r: 1, cls: "num", html: (r) => fmt(r.importance_volume, 3) }],
+    { head: false, fill: (r) => r.importance_volume / tmax });
+    bindList($("#top"), top, (r) => openDetail(r.best_grade, r.check_code));
+    const nw = case3.slice(0, 10), nmax = Math.max(...nw.map((r) => r.score), 1e-9);
+    $("#new").innerHTML = list(nw, [{ w: "70px", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+      { w: "70px", html: (r) => r.two_sided_dir === "low" ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>` }, { w: "64px", r: 1, cls: "num", html: (r) => fmt(r.score, 3) }],
+    { head: false, fill: (r) => r.score / nmax, color: (r) => r.two_sided_dir === "low" ? "rgba(240,104,63,.15)" : "rgba(31,174,155,.16)" });
+    bindList($("#new"), nw, (r) => openDetail(r.group_grade, r.check_code));
   },
 
   async run() {
+    setSource("");
     const draw = async () => {
-      const st = await api.get("/api/status");
-      STATUS = st;
-      const s = st.status || {};
-      const pct = s.units_total ? (100 * (s.units_done || 0) / s.units_total) : 0;
-      const stages = Object.entries(s.stages || {});
-      const html = `<h2>실행 제어</h2><p class="sub">파이프라인은 별도 프로세스로 실행됩니다. 브라우저를 닫아도 계속 진행됩니다.</p>
-        <div class="card"><div class="toolbar">
-          <button class="primary" data-cmd="start" ${st.worker_alive ? "disabled" : ""}>시작 / 이어서</button>
-          <button data-cmd="pause" ${st.worker_alive ? "" : "disabled"}>일시정지</button>
-          <button data-cmd="resume">재개</button>
-          <button data-cmd="stop" ${st.worker_alive ? "" : "disabled"}>중지</button>
-          <span class="note">제어 상태: ${esc(st.control)} · 작업 프로세스 ${st.worker_alive ? "실행 중" : "없음"}</span></div>
-          <div class="progress"><div style="width:${pct.toFixed(1)}%"></div></div>
-          <div class="tiles" style="margin-top:12px">
-            <div class="tile"><div class="k">S2 진행</div><div class="v">${s.units_done ?? 0} / ${s.units_total ?? "-"}</div><div class="s">${fmt(pct, 1)}%</div></div>
-            <div class="tile"><div class="k">worker</div><div class="v">${s.workers ?? "-"}</div><div class="s">메모리 예산 기준 자동</div></div>
-            <div class="tile"><div class="k">tray당 평균</div><div class="v">${s.avg_unit_seconds ? fmt(s.avg_unit_seconds, 1) + "s" : "-"}</div><div class="s">조회 ${s.avg_load_seconds ? fmt(s.avg_load_seconds, 1) + "s" : "-"}</div></div>
-            <div class="tile"><div class="k">예상 남은 시간</div><div class="v">${s.eta_seconds ? fmt(s.eta_seconds / 60, 1) + "분" : "-"}</div><div class="s">${esc(s.phase || "")}</div></div>
-          </div></div>
-        <div class="row">
-          <div class="card"><h3>단계</h3>${table([{ key: "name", label: "단계" }, { key: "info", label: "내용" }],
-            stages.map(([k, v]) => ({ name: k, info: JSON.stringify(v) }))
-              .concat([{ name: "S2_unit_association", info: `${s.units_done ?? 0}/${s.units_total ?? "-"} tray` },
-                { name: "S3~S8", info: "M2 이후 구현 (현재 결과 화면은 fixture)" }]))}
-            ${st.s1 && st.s1.stage_mode ? `<p class="note">단계 모드 추정(S1): ${esc(JSON.stringify(st.s1.stage_mode))} · tray당 피크 메모리 추정 ${fmt(st.s1.unit_peak_gb, 3)} GB</p>` : ""}
-            ${(s.errors || []).length ? `<div class="msg err">최근 오류: ${esc(s.errors.map((e) => e.unit + " " + e.error).join(" / "))}</div>` : ""}</div>
-          <div class="card"><h3>최근 로그</h3><div class="log">${(st.log || []).slice().reverse().map((l) =>
-            `${new Date(l.ts * 1000).toLocaleTimeString()} ${esc(l.event)} ${esc(l.unit || l.stage || "")} ${esc(l.error || "")}`).join("<br>")}</div></div>
-        </div>`;
-      if (location.hash.startsWith("#run")) {
-        view(html);
-        document.querySelectorAll("button[data-cmd]").forEach((b) => b.addEventListener("click", async () => {
-          b.disabled = true;
-          try { await api.post("/api/control", { command: b.dataset.cmd }); } catch (e) { notify(e.message); }
-          setTimeout(draw, 600);
-        }));
-      }
+      const st = await api.get("/api/status"); STATUS = st;
+      const s = st.status || {}, p = s.units_total ? (s.units_done || 0) / s.units_total : 0;
+      const stg = s.stages || {}, ph = s.phase || "";
+      const step = (code, name, done, now) => `<div class="step ${done ? "done" : now ? "now" : ""}"><div class="t">${code}</div><div class="n">${name}</div></div>`;
+      if (!location.hash.startsWith("#run")) return;
+      view(`<div class="grid"><div class="card s12" style="display:flex;gap:32px;align-items:center;flex-wrap:wrap">
+          ${ring(p, fmt(p * 100, 0) + "%", `${s.units_done ?? 0} / ${s.units_total ?? "–"} tray`)}
+          <div style="flex:1;min-width:280px">
+            <div class="bar">
+              <button class="btn pri" data-cmd="start" ${st.worker_alive ? "disabled" : ""}><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5l12 7-12 7z"/></svg>시작</button>
+              <button class="btn" data-cmd="pause" ${st.worker_alive ? "" : "disabled"}><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>일시정지</button>
+              <button class="btn" data-cmd="resume">재개</button>
+              <button class="btn" data-cmd="stop" ${st.worker_alive ? "" : "disabled"}>중지</button>
+            </div>
+            <div class="kv">
+              <div class="stat"><div class="k">worker</div><div class="v">${s.workers ?? "–"}</div></div>
+              <div class="stat"><div class="k">tray당</div><div class="v">${s.avg_unit_seconds ? fmt(s.avg_unit_seconds, 1) + "s" : "–"}</div></div>
+              <div class="stat"><div class="k">남은 시간</div><div class="v">${s.eta_seconds ? fmt(s.eta_seconds / 60, 0) + "분" : "–"}</div></div>
+            </div></div></div></div>
+        <div class="grid"><div class="card s12"><h3>단계</h3><div class="steps">
+          ${step("S0", "검증", !!stg.S0_validate, ph === "S0_validate")}
+          ${step("S1", "프로파일", !!stg.S1_coverage, ph === "S1_coverage")}
+          ${step("S2", "tray 통계", ph === "S2_done", ph === "S2_unit_association")}
+          ${step("S3–S8", "집계 · 기준 (M2+)", false, false)}
+        </div></div></div>
+        <div class="grid"><div class="card s12"><h3>로그</h3><div class="log">${(st.log || []).slice().reverse().map((l) =>
+          `<div><b>${new Date(l.ts * 1000).toLocaleTimeString()}</b>${esc(l.event)} ${esc(l.unit || l.stage || "")} ${esc(l.error || "")}</div>`).join("")}</div></div></div>`);
+      $$("button[data-cmd]").forEach((b) => b.addEventListener("click", async () => {
+        b.disabled = true;
+        try { await api.post("/api/control", { command: b.dataset.cmd }); } catch (e) { notify(e.message); }
+        setTimeout(() => draw().catch(() => {}), 600);
+      }));
     };
     await draw();
-    TIMER = setInterval(() => { if (location.hash.startsWith("#run")) draw().catch(() => {}); }, 2000);
-  },
-
-  async config() {
-    const c = await api.get("/api/config");
-    view(`<h2>설정</h2><p class="sub">${esc(c.path)} · 저장 전에 adapter 로딩과 카탈로그를 검증합니다. 이전 파일은 .bak으로 보관됩니다.</p>
-      <div class="card"><textarea class="config" id="cfg">${esc(c.text)}</textarea>
-      <div class="toolbar" style="margin-top:8px"><button class="primary" id="save">검증 후 저장</button><button id="fx">fixture 다시 만들기</button></div>
-      <div id="cfg-msg" class="msg"></div></div>`);
-    $("#save").onclick = async () => {
-      const r = await api.post("/api/config", { text: $("#cfg").value }).catch((e) => ({ ok: false, message: e.message }));
-      $("#cfg-msg").className = "msg " + (r.ok ? "ok" : "err");
-      $("#cfg-msg").textContent = r.ok ? `저장됨 · check ${r.checks}개, tray ${r.units}개 · 백업 ${r.backup}` : r.message;
-    };
-    $("#fx").onclick = async () => {
-      await api.post("/api/fixtures");
-      $("#cfg-msg").className = "msg ok"; $("#cfg-msg").textContent = "fixture를 다시 만들었습니다 (현재 S2 결과 기준).";
-    };
+    TIMER = setInterval(() => draw().catch(() => {}), 2000);
   },
 
   async ranking(param) {
-    const mode = param === "critical" ? "critical" : "volume";
-    const t = await api.get(`/api/table/importance?limit=200&sort=importance_${mode}`);
-    const rows = t.rows.filter((r) => r[`importance_${mode}`] > 0);
-    view(`<h2>중요도 랭킹</h2><p class="sub">항목별 최종 중요도. 물량 기준 = Σ 등급 점유율 × score_A, 강한 신호 기준 = 등급별 score_A 최대값 ${badge(t.source)}</p>
-      <div class="toolbar"><div class="seg"><button data-m="volume" class="${mode === "volume" ? "on" : ""}">물량 기준 (volume)</button><button data-m="critical" class="${mode === "critical" ? "on" : ""}">강한 신호 (critical)</button></div>
-      <span class="note">막대나 행을 누르면 상세 분포가 열립니다.</span></div>
-      <div class="card"><h3>상위 20</h3><div id="bars"></div></div>
-      <div class="card"><h3>전체 (${rows.length})</h3>${table([
-        { key: "check_code", label: "평가항목" }, { key: `importance_${mode}`, label: mode === "volume" ? "volume" : "critical", num: true },
-        { key: mode === "volume" ? "importance_critical" : "importance_volume", label: mode === "volume" ? "critical" : "volume", num: true },
-        { key: "best_grade", label: "최강 등급" }, { key: "case_type", label: "CASE", html: (r) => casePill(r.case_type) }], rows, { onRow: true })}</div>`);
-    document.querySelectorAll("[data-m]").forEach((b) => b.onclick = () => { location.hash = "#ranking/" + b.dataset.m; });
-    hbar($("#bars"), rows.slice(0, 20).map((r) => ({ label: r.check_code, value: r[`importance_${mode}`], sub: r.best_grade, row: r,
-      tip: `${r.check_code}<br>volume ${fmt(r.importance_volume)} · critical ${fmt(r.importance_critical)}<br>최강 등급 ${r.best_grade} · ${CASE_LABEL[r.case_type] || "-"}` })),
-    { onClick: (d) => openDetail(d.row.best_grade, d.row.check_code), title: "중요도 상위 20" });
-    bindRows($("#view"), rows, (r) => openDetail(r.best_grade, r.check_code));
+    const mode = param === "critical" ? "critical" : "volume", key = "importance_" + mode;
+    const t = await api.get(`/api/table/importance?limit=400&sort=${key}`);
+    setSource(t.source);
+    const rows = t.rows.filter((r) => r[key] > 0), max = Math.max(...rows.map((r) => r[key]), 1e-9);
+    view(`<div class="bar"><div class="seg"><button data-m="volume" class="${mode === "volume" ? "on" : ""}">물량 기준</button><button data-m="critical" class="${mode === "critical" ? "on" : ""}">강한 신호</button></div></div>
+      <div class="card">${list(rows, [{ w: "36px", h: "#", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+        { w: "90px", h: "최강 등급", html: (r) => `<span class="mono dim">${esc(r.best_grade)}</span>` }, { w: "110px", h: "CASE", html: (r) => caseTag(r.case_type) },
+        { w: "90px", h: mode === "volume" ? "강한 신호" : "물량", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r[mode === "volume" ? "importance_critical" : "importance_volume"], 3)}</span>` },
+        { w: "90px", h: mode === "volume" ? "물량" : "강한 신호", r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
+    $$("[data-m]").forEach((b) => b.onclick = () => { location.hash = "#ranking/" + b.dataset.m; });
+    bindList($("#view"), rows, (r) => openDetail(r.best_grade, r.check_code));
   },
 
   async grade(param) {
     const o = await api.get("/api/overview");
-    const grade = param || o.grades[0];
-    const [mode] = [new URLSearchParams(location.hash.split("?")[1] || "").get("m") || "A"];
-    const t = await api.get(`/api/table/meta_assoc?group_grade=${encodeURIComponent(grade)}&limit=300&sort=${mode === "A" ? "score" : "score_C"}`);
-    const cases = await api.get(`/api/table/case_table?group_grade=${encodeURIComponent(grade)}&limit=500`);
-    const cmap = Object.fromEntries(cases.rows.map((r) => [r.check_code, r.case_type]));
-    const key = mode === "A" ? "score" : "score_C";
-    const rows = t.rows.filter((r) => r[key] > 0);
-    view(`<h2>등급별 분석</h2><p class="sub">A = 등급을 설명하는 항목(score_A), C = 기준선 근처 위험 상승(score_C). 두 랭킹은 섞지 않습니다. ${badge(t.source)}</p>
-      <div class="toolbar"><label>등급</label><select id="gsel">${o.grades.map((g) => `<option ${g === grade ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>
-      <div class="seg"><button data-m="A" class="${mode === "A" ? "on" : ""}">A 설명력</button><button data-m="C" class="${mode === "C" ? "on" : ""}">C 마지널 위험</button></div></div>
-      <div class="card"><h3>${esc(grade)} 상위 항목</h3><div id="bars"></div></div>
-      <div class="card"><h3>목록 (${rows.length})</h3>${table([
-        { key: "check_code", label: "평가항목" }, { key: key, label: mode === "A" ? "score_A" : "score_C", num: true },
-        { key: "theta_shrunk", label: "효과(축소)", num: true }, { key: "lfsr", label: "lfsr", num: true }, { key: "pi_stability", label: "π", num: true },
-        { key: "margin_sigma", label: "마지널 거리σ", num: true }, { key: "path", label: "경로" },
-        { key: "case", label: "CASE", html: (r) => casePill(cmap[r.check_code]) }], rows, { onRow: true })}</div>`);
-    $("#gsel").onchange = (e) => { location.hash = `#grade/${e.target.value}?m=${mode}`; };
-    document.querySelectorAll("[data-m]").forEach((b) => b.onclick = () => { location.hash = `#grade/${grade}?m=${b.dataset.m}`; });
-    hbar($("#bars"), rows.slice(0, 15).map((r) => ({ label: r.check_code, value: r[key], row: r,
-      color: r.theta_shrunk < 0 ? C.s2 : C.s1, tip: `${r.check_code}<br>${key} ${fmt(r[key])}<br>효과(축소) ${fmt(r.theta_shrunk)} (${r.theta_shrunk < 0 ? "등급군이 낮음" : "등급군이 높음"})<br>lfsr ${fmt(r.lfsr)} · π ${fmt(r.pi_stability)}` })),
-    { onClick: (d) => openDetail(grade, d.row.check_code) });
-    $("#bars").insertAdjacentHTML("afterbegin", legend([{ label: "등급군 값이 높음", color: C.s1 }, { label: "등급군 값이 낮음", color: C.s2 }]));
-    bindRows($("#view"), rows, (r) => openDetail(grade, r.check_code));
+    const g = param || o.per_grade.slice().sort((a, b) => (b.n_first_fail || 0) - (a.n_first_fail || 0))[0].group_grade;
+    const mode = new URLSearchParams(location.hash.split("?")[1] || "").get("m") || "A", key = mode === "A" ? "score" : "score_C";
+    const [t, cs] = await Promise.all([api.get(`/api/table/meta_assoc?group_grade=${encodeURIComponent(g)}&limit=500&sort=${key}`),
+      api.get(`/api/table/case_table?group_grade=${encodeURIComponent(g)}&limit=500`)]);
+    setSource(t.source);
+    const cmap = Object.fromEntries(cs.rows.map((r) => [r.check_code, r.case_type]));
+    const rows = t.rows.filter((r) => r[key] > 0), max = Math.max(...rows.map((r) => r[key]), 1e-9);
+    const grades = o.per_grade.slice().sort((a, b) => (b.n_first_fail || 0) - (a.n_first_fail || 0));
+    const div = (th) => { const w = Math.min(Math.abs(th), 1) * 50; return `<span class="div"><span>${th < 0 ? `<b style="right:0;width:${w * 2}%;background:${C.coral}"></b>` : ""}</span><span>${th >= 0 ? `<b style="left:0;width:${w * 2}%;background:${C.teal}"></b>` : ""}</span></span>`; };
+    view(`<div class="chips" style="margin-bottom:14px">${grades.map((x) => `<button class="chip ${x.group_grade === g ? "on" : ""}" data-g="${esc(x.group_grade)}">${esc(x.group_grade)}<em>${x.n_sig}</em></button>`).join("")}</div>
+      <div class="bar"><div class="seg"><button data-m="A" class="${mode === "A" ? "on" : ""}">설명력 A</button><button data-m="C" class="${mode === "C" ? "on" : ""}">마지널 위험 C</button></div></div>
+      <div class="card">${list(rows, [{ w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+        { w: "130px", h: "방향 · 효과", html: (r) => div(r.theta_shrunk) }, { w: "60px", h: "δ", r: 1, cls: "num", html: (r) => fmt(r.theta_shrunk, 2) },
+        { w: "100px", h: "CASE", html: (r) => caseTag(cmap[r.check_code]) }, { w: "56px", h: "π", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.pi_stability, 2)}</span>` },
+        { w: "80px", h: mode === "A" ? "score A" : "score C", r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
+    $$(".chip").forEach((b) => b.onclick = () => { location.hash = `#grade/${b.dataset.g}?m=${mode}`; });
+    $$("[data-m]").forEach((b) => b.onclick = () => { location.hash = `#grade/${g}?m=${b.dataset.m}`; });
+    bindList($("#view"), rows, (r) => openDetail(g, r.check_code));
+    const on = $(".chip.on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
   },
 
   async cases(param) {
     const tab = param || "case3";
-    const t = await api.get(`/api/table/case_table?limit=2000`);
-    const counts = {};
-    t.rows.forEach((r) => { counts[r.case_type] = (counts[r.case_type] || 0) + 1; });
+    const t = await api.get(`/api/table/case_table?limit=100000`);
+    setSource(t.source);
+    const cnt = {}; t.rows.forEach((r) => { cnt[r.case_type] = (cnt[r.case_type] || 0) + 1; });
     const opp = t.rows.filter((r) => r.opposite_across_grades && r.case_type !== "case1_weak");
-    const rows = tab === "opposite" ? opp : t.rows.filter((r) => r.case_type === tab);
-    rows.sort((a, b) => (b.score || 0) - (a.score || 0));
-    const tabs = ["case3", "case2", "case1", "case1_weak", "opposite"];
-    view(`<h2>CASE 분류</h2><p class="sub">CASE1 = 해당 등급의 판정항목, CASE2 = 다른 등급의 판정항목, CASE3 = 어떤 판정에도 쓰이지 않는 항목(신규 기준 후보), CASE1 약함 = 판정항목인데 설명력이 약함(기준 재검토 후보) ${badge(t.source)}</p>
-      <div class="toolbar"><div class="seg">${tabs.map((k) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${k === "opposite" ? "양방향/반대연관" : esc(CASE_LABEL[k])} (${k === "opposite" ? opp.length : counts[k] || 0})</button>`).join("")}</div></div>
-      <div class="card">${table([
-        { key: "group_grade", label: "등급" }, { key: "check_code", label: "평가항목" }, { key: "case_type", label: "CASE", html: (r) => casePill(r.case_type) },
-        { key: "two_sided_dir", label: "방향", fmt: (v) => v === "high" ? "등급군 높음" : v === "low" ? "등급군 낮음" : "-" },
-        { key: "opposite_across_grades", label: "등급 간 반대", fmt: (v) => v ? "예" : "" }, { key: "score", label: "score_A", num: true }, { key: "score_C", label: "score_C", num: true }],
-      rows, { onRow: true })}</div>`);
-    document.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => { location.hash = "#cases/" + b.dataset.t; });
-    bindRows($("#view"), rows, (r) => openDetail(r.group_grade, r.check_code));
+    const rows = (tab === "opposite" ? opp : t.rows.filter((r) => r.case_type === tab)).sort((a, b) => (b.score || 0) - (a.score || 0));
+    const max = Math.max(...rows.map((r) => r.score || 0), 1e-9);
+    const tabs = [["case3", "신규 후보"], ["case2", "타 등급 판정"], ["case1", "판정항목"], ["case1_weak", "재검토"], ["opposite", "등급 간 반대"]];
+    view(`<div class="bar"><div class="seg">${tabs.map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${n}<b>${k === "opposite" ? opp.length : cnt[k] || 0}</b></button>`).join("")}</div></div>
+      <div class="card">${list(rows, [{ w: "80px", h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+        { w: "100px", h: "CASE", html: (r) => caseTag(r.case_type) }, { w: "80px", h: "방향", html: (r) => r.two_sided_dir === "low" ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>` },
+        { w: "80px", h: "score A", r: 1, cls: "num", html: (r) => fmt(r.score, 3) }, { w: "80px", h: "score C", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.score_C, 2)}</span>` }],
+      { fill: (r) => (r.score || 0) / max, color: (r) => r.two_sided_dir === "low" ? "rgba(240,104,63,.14)" : "rgba(31,174,155,.15)" })}</div>`);
+    $$("[data-t]").forEach((b) => b.onclick = () => { location.hash = "#cases/" + b.dataset.t; });
+    bindList($("#view"), rows, (r) => openDetail(r.group_grade, r.check_code));
   },
 
   async firstfail(param) {
-    const t = await api.get(`/api/table/first_fail_share?limit=5000`);
-    const grades = [...new Set(t.rows.map((r) => r.group_grade))].sort();
-    const grade = param || grades[0];
-    const rows = t.rows.filter((r) => r.group_grade === grade).sort((a, b) => b.share - a.share);
-    view(`<h2>판정 기여율</h2><p class="sub">등급 하나에 판정항목이 여러 개일 때, 실제로 최초 불합격을 만든 항목의 비율 ${badge(t.source)}</p>
-      <div class="toolbar"><label>등급</label><select id="gsel">${grades.map((g) => `<option ${g === grade ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>
-      <span class="note">판정항목 ${rows.length}개 · 최초 불합격 ${rows.reduce((a, r) => a + r.n_first_fail, 0).toLocaleString()}건</span></div>
-      <div class="card"><div id="bars"></div></div>
-      <div class="card">${table([{ key: "gate_check_code", label: "판정항목" }, { key: "n_first_fail", label: "최초 불합격 수", num: true },
-        { key: "share", label: "기여율", num: true, fmt: (v) => fmt(v * 100, 1) + "%" }, { key: "trend_slope", label: "추세", num: true }], rows)}</div>`);
-    $("#gsel").onchange = (e) => { location.hash = "#firstfail/" + e.target.value; };
-    hbar($("#bars"), rows.map((r) => ({ label: r.gate_check_code, value: r.share * 100, sub: `${r.n_first_fail}건`, tip: `${r.gate_check_code}: ${fmt(r.share * 100, 1)}% (${r.n_first_fail}건)` })));
+    const t = await api.get(`/api/table/first_fail_share?limit=100000`);
+    setSource(t.source);
+    const tot = {}; t.rows.forEach((r) => { tot[r.group_grade] = (tot[r.group_grade] || 0) + r.n_first_fail; });
+    const grades = Object.keys(tot).sort((a, b) => tot[b] - tot[a]);
+    const g = param || grades[0];
+    const rows = t.rows.filter((r) => r.group_grade === g).sort((a, b) => b.share - a.share);
+    view(`<div class="chips" style="margin-bottom:14px">${grades.map((x) => `<button class="chip ${x === g ? "on" : ""}" data-g="${esc(x)}">${esc(x)}<em>${tot[x].toLocaleString()}</em></button>`).join("")}</div>
+      <div class="card"><h3>${esc(g)}<span class="sp"></span><small>판정항목 ${rows.length} · 불합격 ${tot[g].toLocaleString()}</small></h3>
+      ${list(rows, [{ w: "minmax(120px,1fr)", h: "판정항목", html: (r) => `<span class="nm">${esc(r.gate_check_code)}</span>` }, { w: "90px", h: "건수", r: 1, cls: "num", html: (r) => `<span class="dim">${r.n_first_fail.toLocaleString()}</span>` },
+        { w: "80px", h: "기여율", r: 1, cls: "num", html: (r) => pct(r.share) }], { fill: (r) => r.share, color: () => "rgba(138,120,240,.2)" })}</div>`);
+    $$(".chip").forEach((b) => b.onclick = () => { location.hash = "#firstfail/" + b.dataset.g; });
+    const on = $(".chip.on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
   },
 
   async proposals() {
-    const [p, v] = [await api.get(`/api/table/criteria_proposal?limit=500`), await api.get(`/api/table/validation?limit=5000`)];
-    const stab = {};
-    v.rows.forEach((r) => { const k = r.group_grade + "|" + r.check_code; (stab[k] = stab[k] || []).push(r.recall); });
-    view(`<h2>기준 제안</h2><p class="sub">등급별 상위 CASE1/CASE3 항목에 대한 합격 기준 제안과 시간 구간별 검증 ${badge(p.source)}</p>
-      <div class="card">${table([
-        { key: "group_grade", label: "등급" }, { key: "check_code", label: "평가항목" }, { key: "direction", label: "방향" },
-        { key: "cur", label: "현행 하한/상한", html: (r) => `${fmt(r.cur_lower)} / ${fmt(r.cur_upper)}` },
-        { key: "prop", label: "제안 하한/상한", html: (r) => `<b>${fmt(r.prop_lower)} / ${fmt(r.prop_upper)}</b>` },
-        { key: "auc", label: "AUC", num: true }, { key: "recall", label: "검출률", num: true }, { key: "false_alarm", label: "과검률", num: true },
-        { key: "target", label: "목표" },
-        { key: "val", label: "검증 10구간 검출률", html: (r) => { const a = stab[r.group_grade + "|" + r.check_code] || []; return a.length ? `${fmt(Math.min(...a), 2)} ~ ${fmt(Math.max(...a), 2)}` : "-"; } },
-        { key: "decision", label: "판단" }], p.rows, { onRow: true })}</div>
-      <p class="note">연쇄 재판정에 따른 다른 등급의 변화는 스윗스팟 화면에서 확인합니다.</p>`);
-    bindRows($("#view"), p.rows, (r) => openDetail(r.group_grade, r.check_code));
+    const [p, v] = await Promise.all([api.get(`/api/table/criteria_proposal?limit=500`), api.get(`/api/table/validation?limit=100000`)]);
+    setSource(p.source);
+    const rec = {}; v.rows.forEach((r) => { (rec[r.group_grade + "|" + r.check_code] = rec[r.group_grade + "|" + r.check_code] || []).push(r.recall); });
+    const lim = (r, which) => { const lo = which === "cur" ? r.cur_lower : r.prop_lower, hi = which === "cur" ? r.cur_upper : r.prop_upper;
+      return lo != null && hi != null ? `${fmt(lo, 2)} – ${fmt(hi, 2)}` : lo != null ? `≥ ${fmt(lo, 2)}` : hi != null ? `≤ ${fmt(hi, 2)}` : "–"; };
+    view(`<div class="card">${table([
+      { h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+      { h: "현행", n: 1, html: (r) => `<span class="dim">${lim(r, "cur")}</span>` }, { h: "제안", n: 1, html: (r) => `<span class="ok-t">${lim(r, "prop")}</span>` },
+      { h: "AUC", n: 1, html: (r) => fmt(r.auc, 2) }, { h: "검출", n: 1, html: (r) => pct(r.recall) }, { h: "과검", n: 1, html: (r) => pct(r.false_alarm) },
+      { h: "검증 10구간", n: 1, html: (r) => { const a = rec[r.group_grade + "|" + r.check_code] || []; return a.length ? `<span class="dim">${pct(Math.min(...a))} – ${pct(Math.max(...a))}</span>` : "–"; } },
+      { h: "목표", html: (r) => `<span class="mono dim">${esc(r.target || "")}</span>` }], p.rows, { click: true })}</div>`);
+    bindTable($("#view"), p.rows, (r) => openDetail(r.group_grade, r.check_code));
   },
 
   async sweetspot(param) {
     const o = await api.get("/api/overview");
-    let first = await api.post("/api/sweetspot", { scenario_id: param || null, targets: o.targets });
-    const sid = first.scenario_id;
-    const tradeGrades = [...new Set(first.curves.map((c) => c.grade_code + "|" + c.metric))].filter((k) => !k.startsWith("good_loss"));
+    const first = await api.post("/api/sweetspot", { scenario_id: param || null, targets: o.targets });
+    setSource(first.source);
+    const sid = first.scenario_id, info = first.scenario_info || {};
+    const keys = [...new Set(first.curves.map((c) => c.grade_code + "|" + c.metric))].filter((k) => !k.startsWith("good_loss"));
     const tmap = Object.fromEntries((o.targets || []).map((t) => [t.group_grade + "|" + t.type, t.value]));
-    const info = first.scenario_info || {};
-    view(`<h2>스윗스팟 탐색</h2><p class="sub">목표치를 입력하면 모든 목표를 동시에 만족하는 기준선 범위를 찾고, 기준 변경이 다른 등급에 미치는 영향을 보여줍니다. ${badge(first.source)}</p>
-      <div class="row">
-        <div class="card" style="flex:0 1 480px"><h3>시나리오와 목표</h3>
-          <div class="toolbar"><label>시나리오</label><select id="ssel">${first.scenarios.map((s) => `<option value="${esc(s)}" ${s === sid ? "selected" : ""}>${esc(s)}${info[s] ? " · " + esc(info[s].title) : ""}</option>`).join("")}</select></div>
-          <div class="note" style="margin-bottom:8px">조정 대상: ${esc(first.checks.join(", "))}</div>
-          <div class="target-grid"><b class="note">등급 · 지표</b><b class="note">단위</b><b class="note">상한</b>
-          ${tradeGrades.map((k) => { const [g, m] = k.split("|"); return `<span>${esc(g)}</span><span class="note">${m === "ratio" ? "전체 비율" : "egg당 개수"}</span><input data-k="${esc(k)}" type="number" step="any" value="${tmap[k] ?? ""}" placeholder="목표 없음">`; }).join("")}</div>
-          <div class="toolbar" style="margin-top:12px"><button class="primary" id="go">탐색</button></div></div>
-        <div class="card"><h3>결과</h3><div id="ss-summary"></div></div>
+    view(`<div class="bar"><div class="seg">${first.scenarios.map((s) => `<button data-s="${esc(s)}" class="${s === sid ? "on" : ""}">${esc(((info[s] && info[s].checks) || [s]).map((c) => c.replace("check_", "")).join(" + "))}</button>`).join("")}</div></div>
+      <div class="grid">
+        <div class="card s4"><h3>목표 상한</h3><div class="tg">${keys.map((k) => { const [g, m] = k.split("|");
+          return `<label>${esc(g)}<small>${m === "ratio" ? "전체 비율" : "egg당 개수"}</small></label><input type="number" step="any" data-k="${esc(k)}" value="${tmap[k] ?? ""}" placeholder="없음">`; }).join("")}</div>
+          <div style="margin-top:16px"><button class="btn pri" id="go" style="width:100%;justify-content:center">탐색</button></div></div>
+        <div class="card s8"><div id="sum"></div><div id="chart" style="margin-top:14px"></div></div>
       </div>
-      <div class="card"><h3 id="ss-chart-title">목표 대비 곡선</h3><div id="ss-chart"></div></div>
-      <div class="card"><h3>등급 간 영향표</h3><div id="ss-impact"></div></div>`);
+      <div class="card"><h3>등급 간 영향</h3><div id="imp"></div></div>`);
     const run = async () => {
-      const targets = [...document.querySelectorAll("input[data-k]")].filter((i) => i.value !== "").map((i) => {
-        const [g, m] = i.dataset.k.split("|"); return { group_grade: g, type: m, value: +i.value };
-      });
-      const r = await api.post("/api/sweetspot", { scenario_id: $("#ssel").value, targets });
-      const conf = r.conflicts.map((p) => `${p[0].group_grade}(${p[0].type}) ↔ ${p[1].group_grade}(${p[1].type})`);
-      const region = r.dims === 1 ? r.region.map(([a, b]) => `${fmt(a, 2)} ~ ${fmt(b, 2)}`).join(", ") : (r.bbox ? `t1 ${fmt(r.bbox.t1[0], 2)}~${fmt(r.bbox.t1[1], 2)}, t2 ${fmt(r.bbox.t2[0], 2)}~${fmt(r.bbox.t2[1], 2)} (${r.region.length}개 격자점)` : "-");
-      $("#ss-summary").innerHTML = `<div style="margin-bottom:8px">${statusIcon(r.feasible, r.feasible ? "모든 목표 동시 달성 가능" : "동시 달성 불가")}</div>
-        <div class="kv"><div><span>실현 가능 범위</span>${esc(r.feasible ? region : "없음")}</div>
-        <div><span>${r.feasible ? "권장점" : "최소 위반점"}</span>${esc(Object.entries(r.best).map(([k, v]) => `${k}=${fmt(v, 2)}`).join(", "))}</div>
-        <div><span>목표 초과 합</span>${fmt(r.violation_sum, 4)}</div></div>
-        ${conf.length ? `<div class="msg err">서로 충돌하는 목표: ${esc(conf.join(" / "))}</div>` : ""}`;
-      $("#ss-chart-title").textContent = r.dims === 1 ? "목표 대비 곡선 (1개 항목)" : "실현 가능 영역 (2개 항목)";
-      if (r.dims === 1) curves1D($("#ss-chart"), r, targets); else heat2D($("#ss-chart"), r, targets);
-      $("#ss-impact").innerHTML = table([
-        { key: "grade_code", label: "등급", fmt: (v) => v === "good_loss" ? "정상 손실(과검)" : v }, { key: "metric", label: "지표", fmt: (v) => v === "ratio" ? "비율" : "egg당 개수" },
-        { key: "cur_value", label: "현행", num: true, fmt: (v) => fmt(v, 4) }, { key: "new_value", label: "변경 후", num: true, fmt: (v) => fmt(v, 4) },
-        { key: "delta", label: "증감", num: true, html: (r) => `${r.delta > 0 ? "▲" : r.delta < 0 ? "▼" : ""} ${fmt(r.delta, 4)}` },
-        { key: "target_value", label: "목표", num: true },
-        { key: "status", label: "상태", html: (r) => r.status === "none" ? statusIcon(null, "목표 없음") : statusIcon(r.status === "met", r.status === "met" ? "달성" : "초과") },
-        { key: "side_effect", label: "이중 효과", html: (r) => r.side_effect ? `<span class="status-icon bad">⚠ 부작용 증가</span>` : "" }],
-      r.impact, { rowClass: (row) => row.side_effect ? "warn" : "" });
+      const targets = $$("input[data-k]").filter((i) => i.value !== "").map((i) => { const [g, m] = i.dataset.k.split("|"); return { group_grade: g, type: m, value: +i.value }; });
+      const r = await api.post("/api/sweetspot", { scenario_id: sid, targets });
+      const region = r.dims === 1 ? r.region.map(([a, b]) => `${fmt(a, 2)}–${fmt(b, 2)}`).join(", ") : r.bbox ? `${fmt(r.bbox.t1[0], 1)}–${fmt(r.bbox.t1[1], 1)} × ${fmt(r.bbox.t2[0], 1)}–${fmt(r.bbox.t2[1], 1)}` : "";
+      const conf = r.conflicts.map((p) => `${p[0].group_grade} ↔ ${p[1].group_grade}`).join(", ");
+      $("#sum").innerHTML = `<div class="verdict ${r.feasible ? "ok" : "no"}"><i>${r.feasible ? "✓" : "✕"}</i>${r.feasible ? "모든 목표 달성 가능" : "동시 달성 불가"}</div>
+        <div class="kv"><div class="stat"><div class="k">${r.feasible ? "달성 구간" : "충돌"}</div><div class="v" style="font-size:15px">${esc(r.feasible ? region : conf || "–")}</div></div>
+        <div class="stat"><div class="k">${r.feasible ? "권장점" : "최소 위반점"}</div><div class="v" style="font-size:15px">${esc(Object.values(r.best).map((v) => fmt(v, 2)).join(" , "))}</div></div>
+        <div class="stat"><div class="k">초과 합</div><div class="v" style="font-size:15px">${fmt(r.violation_sum, 3)}</div></div></div>`;
+      if (r.dims === 1) curves1D($("#chart"), r, targets); else heat2D($("#chart"), r, targets);
+      $("#imp").innerHTML = table([
+        { h: "등급", html: (x) => `<span class="nm">${x.grade_code === "good_loss" ? "정상 손실" : esc(x.grade_code)}</span>` },
+        { h: "지표", html: (x) => `<span class="dim">${x.metric === "ratio" ? "비율" : "egg당 개수"}</span>` },
+        { h: "현행", n: 1, html: (x) => fmt(x.cur_value, 4) }, { h: "변경 후", n: 1, html: (x) => fmt(x.new_value, 4) },
+        { h: "증감", n: 1, html: (x) => `<span class="${x.delta > 0 ? "bad-t" : "ok-t"}">${x.delta > 0 ? "▲" : "▼"} ${fmt(Math.abs(x.delta), 4)}</span>` },
+        { h: "목표", n: 1, html: (x) => x.target_value == null ? `<span class="dim">–</span>` : fmt(x.target_value, 4) },
+        { h: "상태", html: (x) => x.status === "met" ? `<span class="tag c3">달성</span>` : x.status === "exceeded" ? `<span class="tag cw">초과</span>` : "" },
+        { h: "", html: (x) => x.side_effect ? `<span class="tag cw">⚠ 부작용</span>` : "" }], r.impact, { rowClass: (x) => x.side_effect ? "warn" : "" });
     };
     $("#go").onclick = () => run().catch((e) => notify(e.message));
-    $("#ssel").onchange = (e) => { location.hash = "#sweetspot/" + e.target.value; };
+    $$("[data-s]").forEach((b) => b.onclick = () => { location.hash = "#sweetspot/" + b.dataset.s; });
     await run();
   },
 
   async evidence() {
-    const [m, i] = [await api.get(`/api/table/meta_assoc?limit=30&min_score=0.000001`), await api.get(`/api/table/grade_impact?limit=500`)];
+    const [m, i] = await Promise.all([api.get(`/api/table/meta_assoc?limit=30&min_score=0.0000001`), api.get(`/api/table/grade_impact?limit=1000`)]);
+    setSource(m.source);
     const pids = [...new Set(i.rows.map((r) => r.proposal_id))];
-    view(`<h2>근거 패키지</h2><p class="sub">공유용 근거 차트 데이터를 Parquet/JSON으로 내보냅니다. 집계값만 포함하며 element 단위 값은 들어가지 않습니다. ${badge(m.source)}</p>
-      <div class="row"><div class="card"><h3>발견 항목 (상위 30)</h3>${table([
-        { key: "sel", label: "", html: (r, idx) => `<input type="checkbox" class="fsel" data-g="${esc(r.group_grade)}" data-c="${esc(r.check_code)}" checked>` },
-        { key: "group_grade", label: "등급" }, { key: "check_code", label: "평가항목" }, { key: "score", label: "score_A", num: true }], m.rows.slice(0, 30))}</div>
-      <div class="card" style="flex:0 1 320px"><h3>기준 제안 시나리오</h3>${pids.map((p) => `<label style="display:block;margin:4px 0"><input type="checkbox" class="psel" value="${esc(p)}" checked> ${esc(p)}</label>`).join("")}
-        <div class="toolbar" style="margin-top:12px"><button class="primary" id="exp">내보내기</button></div><div id="exp-msg" class="msg"></div></div></div>`);
+    view(`<div class="grid"><div class="card s8"><h3>발견 항목</h3>${table([
+        { h: `<input type="checkbox" id="all" checked>`, html: (r) => `<input type="checkbox" class="f" data-g="${esc(r.group_grade)}" data-c="${esc(r.check_code)}" checked>` },
+        { h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+        { h: "score A", n: 1, html: (r) => fmt(r.score, 3) }], m.rows)}</div>
+      <div class="card s4"><h3>시나리오</h3>${pids.map((p) => `<label style="display:flex;gap:10px;align-items:center;padding:8px 0"><input type="checkbox" class="p" value="${esc(p)}" checked><span class="mono">${esc(p)}</span></label>`).join("")}
+        <button class="btn pri" id="exp" style="width:100%;justify-content:center;margin-top:14px">내보내기</button><div id="out" style="margin-top:12px"></div></div></div>`);
+    $("#all").onchange = (e) => $$(".f").forEach((c) => { c.checked = e.target.checked; });
     $("#exp").onclick = async () => {
-      const findings = [...document.querySelectorAll(".fsel:checked")].map((c) => ({ group_grade: c.dataset.g, check_code: c.dataset.c }));
-      const proposals = [...document.querySelectorAll(".psel:checked")].map((c) => c.value);
       try {
-        const r = await api.post("/api/evidence", { findings, proposals });
-        $("#exp-msg").className = "msg ok"; $("#exp-msg").innerHTML = `완료: ${esc(r.dir)}<br>발견 ${r.findings.length}건, 시나리오 ${r.proposals.length}건`;
-      } catch (e) { $("#exp-msg").className = "msg err"; $("#exp-msg").textContent = e.message; }
+        const r = await api.post("/api/evidence", { findings: $$(".f:checked").map((c) => ({ group_grade: c.dataset.g, check_code: c.dataset.c })), proposals: $$(".p:checked").map((c) => c.value) });
+        $("#out").innerHTML = `<div class="ok-t">완료 · 발견 ${r.findings.length} · 시나리오 ${r.proposals.length}</div><div class="mono dim" style="margin-top:6px;word-break:break-all">${esc(r.dir)}</div>`;
+      } catch (e) { notify(e.message); }
     };
   },
 
   async storage() {
-    const s = await api.get("/api/storage");
-    const GB = 1e9, tot = s.total / GB;
-    const names = { state_units: "unit 결과 (S2)", state_other: "상태·로그", results: "결과 테이블", fixtures: "fixture", evidence: "근거 패키지" };
-    const lvl = tot > s.max_gb * 0.9 ? [false, "상한 근접"] : tot > s.target_gb ? [null, "목표 초과"] : [true, "정상 범위"];
-    view(`<h2>저장소</h2><p class="sub">목표 ${s.target_gb} GB · 상한 ${s.max_gb} GB (spec 9.3)</p>
-      <div class="card"><h3>사용량 ${statusIcon(lvl[0], lvl[1])}</h3>
-        <div class="bar-meter"><div style="width:${Math.min(100, (tot / s.max_gb) * 100)}%"></div><span class="mark" style="left:${(s.target_gb / s.max_gb) * 100}%"></span></div>
-        <p class="note">${fmt(tot, 4)} GB 사용 · 검은 선 = 목표(${s.target_gb} GB), 막대 끝 = 상한(${s.max_gb} GB) · 디스크 여유 ${fmt(s.disk_free / GB, 1)} GB</p>
-        ${table([{ key: "k", label: "구성" }, { key: "v", label: "크기 (MB)", num: true }], Object.entries(s.parts).map(([k, v]) => ({ k: names[k] || k, v: v / 1e6 })))}
-        <p class="note">주 단위 병합·보존 정책·자동 정리는 M4에서 연결됩니다.</p></div>`);
+    setSource("");
+    const s = await api.get("/api/storage"), GB = 1e9, tot = s.total / GB;
+    const names = { state_units: "tray 결과", state_other: "상태 · 로그", results: "결과 테이블", fixtures: "Fixture", evidence: "근거 패키지" };
+    const parts = Object.entries(s.parts).map(([k, v]) => ({ k: names[k] || k, v })), pmax = Math.max(...parts.map((p) => p.v), 1);
+    view(`<div class="grid">
+      <div class="card kpi s4"><div class="glow" style="background:${C.teal}"></div><div class="k"><i style="background:${C.teal}"></i>사용량</div><div class="v">${fmt(tot, 3)}<small>GB</small></div>
+        <div class="meter" style="margin-top:14px"><div style="width:${Math.min(100, tot / s.max_gb * 100)}%"></div><span style="left:${s.target_gb / s.max_gb * 100}%"></span></div>
+        <div class="bar" style="margin:10px 0 0;justify-content:space-between"><span class="mono dim">목표 ${s.target_gb} GB</span><span class="mono dim">상한 ${s.max_gb} GB</span></div></div>
+      <div class="card kpi s4"><div class="k"><i style="background:${C.violet}"></i>디스크 여유</div><div class="v">${fmt(s.disk_free / GB, 0)}<small>GB</small></div></div>
+      <div class="card s12">${list(parts, [{ w: "1fr", html: (p) => p.k }, { w: "120px", r: 1, cls: "num", html: (p) => fmt(p.v / 1e6, 2) + " MB" }], { head: false, fill: (p) => p.v / pmax })}</div></div>`);
+  },
+
+  async config() {
+    setSource("");
+    const c = await api.get("/api/config");
+    view(`<div class="card"><h3><span class="mono dim">${esc(c.path)}</span></h3><textarea class="cfg" id="cfg" spellcheck="false">${esc(c.text)}</textarea>
+      <div class="bar" style="margin:14px 0 0"><button class="btn pri" id="save">검증 후 저장</button><button class="btn" id="fx">Fixture 갱신</button><span id="msg"></span></div></div>`);
+    $("#save").onclick = async () => {
+      const r = await api.post("/api/config", { text: $("#cfg").value }).catch((e) => ({ ok: false, message: e.message }));
+      $("#msg").innerHTML = r.ok ? `<span class="ok-t">저장됨 · check ${r.checks} · tray ${r.units}</span>` : `<span class="bad-t">${esc(r.message)}</span>`;
+    };
+    $("#fx").onclick = async () => { try { await api.post("/api/fixtures"); $("#msg").innerHTML = `<span class="ok-t">갱신됨</span>`; } catch (e) { notify(e.message); } };
   },
 };
 
-/* --------------------------------------------------------------- router */
+/* ------------------------------------------------------------ router */
 async function route() {
   if (TIMER) { clearInterval(TIMER); TIMER = null; }
   closeDrawer();
-  const h = (location.hash || "#overview").slice(1).split("?")[0];
-  const [name, param] = h.split("/");
-  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#" + name));
-  const fn = VIEWS[name] || VIEWS.overview;
-  view(`<div class="empty">불러오는 중…</div>`);
-  try { await fn(param ? decodeURIComponent(param) : undefined); } catch (e) { errorView(e); }
+  const [name, param] = (location.hash || "#overview").slice(1).split("?")[0].split("/");
+  const key = V[name] ? name : "overview";
+  $$("#nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + key));
+  $("#title").textContent = TITLES[key];
+  view(`<div class="empty">…</div>`);
+  try { await V[key](param ? decodeURIComponent(param) : undefined); } catch (e) { view(`<div class="card"><div class="bad-t">${esc(e.message)}</div></div>`); }
 }
-window.addEventListener("hashchange", route);
+addEventListener("hashchange", route);
+addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
 refreshHeader().then(route);
 setInterval(refreshHeader, 4000);

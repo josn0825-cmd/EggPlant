@@ -139,8 +139,7 @@
   };
 
   document.addEventListener("DOMContentLoaded", () => {
-    const h = document.querySelector("header .spacer");
-    if (h) h.insertAdjacentHTML("beforebegin",
-      `<span class="badge" style="background:#eef3fb;color:#1757ac" title="${DEMO_MSG}">데모 · 합성 데이터 · ${D.built}</span>`);
+    const h = document.querySelector(".top .sp");
+    if (h) h.insertAdjacentHTML("afterend", `<span class="tag demo" title="${DEMO_MSG}">데모 · 합성 데이터</span>`);
   });
 })();
