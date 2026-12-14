@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>egg_eval_tool</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>달걀 평가 분석</h1>
+  <span class="job" id="hdr-job"></span>
+  <span class="chip" id="hdr-state"><span class="dot"></span><span>-</span></span>
+  <span class="spacer"></span>
+  <span class="badge" id="hdr-source"></span>
+  <span class="job" id="hdr-version"></span>
+</header>
+<div class="layout">
+  <nav id="nav">
+    <div class="group">실행</div>
+    <a href="#overview">개요</a>
+    <a href="#run">실행 제어</a>
+    <a href="#config">설정</a>
+    <div class="group">결과</div>
+    <a href="#ranking">중요도 랭킹</a>
+    <a href="#grade">등급별 분석</a>
+    <a href="#cases">CASE 분류</a>
+    <a href="#firstfail">판정 기여율</a>
+    <div class="group">기준</div>
+    <a href="#proposals">기준 제안</a>
+    <a href="#sweetspot">스윗스팟</a>
+    <div class="group">공유·관리</div>
+    <a href="#evidence">근거 패키지</a>
+    <a href="#storage">저장소</a>
+  </nav>
+  <main id="view"></main>
+</div>
+<div class="drawer" id="drawer"><button class="close" onclick="closeDrawer()">닫기</button><div id="drawer-body"></div></div>
+<div id="tooltip"></div>
+<script src="/static/charts.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

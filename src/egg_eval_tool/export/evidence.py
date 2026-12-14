@@ -1,0 +1,75 @@
+"""Evidence pack exporter (spec 10.4): chart-ready aggregates only, never element-level values."""
+from __future__ import annotations
+
+import json
+import shutil
+import time
+from pathlib import Path
+
+import pandas as pd
+
+from .results import ResultSource
+
+
+def _write(df: pd.DataFrame, base: Path, also_json: bool) -> None:
+    df.to_parquet(base.with_suffix(".parquet"), index=False)
+    if also_json:
+        base.with_suffix(".json").write_text(df.to_json(orient="records", force_ascii=False), encoding="utf-8")
+
+
+def export_evidence(src: ResultSource, findings: list[dict] | None = None, proposals: list[str] | None = None,
+                    top_n: int = 10, also_json: bool = True, out_dir: Path | None = None) -> dict:
+    job = src.job
+    out = out_dir or (job.out_dir / "evidence")
+    if out.exists():
+        shutil.rmtree(out)
+    (out / "findings").mkdir(parents=True)
+    (out / "proposals").mkdir(parents=True)
+    meta, msrc = src.table("meta_assoc")
+    cases, _ = src.table("case_table")
+    if not findings:
+        top = meta[meta["score"] > 0].head(top_n)
+        findings = [{"group_grade": r.group_grade, "check_code": r.check_code} for r in top.itertuples()]
+    ctype = cases.set_index(["group_grade", "check_code"])["case_type"].to_dict()
+    written = []
+    for f in findings:
+        fid = f"{f['group_grade']}__{f['check_code']}"
+        d = out / "findings" / fid
+        d.mkdir()
+        dist = src.distribution(f["group_grade"], f["check_code"])
+        if dist:
+            rows = []
+            edges = dist["edges"]
+            for g, counts in dist["counts"].items():
+                tot = max(sum(counts), 1)
+                for i, c in enumerate(counts):
+                    lo = edges[i - 1] if i > 0 else None
+                    hi = edges[i] if i < len(edges) else None
+                    rows.append({"group": g, "bin": i, "lo": lo, "hi": hi, "count": int(c), "share": c / tot})
+            _write(pd.DataFrame(rows), d / "dist", also_json)
+        tr = src.trend(f["group_grade"], f["check_code"])
+        if tr:
+            _write(pd.DataFrame(tr), d / "trend", also_json)
+        row = meta[(meta["group_grade"] == f["group_grade"]) & (meta["check_code"] == f["check_code"])]
+        info = row.iloc[0].to_dict() if len(row) else {}
+        info = {k: (None if pd.isna(v) else v) if not isinstance(v, (list, dict)) else v for k, v in info.items()}
+        info["case_type"] = ctype.get((f["group_grade"], f["check_code"]))
+        info["source"] = msrc
+        (d / "meta.json").write_text(json.dumps(info, ensure_ascii=False, default=str, indent=2), encoding="utf-8")
+        written.append(fid)
+    impact, isrc = src.table("grade_impact")
+    trade, _ = src.table("tradeoff")
+    sweet, _ = src.table("sweet_spot")
+    pids = proposals or sorted(impact["proposal_id"].unique())
+    for pid in pids:
+        d = out / "proposals" / str(pid)
+        d.mkdir()
+        _write(impact[impact["proposal_id"] == pid], d / "impact", also_json)
+        _write(trade[trade["scenario_id"] == pid], d / "tradeoff", also_json)
+        s = sweet[sweet["scenario_id"] == pid]
+        (d / "sweet_spot.json").write_text(s.to_json(orient="records", force_ascii=False), encoding="utf-8")
+    manifest = {"created": time.time(), "job_id": job.job_id, "config_hash": job.config_hash(),
+                "findings": written, "proposals": [str(p) for p in pids], "result_source": msrc,
+                "note": "aggregates only; no element-level values"}
+    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"dir": str(out), **manifest}

@@ -1,0 +1,36 @@
+# Demo job on synthetic data. Create the data first:
+#   python -m egg_eval_tool synth --out sample/data
+job_id: "demo-001"
+source:
+  adapter_class: "egg_eval_tool.synthetic:SyntheticSource"
+  params:
+    data_dir: "./data"
+criteria:
+  mode: "file"
+  path: "./data/check_catalog.csv"
+policy_params:
+  good_grade: "g0001"
+  label_mode: "provided"
+data:
+  date_from: null
+  date_to: null
+  trays: null
+  stages: null
+  checks: null
+targets:
+  - {group_grade: "g0010", type: "ratio", value: 0.01}
+  - {group_grade: "g0020", type: "count", value: 20}
+analysis:
+  stats:
+    hist_bins: 20
+  margin:
+    k_sigma: 2.0
+work:
+  max_workers: 2
+  memory_budget_gb: 4
+  threads_per_worker: 1
+  state_dir: "./.state"
+  resume: true
+  sampling_trays: 6
+output:
+  dir: "./out"
