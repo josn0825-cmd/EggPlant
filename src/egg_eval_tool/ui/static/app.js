@@ -295,7 +295,7 @@ const V = {
           <div class="psave" id="psave"></div>
           <div class="curbox">
             <div class="sub">현재 조건</div>
-            <div class="crow"><span class="ck">기본 목표</span><div class="seg mini" id="obj"><button data-o="max_good">${esc(o.good_grade || "양품")} 최대</button><button data-o="center">구간 중앙</button></div></div>
+            <div class="crow"><span class="ck">권장점 기준</span><div class="seg mini" id="obj"><button data-o="max_good">${esc(o.good_grade || "양품")} 최대</button><button data-o="center">구간 중앙</button></div></div>
             <div class="crow"><span class="ck">입력 안 한 등급</span><span class="rule">현행 +<input type="number" step="any" min="0" id="tol">%</span></div>
             <div class="counts" id="counts"></div>
           </div>
