@@ -300,6 +300,7 @@ const V = {
         <div class="card s8"><div id="sum"></div><div id="chart" style="margin-top:14px"></div></div>
       </div>
       <div class="card"><div class="imphead"><h3>등급 목표 · 영향</h3><div class="seg mini" id="filt"></div><input id="q" placeholder="등급 검색" autocomplete="off"></div>
+        <div class="goodpin" id="goodpin"></div>
         <div class="hint">목표 칸에 값을 넣으면 목표, 비우면 현상 유지 · Enter로 탐색</div><div id="imp"></div></div>`);
     $("#tol").value = +((first.hold && first.hold.tolerance) || 0) * 100;
     const dirty = (on = true) => $("#go").classList.toggle("dirty", on);
@@ -358,6 +359,15 @@ const V = {
         <div class="stat"><div class="k">${r.feasible ? "권장점" : "최소 위반점"}</div><div class="v" style="font-size:15px">${esc(Object.values(r.best).map((v) => fmt(v, 2)).join(" , "))}</div></div>
         <div class="stat"><div class="k">주의 등급</div><div class="v" style="font-size:15px"><span class="${nWarn ? "bad-t" : ""}">${nWarn}</span></div></div></div>`;
       if (r.dims === 1) curves1D($("#chart"), r, r.targets); else heat2D($("#chart"), r, r.targets);
+      const gd = r.good;
+      $("#goodpin").innerHTML = !gd ? "" : (() => {
+        const d = gd.new - gd.cur, cls = d < -1e-12 ? "bad-t" : d > 1e-12 ? "ok-t" : "dim";
+        return `<div class="gp-name"><span class="nm">${esc(gd.grade_code)}</span><span class="dim">최종 양품률</span></div>
+          <div class="gp-v"><span class="k">현행</span><b>${fmt(gd.cur * 100, 2)}%</b></div>
+          <div class="gp-arrow">→</div>
+          <div class="gp-v"><span class="k">${r.feasible ? "권장점" : "최소 위반점"}</span><b>${fmt(gd.new * 100, 2)}%</b></div>
+          <div class="gp-v"><span class="k">증감</span><b class="${cls}">${Math.abs(d) < 1e-12 ? "0%p" : (d > 0 ? "▲ " : "▼ ") + fmt(Math.abs(d) * 100, 2) + "%p"}</b></div>
+          <div class="gp-v"><span class="k">기준 범위 내</span><b class="rng">${fmt(gd.min * 100, 2)} ~ ${fmt(gd.max * 100, 2)}%</b></div>`; })();
       st.more = false; dirty(false); counts(); drawTable();
     };
     const go = () => run().catch((e) => notify(e.message));

@@ -59,11 +59,12 @@
     const base = 0;
     const hold = body.hold === undefined ? { tolerance: 0.001 } : body.hold;
     const SER = body.side_effect_rel ?? 0.001;
-    const tg = (body.targets || []).filter((t) => t.value !== "" && t.value !== null && cols.has(t.group_grade + "|" + t.type))
+    const GOOD = D.overview.good_grade, SKIP = new Set(GOOD ? [GOOD] : []);
+    const tg = (body.targets || []).filter((t) => !SKIP.has(t.group_grade)).filter((t) => t.value !== "" && t.value !== null && cols.has(t.group_grade + "|" + t.type))
       .map((t) => ({ group_grade: t.group_grade, type: t.type, value: +t.value, hold: false }));
     if (hold && hold.enabled !== false) {
       const done = new Set(tg.map((t) => t.group_grade)), pref = hold.metric || "ratio", tol = +(hold.tolerance || 0);
-      [...new Set(colList.map((k) => k.split("|")[0]))].filter((g) => !NON_GRADE.has(g) && !done.has(g)).sort().forEach((g) => {
+      [...new Set(colList.map((k) => k.split("|")[0]))].filter((g) => !NON_GRADE.has(g) && !done.has(g) && !SKIP.has(g)).sort().forEach((g) => {
         const metric = cols.has(g + "|" + pref) ? pref : colList.find((k) => k.startsWith(g + "|")).split("|")[1];
         tg.push({ group_grade: g, type: metric, value: P[base].v[g + "|" + metric] * (1 + tol), hold: true });
       });
@@ -110,20 +111,22 @@
       return { proposal_id: sid, changed_checks_json: JSON.stringify(best), grade_code: g, metric, cur_value: cur, new_value: nw, delta: nw - cur,
         target_type: tv === undefined ? null : (hmap[k] ? "hold" : metric), target_value: tv ?? null, status,
         side_effect: nw > cur && (cur ? rel > SER : nw > 0) };
-    }).filter((r) => tmap[r.grade_code + "|" + r.metric] !== undefined || (!tgGrades.has(r.grade_code) && (r.metric === "ratio" || NON_GRADE.has(r.grade_code))));
+    }).filter((r) => !SKIP.has(r.grade_code)).filter((r) => tmap[r.grade_code + "|" + r.metric] !== undefined || (!tgGrades.has(r.grade_code) && (r.metric === "ratio" || NON_GRADE.has(r.grade_code))));
     const rank = (t) => { const k = t.group_grade + "|" + t.type, den = Math.max(t.value, 1e-12);
       return [P[bestI].v[k] / den, Math.max(...P.map((p) => p.v[k])) / den]; };
     const worst = tg.filter((t) => t.hold).map((t) => [t, rank(t)]).filter(([, r]) => r[1] > 1)
       .sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1]).slice(0, 5).map(([t]) => t);
     const focus = tg.filter((t) => !t.hold).concat(worst).map((t) => [t.group_grade, t.type]);
     const fset = new Set(focus.map((f) => f.join("|")));
-    const gradeInfo = [...new Set(colList.map((k) => k.split("|")[0]))].sort().map((g) => {
+    const gk = GOOD + "|ratio", good = cols.has(gk) ? { grade_code: GOOD, cur: P[base].v[gk], new: P[bestI].v[gk],
+      min: Math.min(...P.map((p) => p.v[gk])), max: Math.max(...P.map((p) => p.v[gk])) } : null;
+    const gradeInfo = [...new Set(colList.map((k) => k.split("|")[0]))].filter((g) => !SKIP.has(g)).sort().map((g) => {
       const metric = cols.has(g + "|ratio") ? "ratio" : colList.find((k) => k.startsWith(g + "|")).split("|")[1], k = g + "|" + metric, cur = P[base].v[k];
       const rel = P.map((p) => (cur ? (p.v[k] - cur) / Math.abs(cur) : p.v[k] > 0 ? 1e9 : 0)), up = Math.max(...rel), down = Math.min(...rel);
       return { grade_code: g, metric, cur_ratio: metric === "ratio" ? cur : null, cur_count: cols.has(g + "|count") ? P[base].v[g + "|count"] : null,
         max_up: up, max_down: down, moving: Math.max(up, -down) > SER };
     });
-    return json({ grade_info: gradeInfo, grades: [...new Set(colList.map((k) => k.split("|")[0]))].filter((g) => !NON_GRADE.has(g)).sort(),
+    return json({ grade_info: gradeInfo, good, grades: [...new Set(colList.map((k) => k.split("|")[0]))].filter((g) => !NON_GRADE.has(g) && !SKIP.has(g)).sort(),
       point_viol: P.map((p, i) => [p.t1, dims === 2 ? p.t2 : null, viol[i]]), focus, hold_total: tg.filter((t) => t.hold).length,
       source: D.tables.tradeoff.source, scenario_id: sid, dims, feasible: idxOk.length > 0, targets: tg, hold, side_effect_rel: SER, region, bbox, best,
       violation_sum: viol[bestI], conflicts, impact, curves: rows.filter((r) => fset.has(r.grade_code + "|" + r.metric)),

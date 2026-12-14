@@ -40,6 +40,7 @@ class SweetSpotResult:
     point_viol: list = None      # [t1, t2|None, violation] per grid point, over all effective targets
     focus: list = None           # (grade, metric) pairs worth plotting: explicit + worst held grades
     grade_info: list = None      # per grade: current values, largest rise/fall over the grid, moving flag
+    good: dict | None = None     # final good-grade ratio: current, at the chosen point, range over the grid
 
     def to_row(self, targets: list[dict], checks: list[str]) -> dict:
         return {
@@ -65,7 +66,8 @@ def _intervals(ts: np.ndarray, ok: np.ndarray) -> list[list[float]]:
     return out
 
 
-def effective_targets(wide: pd.DataFrame, targets: list[dict], base_i: int, hold: dict | None) -> list[dict]:
+def effective_targets(wide: pd.DataFrame, targets: list[dict], base_i: int, hold: dict | None,
+                      skip: frozenset = frozenset()) -> list[dict]:
     explicit = [dict(t, hold=False) for t in targets if (t["group_grade"], t["type"]) in wide.columns]
     if hold is None or hold.get("enabled", True) is False:
         return explicit
@@ -73,7 +75,7 @@ def effective_targets(wide: pd.DataFrame, targets: list[dict], base_i: int, hold
     pref = hold.get("metric", "ratio")
     done = {t["group_grade"] for t in explicit}
     out = list(explicit)
-    for g in sorted({g for g, _ in wide.columns} - NON_GRADE - done):
+    for g in sorted({g for g, _ in wide.columns} - NON_GRADE - done - set(skip)):
         metric = pref if (g, pref) in wide.columns else next(m for gg, m in wide.columns if gg == g)
         cur = float(wide[(g, metric)].iloc[base_i])
         out.append({"group_grade": g, "type": metric, "value": cur * (1 + tol), "hold": True})
@@ -82,7 +84,8 @@ def effective_targets(wide: pd.DataFrame, targets: list[dict], base_i: int, hold
 
 def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
            baseline: dict | None = None, hold: dict | None = None,
-           side_effect_rel: float = SIDE_EFFECT_REL) -> SweetSpotResult:
+           side_effect_rel: float = SIDE_EFFECT_REL, good_grade: str | None = None) -> SweetSpotResult:
+    """``good_grade`` (higher is better) is never held or targeted; it is reported on its own."""
     df = tradeoff[tradeoff["scenario_id"] == scenario_id].copy()
     if df.empty:
         raise KeyError(f"unknown scenario {scenario_id!r}")
@@ -96,7 +99,9 @@ def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
         d = sum((pts[k].to_numpy() - float(baseline.get(k, pts[k].iloc[0]))) ** 2 for k in keys)
         base_i = int(np.argmin(d))
 
-    tgt = effective_targets(wide, targets, base_i, hold)
+    skip = frozenset([good_grade]) if good_grade else frozenset()
+    targets = [t for t in targets if t["group_grade"] not in skip]
+    tgt = effective_targets(wide, targets, base_i, hold, skip)
     viol = np.zeros(len(wide))
     sat = {}
     for t in tgt:
@@ -158,8 +163,13 @@ def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
             [(t["group_grade"], t["type"]) for t in worst]
     pv = [[float(pts["t1"].iloc[i]), float(pts["t2"].iloc[i]) if dims == 2 else None, float(viol[i])]
           for i in range(len(pts))]
+    good = None
+    if good_grade and (good_grade, "ratio") in wide.columns:
+        v = wide[(good_grade, "ratio")].to_numpy()
+        good = {"grade_code": good_grade, "cur": float(v[base_i]), "new": float(v[best_i]),
+                "min": float(v.min()), "max": float(v.max())}
     info = []
-    for g in sorted({g for g, _ in wide.columns}):
+    for g in sorted({g for g, _ in wide.columns} - set(skip)):
         metric = "ratio" if (g, "ratio") in wide.columns else next(m for gg, m in wide.columns if gg == g)
         v = wide[(g, metric)].to_numpy()
         cur = float(v[base_i])
@@ -170,8 +180,9 @@ def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
                      "max_up": up if np.isfinite(up) else 1e9, "max_down": down,
                      "moving": bool(max(up, -down) > side_effect_rel)})
     tg_grades = {g for g, _ in tmap}
+    rows = [r for r in rows if r["grade_code"] not in skip]
     rows = [r for r in rows if (r["grade_code"], r["metric"]) in tmap
             or (r["grade_code"] not in tg_grades and (r["metric"] == "ratio" or r["grade_code"] in NON_GRADE))]
     impact = pd.DataFrame(rows)
     return SweetSpotResult(scenario_id, dims, bool(ok.any()), region, bbox, best, float(viol[best_i]),
-                           conflicts, impact, df, tgt, pv, focus, info)
+                           conflicts, impact, df, tgt, pv, focus, info, good)

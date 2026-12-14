@@ -208,7 +208,7 @@ PER_EGG = 400.0  # fixture only: elements per egg used to express a ratio as a p
 N_GRADES = 150  # fixture only: grades on the trade-off grid (real runs: 100-200)
 
 
-def _tradeoff(cases: pd.DataFrame, targets: list[dict], m: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+def _tradeoff(cases: pd.DataFrame, targets: list[dict], m: pd.DataFrame, good: str | None = None) -> tuple[pd.DataFrame, dict]:
     """Designed trade-off grids. Every grade carries both metrics (ratio and per-egg count)."""
     ta, tb = targets
     others = [g for g in sorted(m["group_grade"].unique()) if g not in (ta["group_grade"], tb["group_grade"])][:3]
@@ -220,11 +220,13 @@ def _tradeoff(cases: pd.DataFrame, targets: list[dict], m: pd.DataFrame) -> tupl
     rows, scen = [], {}
     # real runs carry 100-200 grades: pad the grid with quiet grades so the UI is exercised at scale
     rng = np.random.default_rng(7)
-    taken = set(m["group_grade"].unique()) | {ta["group_grade"], tb["group_grade"]}
+    taken = set(m["group_grade"].unique()) | {ta["group_grade"], tb["group_grade"]} | ({good} if good else set())
     extra = [f"g{k:04d}" for k in range(1, 400) if f"g{k:04d}" not in taken][:N_GRADES - len(taken)]
     ebase = np.exp(rng.normal(np.log(0.004), 0.8, len(extra)))
     egrow = {"S1_feasible": -rng.uniform(0, 0.08, len(extra)) * (rng.random(len(extra)) > 0.3),
              "S2_conflict": rng.uniform(-0.05, 0.04, len(extra)) * (rng.random(len(extra)) > 0.3)}
+
+    BASE_DEFECT: dict = {}
 
     def sig(x, x0, w):
         return 1 / (1 + np.exp(-(x - x0) / w))
@@ -233,6 +235,10 @@ def _tradeoff(cases: pd.DataFrame, targets: list[dict], m: pd.DataFrame) -> tupl
         return v if t["type"] == "ratio" else v / PER_EGG
 
     def add(sid, check1, t1, check2, t2, ratios: dict, loss: float):
+        BASE_DEFECT.setdefault(sid, sum(ratios.values()))
+        if good:  # the good grade is whatever the defect grades leave over (defect total scaled to ~12 %)
+            ratios = dict(ratios)
+            ratios[good] = 1 - 0.12 * sum(ratios.values()) / max(BASE_DEFECT[sid], 1e-9)
         for grade, r in ratios.items():
             for metric, v in (("ratio", r), ("count", r * PER_EGG)):
                 rows.append({"scenario_id": sid, "check_1": check1, "t1": float(t1), "check_2": check2,
@@ -345,10 +351,10 @@ def generate_fixtures(config_path: str | Path | None = None, out: str | Path | N
     importance = _importance(m, groups, job.policy.good_grade(), cases)
     ffs = _first_fail_share(ff, job)
     targets = _targets(job)
-    tradeoff, scenarios = _tradeoff(cases, targets, m)
+    tradeoff, scenarios = _tradeoff(cases, targets, m, job.policy.good_grade())
     sweet_rows, impacts = [], []
     for sid, info in scenarios.items():
-        res = search(tradeoff, sid, targets, hold={"tolerance": 0.0})
+        res = search(tradeoff, sid, targets, hold={"tolerance": 0.0}, good_grade=job.policy.good_grade())
         sweet_rows.append(res.to_row(targets, info["checks"]))
         impacts.append(res.impact)
     sweet = pd.DataFrame(sweet_rows)
