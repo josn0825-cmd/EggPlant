@@ -1,0 +1,305 @@
+"""Synthetic egg-farm dataset generator (spec 12.1). Not real data.
+
+Produces::
+
+    <out>/check_catalog.csv      normalised catalog (file mode)
+    <out>/units.csv              tray_id, unit_time
+    <out>/trays/<tray_id>.parquet  wide frame per tray
+    <out>/truth.json             planted signals for tests
+
+Planted signals
+  * ``g0010``: elements carrying a hidden weakness fail g0010's gate check more
+    often AND show a lower value on the non-gate reference check ``check_0007``
+    (expected CASE3).
+  * two-sided pair: ``check_0012`` is high for ``g0020`` and low for ``g0030``.
+  * egg-level clustering (random egg effect) and slow tray drift.
+  * early_stop stage: after the first failure in that stage the element is not
+    measured further (nulls).
+  * a rare grade with very few elements.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, asdict
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from ..adapters.base import CheckMeta
+from ..adapters.file_criteria import write_catalog
+
+
+@dataclass
+class SynthSpec:
+    n_trays: int = 24
+    eggs_per_tray: int = 5
+    elements_per_egg: int = 400
+    n_checks: int = 120
+    early_stop_fraction: float = 0.6      # first part of checks belongs to the early_stop stage
+    gate_fraction: float = 0.4
+    n_grades: int = 18                    # non-good grades
+    target_fail_per_gate: float = 0.006
+    egg_icc: float = 0.08
+    missing_rate: float = 0.003
+    start_date: str = "2025-01-06"
+    days_between_trays: int = 3
+    seed: int = 7
+
+    @classmethod
+    def profile(cls, name: str) -> "SynthSpec":
+        if name == "tiny":
+            return cls(n_trays=6, eggs_per_tray=3, elements_per_egg=150, n_checks=40, n_grades=8)
+        if name == "small":
+            return cls()
+        if name == "large":
+            return cls(n_trays=12, eggs_per_tray=10, elements_per_egg=2000, n_checks=600, n_grades=60)
+        raise ValueError(f"unknown profile {name!r} (tiny|small|large)")
+
+
+GOOD = "g0001"
+SIGNAL_GRADE = "g0010"
+SIGNAL_CHECK = "check_0007"
+TWO_SIDED_CHECK = "check_0012"
+TWO_SIDED_HIGH = "g0020"
+TWO_SIDED_LOW = "g0030"
+
+
+def _code(i: int) -> str:
+    return f"check_{i:04d}"
+
+
+def _grade(i: int) -> str:
+    return f"g{i:04d}"
+
+
+def build_catalog(spec: SynthSpec, rng: np.random.Generator) -> tuple[list[CheckMeta], dict]:
+    n = spec.n_checks
+    n_early = int(round(n * spec.early_stop_fraction))
+    grades = [_grade(i) for i in range(2, 2 + spec.n_grades)]
+    for must in (SIGNAL_GRADE, TWO_SIDED_HIGH, TWO_SIDED_LOW):
+        if must not in grades:
+            grades.append(must)
+    rare_grade = grades[-1] if grades[-1] not in (SIGNAL_GRADE, TWO_SIDED_HIGH, TWO_SIDED_LOW) else grades[0]
+
+    reserved_nongate = {SIGNAL_CHECK, TWO_SIDED_CHECK}
+    composite_code = _code(n)  # last check is a derived judgement value
+    candidates = [i for i in range(1, n) if _code(i) not in reserved_nongate]
+    n_gate = max(len(grades) + 2, int(n * spec.gate_fraction))
+    gate_idx = sorted(rng.choice(candidates, size=min(n_gate, len(candidates)), replace=False).tolist())
+
+    # every grade gets at least one gate check; the rest are spread (1:N)
+    shuffled = list(gate_idx)
+    rng.shuffle(shuffled)
+    others = [g for g in grades if g != rare_grade]
+    assign = {shuffled[0]: rare_grade}            # the rare grade keeps exactly one gate check
+    for g, i in zip(others, shuffled[1:]):
+        assign[i] = g
+    for i in shuffled[1 + len(others):]:
+        assign[i] = others[int(rng.integers(0, len(others)))]
+
+    checks: list[CheckMeta] = []
+    dist = {}
+    for i in range(1, n + 1):
+        code = _code(i)
+        stage = "stage_a" if i <= n_early else "stage_b"
+        kind = ["normal", "normal", "normal", "lognormal", "bimodal", "zero_inflated"][i % 6]
+        if code in reserved_nongate:
+            kind = "normal"
+        mu, sd = 10.0 + (i % 7), 1.0 + 0.1 * (i % 5)
+        dist[code] = {"kind": kind, "mu": mu, "sd": sd}
+        if code == composite_code:
+            checks.append(CheckMeta(code, i, stage, "below", False, True, "derived", None, None, 1e9, "count"))
+            continue
+        if i in assign:
+            z = 2.5 + rng.uniform(0, 0.4)  # pass limit in sd units -> ~0.5% tail per gate
+            direction = ["above", "below", "range"][i % 3]
+            if kind != "normal":
+                direction = "below"
+            lower = mu - z * sd if direction in ("above", "range") else None
+            upper = mu + z * sd if direction in ("below", "range") else None
+            if kind == "lognormal":
+                upper = float(np.exp(np.log(mu) + z * 0.25))
+            if kind == "zero_inflated":
+                upper = mu + z * sd
+            if kind == "bimodal":
+                upper = mu + 1.5 * sd + z * sd * 0.6
+            checks.append(CheckMeta(code, i, stage, direction, True, False, f"cat{i % 4}", assign[i],
+                                    None if lower is None else float(lower),
+                                    None if upper is None else float(upper), "u"))
+        else:
+            checks.append(CheckMeta(code, i, stage, "range", False, False, f"cat{i % 4}", None,
+                                    float(mu - 6 * sd), float(mu + 6 * sd), "u"))
+    def gate_after(grade: str, ref_code: str, used: set[str]) -> str:
+        """A gate check of ``grade`` ordered after the reference check, so that the
+        reference is still measured for elements that fail it (early-stop aware)."""
+        ref = int(ref_code.split("_")[1])
+        cands = [c for c in checks if c.is_gate and c.grade_code == grade and c.check_order > ref]
+        if cands:
+            return cands[0].check_code
+        donors = [c for c in checks if c.is_gate and c.check_order > ref and c.grade_code != rare_grade
+                  and c.check_code not in used
+                  and sum(1 for x in checks if x.is_gate and x.grade_code == c.grade_code) > 1]
+        donor = donors[-1]
+        i = checks.index(donor)
+        checks[i] = CheckMeta(**{**donor.to_dict(), "grade_code": grade})
+        return donor.check_code
+
+    used: set[str] = set()
+    signal_gate = gate_after(SIGNAL_GRADE, SIGNAL_CHECK, used)
+    used.add(signal_gate)
+    high_gate = gate_after(TWO_SIDED_HIGH, TWO_SIDED_CHECK, used)
+    used.add(high_gate)
+    low_gate = gate_after(TWO_SIDED_LOW, TWO_SIDED_CHECK, used)
+    truth = {
+        "good_grade": GOOD,
+        "signal": {"grade": SIGNAL_GRADE, "check": SIGNAL_CHECK, "direction": "low", "gate": signal_gate},
+        "two_sided": {"check": TWO_SIDED_CHECK, "high_grade": TWO_SIDED_HIGH, "low_grade": TWO_SIDED_LOW,
+                      "high_gate": high_gate, "low_gate": low_gate},
+        "rare_grade": rare_grade,
+        "composite_check": composite_code,
+        "early_stop_stage": "stage_a",
+        "full_scan_stage": "stage_b",
+        "dist": dist,
+    }
+    return checks, truth
+
+
+def _draw(kind: str, mu: float, sd: float, size: int, rng: np.random.Generator) -> np.ndarray:
+    if kind == "lognormal":
+        return np.exp(rng.normal(np.log(mu), 0.25, size))
+    if kind == "bimodal":
+        comp = rng.random(size) < 0.3
+        return np.where(comp, rng.normal(mu + 1.5 * sd, sd * 0.6, size), rng.normal(mu, sd * 0.6, size))
+    if kind == "zero_inflated":
+        return np.where(rng.random(size) < 0.4, 0.0, rng.normal(mu, sd, size))
+    return rng.normal(mu, sd, size)
+
+
+def _positions(n_el: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    side = int(np.ceil(np.sqrt(n_el)))
+    idx = np.arange(n_el)
+    x = (idx % side) / max(side - 1, 1) * 2 - 1
+    y = (idx // side) / max(side - 1, 1) * 2 - 1
+    r = np.sqrt(x ** 2 + y ** 2) / np.sqrt(2)
+    ring = np.where(r < 0.35, "ring_in", np.where(r < 0.7, "ring_mid", "ring_out"))
+    ang = (np.degrees(np.arctan2(y, x)) + 360) % 360
+    sector = np.array([f"sec{int(a // 90)}" for a in ang])
+    edge = np.where(r > 0.9, "edge", "core")
+    return ring, sector, edge
+
+
+def generate_tray(tray_no: int, spec: SynthSpec, checks: list[CheckMeta], truth: dict,
+                  rng: np.random.Generator) -> pd.DataFrame:
+    n_el = spec.elements_per_egg
+    n = spec.eggs_per_tray * n_el
+    tray_id = f"tray_{tray_no:04d}"
+    egg = np.repeat(np.arange(spec.eggs_per_tray), n_el)
+    drift = 0.15 * np.sin(tray_no / 5.0)
+    sd_egg = np.sqrt(spec.egg_icc / (1 - spec.egg_icc))
+    egg_eff = rng.normal(0, sd_egg, spec.eggs_per_tray)[egg]
+
+    weak = rng.random(n) < 0.012              # hidden weakness -> g0010 + low check_0007
+    high_mech = rng.random(n) < 0.008         # check_0012 high & g0020
+    low_mech = rng.random(n) < 0.008          # check_0012 low  & g0030
+
+    data: dict[str, np.ndarray] = {}
+    for c in checks:
+        d = truth["dist"][c.check_code]
+        v = _draw(d["kind"], d["mu"], d["sd"], n, rng) + (egg_eff + drift) * d["sd"] * (1 if d["kind"] == "normal" else 0.3)
+        data[c.check_code] = v
+    sig = truth["signal"]
+    two = truth["two_sided"]
+    sd7 = truth["dist"][sig["check"]]["sd"]
+    data[sig["check"]] = data[sig["check"]] - weak * 1.6 * sd7
+    sd12 = truth["dist"][two["check"]]["sd"]
+    data[two["check"]] = data[two["check"]] + high_mech * 1.5 * sd12 - low_mech * 1.5 * sd12
+
+    by_code = {c.check_code: c for c in checks}
+
+    def push_fail(code: str, mask: np.ndarray, strength: float):
+        c = by_code[code]
+        d = truth["dist"][code]
+        if c.direction == "above" and c.lower is not None:
+            data[code] = np.where(mask, c.lower - abs(rng.normal(strength, 0.5, n)) * d["sd"], data[code])
+        elif c.upper is not None:
+            target = c.upper + abs(rng.normal(strength, 0.5, n)) * (d["sd"] if d["kind"] != "lognormal" else 0.5)
+            data[code] = np.where(mask, target, data[code])
+
+    push_fail(sig["gate"], weak & (rng.random(n) < 0.7), 0.6)
+    push_fail(two["high_gate"], high_mech & (rng.random(n) < 0.7), 0.6)
+    push_fail(two["low_gate"], low_mech & (rng.random(n) < 0.7), 0.6)
+    rare = [c for c in checks if c.is_gate and c.grade_code == truth["rare_grade"]][0]
+    d_r = truth["dist"][rare.check_code]
+    # rare grade: push almost nobody over the limit
+    if rare.direction == "above" and rare.lower is not None:
+        data[rare.check_code] = np.maximum(data[rare.check_code], rare.lower + 0.01)
+    elif rare.upper is not None:
+        data[rare.check_code] = np.minimum(data[rare.check_code], rare.upper - 0.01)
+    push_fail(rare.check_code, rng.random(n) < 0.0008, 0.5)
+
+    # grading: first failing gate check in check order (competing structure)
+    gates = [c for c in checks if c.is_gate]
+    grade = np.full(n, GOOD, dtype=object)
+    fail_order = np.full(n, np.iinfo(np.int32).max, dtype=np.int64)
+    undecided = np.ones(n, dtype=bool)
+    for c in gates:
+        f = ~c.passes(data[c.check_code]) & undecided
+        grade[f] = c.grade_code
+        fail_order[f] = c.check_order
+        undecided &= ~f
+
+    # early stop: in the early_stop stage, nothing after the first failure is measured,
+    # and a failure there also skips every later stage.
+    es_last = max(c.check_order for c in checks if c.stage_code == truth["early_stop_stage"])
+    failed_early = fail_order <= es_last
+    for c in checks:
+        stop = failed_early & (c.check_order > fail_order)
+        if stop.any():
+            data[c.check_code] = np.where(stop, np.nan, data[c.check_code])
+        miss = rng.random(n) < spec.missing_rate
+        data[c.check_code] = np.where(miss, np.nan, data[c.check_code])
+
+    # derived judgement value (composite, must be excluded as a predictor)
+    comp = truth["composite_check"]
+    data[comp] = (grade != GOOD).astype(float) + (fail_order < es_last) * 1.0
+
+    ring, sector, edge = _positions(n_el)
+    unit_time = pd.Timestamp(spec.start_date) + pd.Timedelta(days=spec.days_between_trays * tray_no)
+    frame = pd.DataFrame({
+        "tray_id": tray_id,
+        "egg_id": [f"{tray_id}_e{e:02d}" for e in egg],
+        "element_id": np.tile(np.arange(n_el), spec.eggs_per_tray),
+        "grade_code": grade.astype(str),
+        "stage_code": "all",
+        "check_time": unit_time,
+        "equipment_id": f"eq{tray_no % 3}",
+        "position_ring": np.tile(ring, spec.eggs_per_tray),
+        "position_sector": np.tile(sector, spec.eggs_per_tray),
+        "position_edge": np.tile(edge, spec.eggs_per_tray),
+        "farm_id": "farm_demo",
+    })
+    metrics = pd.DataFrame({c.check_code: data[c.check_code].astype(np.float32) for c in checks})
+    return pd.concat([frame, metrics], axis=1)
+
+
+def generate_dataset(out_dir: str | Path, spec: SynthSpec | None = None) -> dict:
+    spec = spec or SynthSpec()
+    out = Path(out_dir)
+    (out / "trays").mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(spec.seed)
+    checks, truth = build_catalog(spec, rng)
+    write_catalog(checks, out / "check_catalog.csv")
+    units = []
+    for t in range(spec.n_trays):
+        frame = generate_tray(t, spec, checks, truth, np.random.default_rng(spec.seed * 1000 + t))
+        tray_id = frame["tray_id"].iloc[0]
+        frame.to_parquet(out / "trays" / f"{tray_id}.parquet", index=False)
+        units.append({"tray_id": tray_id, "unit_time": str(pd.Timestamp(frame["check_time"].iloc[0]).date())})
+    pd.DataFrame(units).to_csv(out / "units.csv", index=False)
+    truth_out = {k: v for k, v in truth.items() if k != "dist"}
+    truth_out["spec"] = asdict(spec)
+    with open(out / "truth.json", "w", encoding="utf-8") as f:
+        json.dump(truth_out, f, indent=2)
+    return truth_out

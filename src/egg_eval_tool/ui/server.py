@@ -1,0 +1,432 @@
+"""Local web UI server (spec 11). Standard library only; no external assets.
+
+The UI never runs long computations itself: ``start`` launches the pipeline as a
+separate worker process, and pause/resume/stop are written to the StateStore
+control file that the orchestrator polls.
+"""
+from __future__ import annotations
+
+import json
+import math
+import mimetypes
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import pandas as pd
+import yaml
+
+from .. import __version__
+from ..config import build_job, load_config_dict, load_job
+from ..export.evidence import export_evidence
+from ..export.results import RESULT_TABLES, ResultSource
+from ..methods.sweetspot import search
+from ..state.store import FileStateStore
+
+STATIC = Path(__file__).parent / "static"
+mimetypes.add_type("font/woff2", ".woff2")
+
+
+def _clean(v):
+    if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+        return None
+    if hasattr(v, "tolist"):
+        return v.tolist()
+    if isinstance(v, (pd.Timestamp,)):
+        return v.isoformat()
+    return v
+
+
+def df_records(df: pd.DataFrame, limit: int | None = None) -> list[dict]:
+    if limit is not None:
+        df = df.head(limit)
+    return [{k: _clean(v) for k, v in row.items()} for row in df.to_dict("records")]
+
+
+def dir_size(p: Path) -> int:
+    if not p.exists():
+        return 0
+    return sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+
+
+class App:
+    def __init__(self, config_path: str):
+        self.config_path = Path(config_path).resolve()
+        self.lock = threading.Lock()
+        self.proc: subprocess.Popen | None = None
+        self.restarts: list[float] = []
+        self.reload()
+        threading.Thread(target=self._watchdog, daemon=True, name="job-watchdog").start()
+
+    def _watchdog(self) -> None:
+        """Job-level fallback: if the run this UI started dies abnormally while it should be
+        running, start it again (it resumes from committed units) with a growing delay."""
+        while True:
+            time.sleep(10)
+            try:
+                w = self.job.config["work"]
+                if not w.get("auto_resume", True) or self.proc is None or self.proc.poll() is None:
+                    continue
+                code = self.proc.returncode
+                st = self.store.read_status()
+                if code == 0 or self.store.get_control() != "run" or st.get("state") in ("completed", "stopped"):
+                    continue
+                now = time.time()
+                self.restarts = [t for t in self.restarts if now - t < 3600]
+                if len(self.restarts) >= int(w.get("auto_resume_max_per_hour", 5)):
+                    continue
+                delay = min(300, 15 * 2 ** len(self.restarts))
+                if now - (self.restarts[-1] if self.restarts else 0) < delay:
+                    continue
+                self.restarts.append(now)
+                self.store.log("job_auto_resume", exitcode=code, attempt=len(self.restarts))
+                self.proc = None
+                self.start()
+            except Exception:  # noqa: BLE001 - the watchdog must never die
+                pass
+
+    def reload(self):
+        self.job = load_job(self.config_path)
+        self.store = FileStateStore(self.job.state_dir)
+        self.src = ResultSource(self.job)
+
+    # ----------------------------------------------------------- process ctl
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self) -> dict:
+        with self.lock:
+            if self.running():
+                return {"ok": False, "message": "already running"}
+            self.store.set_control("run")
+            env = dict(os.environ)
+            src_root = str(Path(__file__).resolve().parents[2])
+            env["PYTHONPATH"] = src_root + os.pathsep + env.get("PYTHONPATH", "")
+            log = open(self.job.state_dir / "worker_stdout.log", "a", encoding="utf-8")
+            self.proc = subprocess.Popen([sys.executable, "-m", "egg_eval_tool", "run", "--config",
+                                          str(self.config_path)], stdout=log, stderr=subprocess.STDOUT, env=env,
+                                         cwd=str(self.config_path.parent))
+            return {"ok": True, "pid": self.proc.pid}
+
+    def control(self, cmd: str) -> dict:
+        if cmd == "start":
+            return self.start()
+        if cmd == "resume":
+            self.store.set_control("run")
+            if not self.running():
+                return self.start()
+            return {"ok": True}
+        if cmd in ("pause", "stop"):
+            self.store.set_control(cmd)
+            return {"ok": True}
+        return {"ok": False, "message": f"unknown command {cmd}"}
+
+    # ---------------------------------------------------------------- views
+    def status(self) -> dict:
+        st = self.store.read_status()
+        return {"status": st, "control": self.store.get_control(), "worker_alive": self.running(),
+                "auto_resumes": len(self.restarts),
+                "log": self.store.tail_log(30), "version": __version__, "job_id": self.job.job_id,
+                "fixture": self.src.fixture_info(), "s2_units": len(self.src.s2_units()),
+                "s1": {k: v for k, v in (self.store.read_global("s1_profile") or {}).items()
+                       if k in ("bin_edges_version", "stage_mode", "unit_peak_gb", "sample_units")}}
+
+    def storage(self) -> dict:
+        w = self.job.config["work"]
+        parts = {
+            "state_units": dir_size(self.job.state_dir / "units"),
+            "state_other": dir_size(self.job.state_dir) - dir_size(self.job.state_dir / "units"),
+            "results": dir_size(self.job.out_dir / "results"),
+            "fixtures": dir_size(self.job.out_dir / "fixtures"),
+            "evidence": dir_size(self.job.out_dir / "evidence"),
+        }
+        total = sum(parts.values())
+        free = shutil.disk_usage(self.job.state_dir if self.job.state_dir.exists() else Path.cwd()).free
+        return {"parts": parts, "total": total, "target_gb": w["storage_target_gb"], "max_gb": w["storage_max_gb"],
+                "disk_free": free}
+
+    def config_text(self) -> str:
+        return self.config_path.read_text(encoding="utf-8")
+
+    def save_config(self, text: str) -> dict:
+        try:
+            raw = yaml.safe_load(text)
+            if not isinstance(raw, dict):
+                raise ValueError("root must be a mapping")
+            tmp = self.config_path.with_suffix(".check.yaml")
+            tmp.write_text(text, encoding="utf-8")
+            cfg, base = load_config_dict(tmp)
+            tmp.unlink()
+            job = build_job(cfg, base)
+            n = len(job.checks())
+            units = len(job.source.list_units(job.config))
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
+        backup = self.config_path.with_suffix(f".bak.{int(time.time())}.yaml")
+        shutil.copy2(self.config_path, backup)
+        self.config_path.write_text(text, encoding="utf-8")
+        self.reload()
+        return {"ok": True, "checks": n, "units": units, "backup": backup.name}
+
+    def table(self, name: str, q: dict) -> dict:
+        df, source = self.src.table(name)
+        for col in ("group_grade", "check_code", "case_type", "scenario_id", "proposal_id", "grade_code"):
+            if q.get(col) and col in df.columns:
+                df = df[df[col] == q[col]]
+        if q.get("min_score") and "score" in df.columns:
+            df = df[df["score"] >= float(q["min_score"])]
+        if q.get("sort") and q["sort"] in df.columns:
+            df = df.sort_values(q["sort"], ascending=q.get("asc") == "1")
+        total = len(df)
+        limit = int(q.get("limit", 500))
+        return {"table": name, "source": source, "total": total, "rows": df_records(df, limit),
+                "columns": list(df.columns)}
+
+    def overview(self) -> dict:
+        meta, source = self.src.table("meta_assoc")
+        ff, _ = self.src.table("first_fail_share")
+        grades = sorted(set(meta["group_grade"]))
+        per = meta.groupby("group_grade").agg(n_checks=("check_code", "nunique"),
+                                              n_sig=("score", lambda s: int((s > 0).sum())),
+                                              top=("score", "max")).reset_index()
+        cnt = ff.groupby("group_grade")["n_first_fail"].sum().rename("n_first_fail").reset_index()
+        per = per.merge(cnt, on="group_grade", how="left")
+        return {"source": source, "grades": grades, "per_grade": df_records(per),
+                "targets": self.job.config.get("targets") or [], "good_grade": self.job.policy.good_grade()}
+
+    def sweetspot(self, body: dict) -> dict:
+        trade, source = self.src.table("tradeoff")
+        sid = body.get("scenario_id") or sorted(trade["scenario_id"].unique())[0]
+        targets = [{"group_grade": t["group_grade"], "type": t["type"], "value": float(t["value"])}
+                   for t in body.get("targets", []) if t.get("value") not in (None, "")]
+        ss_cfg = self.job.config["analysis"].get("sweetspot", {})
+        hold = body.get("hold", {"tolerance": float(ss_cfg.get("hold_tolerance", 0.001))})
+        obj = body.get("objective") or ss_cfg.get("objective", "max_good")
+        rel = body.get("side_effect_rel", self.job.config["analysis"].get("sweetspot", {}).get("side_effect_rel", 0.001))
+        res = search(trade, sid, targets, baseline=body.get("baseline"), hold=hold, side_effect_rel=float(rel),
+                     good_grade=self.job.policy.good_grade(), objective=obj)
+        sub = trade[trade["scenario_id"] == sid]
+        fset = set(res.focus or [])
+        curves = sub[[(g, m) in fset for g, m in zip(sub["grade_code"], sub["metric"])]]
+        return {"grades": sorted(set(sub["grade_code"]) - {"good_loss", self.job.policy.good_grade()}), "point_viol": res.point_viol,
+                "grade_info": res.grade_info, "good": res.good, "objective": obj,
+                "focus": [list(f) for f in res.focus or []],
+                "hold_total": sum(1 for t in res.targets if t.get("hold")),"source": source, "scenario_id": sid, "dims": res.dims, "feasible": res.feasible,
+                "targets": res.targets, "hold": hold, "side_effect_rel": float(rel),
+                "region": res.region, "bbox": res.bbox, "best": res.best_point,
+                "violation_sum": res.violation_sum, "conflicts": res.conflict_pairs,
+                "impact": df_records(res.impact), "curves": df_records(curves),
+                "checks": [c for c in (sub["check_1"].iloc[0], sub["check_2"].iloc[0]) if isinstance(c, str)],
+                "scenarios": sorted(trade["scenario_id"].unique()),
+                "scenario_info": self.src.fixture_info().get("scenarios", {})}
+
+    # ---- saved target sets (named presets for the sweet-spot screen) ----
+    def _sets_path(self) -> Path:
+        return self.job.state_dir / "target_sets.json"
+
+    def target_sets(self) -> dict:
+        p = self._sets_path()
+        try:
+            return {"sets": json.loads(p.read_text(encoding="utf-8"))}
+        except (OSError, ValueError):
+            return {"sets": []}
+
+    def save_target_set(self, body: dict) -> dict:
+        name = str(body.get("name", "")).strip()[:60]
+        if not name:
+            raise ValueError("이름이 필요합니다")
+        sets = [x for x in self.target_sets()["sets"] if x.get("name") != name]
+        if not body.get("delete"):
+            sets.append({"name": name, "targets": body.get("targets", []),
+                         "tolerance": float(body.get("tolerance", 0.0)),
+                         "objective": body.get("objective", "max_good"), "saved_at": int(time.time())})
+        p = self._sets_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(sets, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(p)
+        return {"sets": sets}
+
+    @staticmethod
+    def _chart_item(it: dict) -> dict:
+        m = it["meta"]
+        d = it.get("dist")
+        dist = None
+        if d:
+            edges = list(d["lo"]) + [d["hi"][-1]] if d["lo"] else []
+            dist = {"edges": edges, "counts": {m["good_grade"]: [0] + list(d["n_good"]) + [0],
+                                               m["group_grade"]: [0] + list(d["n_grade"]) + [0]},
+                    "good_grade": m["good_grade"], "grade": m["group_grade"], "lower": m.get("lower"),
+                    "upper": m.get("upper"), "sigma_good": m.get("sigma_good"), "k_sigma": m.get("k_sigma", 2.0)}
+        trend = [{"label": t["week"], "effect": t["effect"], "se": t["se"], "n": t["n"]} for t in it.get("trend", [])]
+        return {"key": it["key"], "meta": {k: _clean(v) for k, v in m.items()}, "dist": dist, "trend": trend}
+
+    def evidence_bundle(self) -> bytes:
+        from ..export.evidence_cache import bundle_bytes
+
+        cache, src = self.src.evidence_cache()
+        if cache is None:
+            return b""
+        cache.keys()  # load
+        key = (src, cache._mtime)
+        if getattr(self, "_bundle_key", None) != key:
+            self._bundle, self._bundle_key = bundle_bytes(cache), key
+        return self._bundle
+
+    def evidence_keys(self) -> dict:
+        cache, src = self.src.evidence_cache()
+        if cache is None:
+            return {"source": src, "items": []}
+        rows = sorted(cache.index.values() if cache.keys() else [], key=lambda r: r["rank"])
+        return {"source": src, "items": [{k: _clean(r[k]) for k in ("key", "group_grade", "check_code", "rank",
+                                                                     "case_type", "theta_shrunk", "score")} for r in rows]}
+
+    def evidence_items(self, keys: list[str]) -> dict:
+        cache, src = self.src.evidence_cache()
+        out = []
+        for k in keys[:50]:
+            it = cache.item(k) if cache else None
+            if it is None:
+                g, _, c = k.partition("|")
+                d = self.detail(g, c)
+                out.append({"key": k, **d})
+            else:
+                out.append({**self._chart_item(it), "source": src})
+        return {"source": src, "items": out}
+
+    def detail(self, grade: str, check: str) -> dict:
+        cache, src = self.src.evidence_cache()
+        it = cache.item(f"{grade}|{check}") if cache else None
+        if it is not None:
+            meta, msrc = self.src.table("meta_assoc")
+            row = meta[(meta["group_grade"] == grade) & (meta["check_code"] == check)]
+            ci = self._chart_item(it)
+            return {"source": msrc, "meta": df_records(row)[0] if len(row) else ci["meta"], "dist": ci["dist"],
+                    "trend": ci["trend"]}
+        return self._detail_scan(grade, check)
+
+    def _detail_scan(self, grade: str, check: str) -> dict:
+        meta, source = self.src.table("meta_assoc")
+        row = meta[(meta["group_grade"] == grade) & (meta["check_code"] == check)]
+        return {"source": source, "meta": df_records(row)[0] if len(row) else None,
+                "dist": self.src.distribution(grade, check), "trend": self.src.trend(grade, check)}
+
+
+def make_handler(app: App):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "egg_eval_tool"
+
+        def log_message(self, fmt, *args):  # keep the console quiet
+            return
+
+        def _send(self, code: int, body: bytes, ctype: str):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, obj, code: int = 200):
+            self._send(code, json.dumps(obj, ensure_ascii=False, default=_clean).encode("utf-8"),
+                       "application/json; charset=utf-8")
+
+        def _body(self) -> dict:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not n:
+                return {}
+            return json.loads(self.rfile.read(n).decode("utf-8"))
+
+        def do_GET(self):  # noqa: N802
+            u = urlparse(self.path)
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            try:
+                if u.path in ("/", "/index.html"):
+                    return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
+                if u.path.startswith("/static/"):
+                    p = (STATIC / u.path[len("/static/"):]).resolve()
+                    if STATIC.resolve() not in p.parents or not p.exists():
+                        return self._json({"error": "not found"}, 404)
+                    ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+                    if ctype.startswith("text/") or ctype.endswith("javascript"):
+                        ctype += "; charset=utf-8"
+                    return self._send(200, p.read_bytes(), ctype)
+                if u.path == "/api/status":
+                    return self._json(app.status())
+                if u.path == "/api/storage":
+                    return self._json(app.storage())
+                if u.path == "/api/config":
+                    return self._json({"path": str(app.config_path), "text": app.config_text()})
+                if u.path == "/api/overview":
+                    return self._json(app.overview())
+                if u.path.startswith("/api/table/"):
+                    name = u.path.rsplit("/", 1)[-1]
+                    if name not in RESULT_TABLES:
+                        return self._json({"error": "unknown table"}, 404)
+                    return self._json(app.table(name, q))
+                if u.path == "/api/evidence_bundle":
+                    return self._send(200, app.evidence_bundle(), "application/octet-stream")
+                if u.path == "/api/target_sets":
+                    return self._json(app.target_sets())
+                if u.path == "/api/evidence_keys":
+                    return self._json(app.evidence_keys())
+                if u.path == "/api/evidence_items":
+                    return self._json(app.evidence_items([k for k in q.get("keys", "").split(",") if k]))
+                if u.path == "/api/detail":
+                    return self._json(app.detail(q["grade"], q["check"]))
+                return self._json({"error": "not found"}, 404)
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+
+        def do_POST(self):  # noqa: N802
+            u = urlparse(self.path)
+            try:
+                body = self._body()
+                if u.path == "/api/control":
+                    return self._json(app.control(body.get("command", "")))
+                if u.path == "/api/config":
+                    return self._json(app.save_config(body.get("text", "")))
+                if u.path == "/api/target_sets":
+                    return self._json(app.save_target_set(self._body()))
+                if u.path == "/api/sweetspot":
+                    return self._json(app.sweetspot(body))
+                if u.path == "/api/evidence":
+                    return self._json(export_evidence(app.src, body.get("findings"), body.get("proposals"),
+                                                      top_n=int(body.get("top_n", 10))))
+                if u.path == "/api/fixtures":
+                    from ..fixtures import generate_fixtures
+
+                    generate_fixtures(job=app.job, out=app.job.out_dir / "fixtures")
+                    return self._json({"ok": True})
+                return self._json({"error": "not found"}, 404)
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+
+    return Handler
+
+
+def make_server(config_path: str, host: str = "127.0.0.1", port: int = 8765):
+    app = App(config_path)
+    return ThreadingHTTPServer((host, port), make_handler(app)), app
+
+
+def serve(config_path: str, host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) -> None:
+    httpd, app = make_server(config_path, host, port)
+    url = f"http://{host}:{httpd.server_address[1]}/"
+    print(f"egg_eval_tool UI: {url}  (Ctrl+C to quit)")
+    if open_browser:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()

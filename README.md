@@ -1,2 +1,157 @@
-# EggPlant
-EggPlant
+# egg_eval_tool
+
+등급별로 "그 등급을 강하게 설명하는 평가 항목"을 찾기 위한 **분석 도구의 뼈대(skeleton)** 입니다.
+예시 도메인은 달걀 농장(tray → egg → element → check)이며, 실제 데이터 연결은 전부 **adapter 인터페이스 뒤**에 있습니다.
+이 저장소는 실제 데이터 소스, 자격증명, 실제 스키마 이름을 포함하지 않습니다.
+
+현재 단계: **M1** (spec §17). S0~S2 연산 + 전체 UI. S3 이후 결과 화면은 fixture(고정 결과)로 동작하며 화면마다 배지로 표시됩니다.
+
+---
+
+## 1. 설치
+
+```bash
+python -m pip install -e .            # Python 3.11+
+python -m pip install -e ".[dev]"     # 테스트까지
+```
+
+의존성: numpy, pandas, pyarrow, pyyaml, scipy, openpyxl. UI는 표준 라이브러리 HTTP 서버와 순수 JS/SVG로 동작하며 **외부 CDN을 쓰지 않습니다**(오프라인 환경 가능).
+
+## 2. 빠른 시작 (합성 데이터)
+
+```bash
+python -m egg_eval_tool synth --out sample/data          # 합성 데이터 생성 (실데이터 아님)
+python -m egg_eval_tool validate --config sample/sample.yaml --probe
+python -m egg_eval_tool run --config sample/sample.yaml  # 재개 가능. 다시 실행하면 이어서 진행
+python -m egg_eval_tool ui --config sample/sample.yaml   # http://127.0.0.1:8765
+```
+
+`python -m egg_eval_tool fixtures --config ...` 는 UI용 fixture를 다시 만듭니다(S2 결과가 있으면 그것을 간이 집계해 그럴듯한 값을 만듭니다).
+
+## 3. 실제 데이터 연동 (코드 수정 없음)
+
+pull한 코드는 수정하지 않습니다. 별도 패키지(예: `my_decoder`)에 아래 세 인터페이스의 구현체를 만들고 config에 class 경로만 적습니다.
+
+```yaml
+source:
+  adapter_class: "my_decoder.adapters:EggSource"
+  params: {}                    # 생성자 인자 (키가 *_dir, *_path, path 이면 config 위치 기준 상대경로 해석)
+criteria:
+  mode: "adapter"               # adapter | file
+  adapter_class: "my_decoder.adapters:EggCriteria"
+policy:
+  adapter_class: "my_decoder.adapters:EggPolicy"   # 생략하면 policy_params 사용
+```
+
+### 인터페이스 계약 (interface version 1.0)
+
+| 인터페이스 | 메서드 | 반환 |
+|---|---|---|
+| `SourceAdapter` | `list_units(job: dict) -> list[UnitRef]` | 분석 대상 tray 목록. `job["data"]`의 기간/필터 반영 |
+| | `load_unit(unit: UnitRef, check_codes: list[str]) -> DataFrame` | 한 tray의 wide frame. **요청한 check만** 조회 |
+| | `describe() -> dict` | (선택) 비밀정보 없는 메타 |
+| `CriteriaAdapter` | `list_checks() -> list[CheckMeta]` | 평가 항목 카탈로그 |
+| `PolicyAdapter` | `good_grade()`, `label_mode()`, `grade_order()`, `stage_order()` | 라벨 정책 |
+
+정의는 `src/egg_eval_tool/adapters/base.py`에 있습니다.
+
+**WideFrame 규칙**
+- 필수 컬럼: `tray_id, egg_id, element_id, grade_code` + 요청한 check 컬럼. 메타(`stage_code, check_time, equipment_id, position_*, farm_id`)는 있으면 사용합니다.
+- check 값은 **float32**, 결측은 NaN, 문자열 키/메타는 categorical 권장.
+- **재검사는 adapter가 최종 측정값 + 최종 등급 1행으로 정리**합니다. element 키가 중복되면 계약 오류로 처리합니다.
+- 데이터 소스가 long 형태라면 wide 변환과 그 메모리 관리는 adapter 책임입니다.
+
+**UnitRef**: `unit_id`(문자열), `unit_time`(ISO 날짜, 정렬·주 단위 구간에 사용), `extra`(dict).
+
+**CheckMeta**: `check_code, check_order, stage_code, direction(range|below|above), is_gate, is_composite, category, grade_code, lower, upper, unit`.
+`is_composite=True` 항목은 예측변수에서 자동 제외됩니다(라벨 누수 방지). 판정에 참여하는 항목(`is_gate`)은 `grade_code`가 필수입니다.
+
+file 모드 카탈로그(`check_catalog.csv`/`.xlsx`)의 헤더는 spec §5.2.1과 같습니다. `FileCriteriaAdapter`가 참조 구현입니다.
+
+## 4. 파이프라인 (M1 범위)
+
+| 단계 | 내용 | 산출 |
+|---|---|---|
+| S0 | config·adapter·카탈로그 검증, unit 목록, 조회할 check 결정(예측 check + 판정 check) | `state/s0_resolved.json` |
+| S1 | 샘플 tray로 단계별 조기중단 여부 추정, 정상군 σ, **고정 히스토그램 경계(동결)**, tray당 피크 메모리 | `state/s1_profile.json` |
+| S2 | tray별 충분통계량(`unit_stats`), 등급×항목 효과(`unit_assoc`), 판정 기여(`first_fail`) | `state/units/S2_unit_association/<tray>/` |
+
+S2 효과크기는 δ = 2·AUC − 1 (등급군 vs 정상군, 동률 ½). 비교는 **해당 check 측정 단계까지 도달한 element끼리만** 합니다(조기중단 결측 보정). 표준오차는 Hanley–McNeil 근사에 egg 군집 설계효과(ANOVA ICC)를 곱해 키웁니다.
+
+히스토그램 경계가 바뀌면(check 목록, 구간 수, k 변경 등) 기존 S2 결과는 무효로 보고 다시 계산합니다.
+
+## 5. 재개·상태 규칙
+
+- 작업 단위 = tray. 결과는 임시 디렉터리에 모두 쓴 뒤 **완료 마커와 함께 rename** 한 번으로 커밋됩니다.
+- 시작할 때: 마커와 checksum이 맞으면 건너뛰고, 아니면 삭제 후 재계산합니다. 남은 임시 디렉터리도 정리합니다.
+- 일시정지/중지: `state/control.json`(UI 버튼이 씀). 일시정지는 새 tray 투입만 멈추고 진행 중인 tray는 마무리합니다.
+- worker 수 = min(`max_workers`, `memory_budget_gb` ÷ (tray당 피크 × (1+prefetch)), CPU 수). worker당 BLAS 스레드는 `threads_per_worker`로 고정합니다.
+- 같은 config와 같은 데이터면 같은 결과가 나옵니다(seed는 config).
+
+### 테스트용 장애 주입 환경변수
+| 변수 | 동작 |
+|---|---|
+| `EGG_EVAL_FAULT_AFTER_UNITS=N` | 이번 실행에서 N개 커밋 후 프로세스 강제 종료(종료코드 18) |
+| `EGG_EVAL_FAULT_BEFORE_COMMIT=<tray_id>` | 해당 tray를 다 쓴 뒤 커밋 직전에 강제 종료(17) |
+| `EGG_EVAL_TEST_UNIT_DELAY=초` | tray마다 지연 |
+
+## 6. UI
+
+`python -m egg_eval_tool ui --config ...`
+
+화면: 개요 · 실행 제어 · 설정(검증 후 저장, .bak 백업) · 중요도 랭킹(volume/critical) · 등급별 분석(A 설명력 / C 마지널 위험) · CASE 분류(1/2/3/약함/양방향) · 판정 기여율 · 기준 제안 · 스윗스팟(1차원 곡선 / 2차원 영역, 등급 간 영향표와 이중 효과 경고) · 근거 패키지 내보내기 · 저장소 사용량.
+행이나 막대를 누르면 상세 패널이 열리고, 분포 비교와 tray별 추이는 **S2 실측값**으로 그립니다.
+
+**정적 데모**: `python tools/build_static_demo.py` → `demo/index.html` (서버 없이 열리는 단일 파일, 합성 데이터만 사용). UI를 고친 뒤 다시 실행하면 데모도 갱신됩니다. 실제 데이터로는 만들지 마세요.
+
+결과 테이블은 `out/results/<table>.parquet`이 있으면 그것을, 없으면 `out/fixtures/`를 읽습니다. 화면 배지가 `Fixture` / `실제 결과`를 구분합니다. UI는 §6 스키마에만 의존합니다.
+
+## 7. 산출물 스키마
+
+`src/egg_eval_tool/schemas/__init__.py`의 `SCHEMAS`가 §6 최소 필수 컬럼입니다. 보조 테이블 `importance`, `tradeoff`가 추가되어 있습니다.
+
+근거 패키지(`out/evidence/`)는 집계값만 담고 element 단위 값은 담지 않습니다(테스트로 확인).
+
+## 8. 테스트
+
+```bash
+python -m pytest -q
+EGG_EVAL_FORBIDDEN_TOKENS=/path/to/tokens.txt python -m pytest -q tests/test_forbidden_terms.py
+```
+
+금지어 목록은 내부 정책이라 저장소에 없습니다. 파일 한 줄에 토큰 하나(정규식은 `re:` 접두어)를 적어 환경변수로 넘기면 스캔하고, 없으면 건너뜁니다(skip으로 표시).
+
+포함된 검증: adapter 동적 로드·계약 위반, 카탈로그 csv/xlsx, 라벨 정책, 상태 저장(원자성·checksum·잠금), 통계 정확성(원자료·전수 AUC와 비교), 조기중단 도달 마스크, E2E 신호 복원(심어 둔 CASE3·양방향 신호), 재실행 시 건너뜀, 손상 tray만 재계산, 강제 종료 후 재개(중복·누락 없음), 커밋 직전 종료, 일시정지/중지/재개, config만으로 adapter 교체, fixture 스키마, 스윗스팟 탐색(달성 가능/충돌), UI API·근거 패키지.
+
+## 9. 다음 단계 (spec §17)
+
+| 단계 | 내용 |
+|---|---|
+| M2 | S3 메타분석(REML + HKSJ), 적응형 축소(lfsr), 시기 안정성 π, S4~S6, 주 단위 병합, Excel |
+| M3 | S7 재판정 캐시, 연쇄 재판정, `grade_impact`/`sweet_spot` 실계산 |
+| M4 | S8 검증, AI-bundle, 보존 정책·용량 상한, 증분 모드 |
+
+## 10. 알려진 제한 (M1)
+
+- `unit_stats`는 아직 tray별 파일입니다. check 수가 많으면 tray당 수 MB가 쌓이므로, 주 단위 병합(M2)과 보존 정책(M4) 전까지는 저장 목표(3GB)를 넘을 수 있습니다.
+- fixture 집계는 UI 개발용 간이 방식(고정효과 합산 + 정규 축소)이며 M2 방법이 아닙니다.
+- 화면은 밝은 테마만 지원합니다.
+
+## 워커 운영 (S2)
+
+S2는 감독(supervisor) 프로세스가 워커를 하나씩 직접 띄워 관리합니다. 설정은 `work.max_workers`(상한, CPU 수를 넘지 않음)와 `work.supervisor` 아래 값입니다.
+
+| 기능 | 동작 | 주요 설정 (기본값) |
+|---|---|---|
+| 시작 워커 수 | (여유 메모리 − 예비분) ÷ tray당 예상 메모리, 상한 이내 | `reserve_gb` 1.5 |
+| 메모리 조절 | 사용률 85% 신규 투입 보류 · 90% 목표 −1 · 95% 메모리를 가장 많이 쓰는 작업 정지 후 재대기 · 75% 이하로 60초 유지 시 목표 +1 | `mem_pause` `mem_shrink` `mem_kill` `mem_resume` `grow_after_s` |
+| 투입 조건 | 여유 메모리 − 예비분 ≥ tray당 예상 메모리(관측값 상위 10%) | — |
+| 비정상 종료 복구 | 해당 tray만 재대기, 워커는 2→4→…→60초 간격으로 재시작, tray당 3회 실패 시 실패 처리, 5분에 5회 이상 종료 시 목표 −1 | `max_attempts` `backoff_base_s` `backoff_max_s` `crash_window_s` `crash_limit` |
+| 멈춤 감지 | 응답 없음 120초 또는 tray 처리 시간이 max(30분, 중앙값×4) 초과 시 강제 종료 후 재대기 | `hb_timeout_s` `unit_timeout_min_s` `unit_timeout_factor` |
+| 워커 교체 | 20 tray마다 새 프로세스로 교체 (메모리 단편화 해소) | `max_units_per_worker` |
+| DB 동시 조회 상한 | 0이면 제한 없음 | `db_max_concurrent` |
+| 낮은 우선순위 | 워커를 보통 이하 우선순위로 실행해 PC 사용성 유지 | `low_priority` true |
+| 큰 tray 먼저 | 어댑터가 `UnitRef.extra["size_hint"]`를 주면 큰 것부터 처리해 마지막 꼬리 시간을 줄임 | `order` |
+| 실행 자동 재개 | 화면 서버로 시작한 실행이 비정상 종료되면 15초→… 간격으로 다시 시작(완료 tray는 건너뜀), 시간당 5회까지 | `work.auto_resume` `work.auto_resume_max_per_hour` |
+
+실행 화면의 "워커" 카드에 워커별 상태·tray·단계·경과·메모리, 메모리 사용률(표시선 포함), 최근 조절 이벤트가 표시됩니다. 메모리 측정은 psutil이 있으면 사용하고, 없으면 Windows API / `/proc`로 대신합니다.

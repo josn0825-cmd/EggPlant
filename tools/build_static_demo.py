@@ -1,0 +1,157 @@
+"""Build a single-file static demo of the UI on synthetic data.
+
+    python tools/build_static_demo.py [--out demo/index.html] [--profile small]
+
+The page embeds the API responses (status, overview, all result tables, detail
+views of notable grade x check pairs) and a shim that answers ``/api/*`` in the
+browser, so it opens without the local server. Sweet-spot search runs in the
+browser with the same rules as ``methods.sweetspot``. Run it again after UI
+changes to refresh the demo. The data is synthetic; never build it from real data.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import time
+import datetime as dt
+import json
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from egg_eval_tool.export.results import RESULT_TABLES  # noqa: E402
+from egg_eval_tool.fixtures import generate_fixtures  # noqa: E402
+from egg_eval_tool.orchestrator import run_job  # noqa: E402
+from egg_eval_tool.synthetic import SynthSpec, generate_dataset  # noqa: E402
+from egg_eval_tool.ui.server import STATIC, App, df_records  # noqa: E402
+
+CONFIG = """job_id: "demo-001"
+source:
+  adapter_class: "egg_eval_tool.synthetic:SyntheticSource"
+  params: {data_dir: "./data"}
+criteria: {mode: "file", path: "./data/check_catalog.csv"}
+policy_params: {good_grade: "g0001", label_mode: "provided"}
+targets:
+  - {group_grade: "g0010", type: "ratio", value: 0.01}
+  - {group_grade: "g0020", type: "count", value: 20}
+work: {max_workers: 2, memory_budget_gb: 4, state_dir: "./.state", sampling_trays: 6}
+output: {dir: "./out"}
+"""
+
+
+def collect(profile: str) -> dict:
+    work = Path(tempfile.mkdtemp(prefix="egg_demo_"))
+    try:
+        generate_dataset(work / "data", SynthSpec.profile(profile))
+        cfg = work / "sample.yaml"
+        cfg.write_text(CONFIG, encoding="utf-8")
+        run_job(cfg, workers=1)
+        generate_fixtures(cfg)
+        app = App(str(cfg))
+        tables = {}
+        for name in RESULT_TABLES:
+            df, source = app.src.table(name)
+            tables[name] = {"source": source, "columns": list(df.columns), "rows": df_records(df)}
+        tables["tradeoff"] = _columnar(tables["tradeoff"])
+        pairs = set()
+        for r in tables["meta_assoc"]["rows"]:
+            if (r.get("score") or 0) > 0 or (r.get("score_C") or 0) > 0:
+                pairs.add((r["group_grade"], r["check_code"]))
+        for r in tables["case_table"]["rows"] + tables["criteria_proposal"]["rows"]:
+            pairs.add((r["group_grade"], r["check_code"]))
+        for r in tables["importance"]["rows"]:
+            if r.get("best_grade"):
+                pairs.add((r["best_grade"], r["check_code"]))
+        ek = app.evidence_keys()
+        for r in ek["items"]:
+            pairs.add((r["group_grade"], r["check_code"]))
+        details = {f"{g}|{c}": app.detail(g, c) for g, c in sorted(pairs)}
+        status = app.status()
+        status["worker_alive"] = False
+        status["status"].update(_demo_workers(time.time()))  # illustrative live-pool snapshot (demo only)
+        storage = app.storage()
+        storage["disk_free"] = 200e9
+        config = {"path": "sample/sample.yaml (demo)", "text": CONFIG}
+        return {"status": status, "storage": storage, "config": config, "overview": app.overview(),
+                "tables": tables, "details": details, "evidence_keys": ek,
+                "evidence_bundle_b64": base64.b64encode(app.evidence_bundle()).decode()}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _demo_workers(now: float) -> dict:
+    """A frozen example of the supervisor's live view so the run page shows the worker panel."""
+    rows = [("busy", "tray_0412", "compute", 212, 1.84, 31, 0), ("busy", "tray_0413", "load", 74, 0.62, 30, 0),
+            ("busy", "tray_0409", "db_wait", 12, 0.31, 29, 0), ("busy", "tray_0414", "compute", 160, 1.52, 31, 1),
+            ("busy", "tray_0398", "write", 305, 1.91, 28, 0), ("idle", None, "", None, 0.29, 30, 0),
+            ("backoff", None, "", None, None, 22, 2), ("empty", None, "", None, None, 27, 0)]
+    live = [{"slot": i, "pid": 41000 + i if st not in ("empty", "backoff") else None, "state": st, "unit": u,
+             "attempt": 2 if u == "tray_0398" else (1 if u else None), "phase": ph, "elapsed": el, "rss_gb": r,
+             "peak_gb": r, "units_done": d, "restarts": rs, "last_exit": "exit -9" if rs else None,
+             "backoff_s": 8 if st == "backoff" else None} for i, (st, u, ph, el, r, d, rs) in enumerate(rows)]
+    ev = [(-900, "start", "워커 목표 8 / 최대 8 · tray당 예상 1.60 GB"),
+          (-420, "worker_exit", "W6 종료 (exit -9) · 2초 후 재시작"), (-420, "unit_retry", "tray_0398 대기열로 (시도 1 중단)"),
+          (-180, "mem_shrink", "메모리 91% · 목표 7"), (-120, "mem_shrink", "메모리 90% · 목표 6"),
+          (-14, "worker_exit", "W6 종료 (exit -9) · 4초 후 재시작")]
+    return {"workers": 6, "workers_live": live, "governor": {
+        "target": 6, "max": 8, "cpu": 8, "busy": 5, "mem_total_gb": 31.7, "mem_avail_gb": 4.4, "mem_used": 0.861,
+        "est_unit_gb": 1.91, "admission": "mem_pause", "queue": 588, "db_limit": 4, "db_in_use": 1,
+        "thresholds": {"mem_pause": 0.85, "mem_shrink": 0.9, "mem_kill": 0.95, "mem_resume": 0.75},
+        "events": [{"t": now + dt, "kind": k, "msg": m} for dt, k, m in ev]}}
+
+
+def _columnar(t: dict) -> dict:
+    """Large grid tables travel as columns (strings dictionary-coded) to keep the page small."""
+    rows = t.pop("rows")
+    cols = {}
+    for c in t["columns"]:
+        vals = [r.get(c) for r in rows]
+        if any(isinstance(v, str) for v in vals):
+            dic = sorted({v for v in vals if v is not None})
+            ix = {v: i for i, v in enumerate(dic)}
+            cols[c] = {"dict": dic, "idx": [ix[v] if v is not None else -1 for v in vals]}
+        else:
+            cols[c] = [None if v is None or v != v else float(f"{v:.6g}") for v in vals]
+    t["cols"], t["n"] = cols, len(rows)
+    return t
+
+
+def build(out: Path, profile: str) -> Path:
+    data = collect(profile)
+    data["built"] = dt.date.today().isoformat()
+    blob = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str).replace("</", "<\\/")
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    js = {n: (STATIC / n).read_text(encoding="utf-8") for n in ("charts.js", "evidence.js", "demo_shim.js", "app.js")}
+    for font in ("PretendardVariable.woff2", "GeistMono-Variable.woff2"):
+        b64 = base64.b64encode((STATIC / "fonts" / font).read_bytes()).decode()
+        css = css.replace(f'url("/static/fonts/{font}")', f'url("data:font/woff2;base64,{b64}")')
+    html = html.replace('<link rel="stylesheet" href="/static/style.css">', f"<style>\n{css}\n</style>")
+    html = html.replace("<title>egg_eval_tool</title>", "<title>달걀 평가 분석 UI 데모</title>")
+    scripts = (f"<script>window.DEMO_DATA = {blob};</script>\n"
+               f"<script>\n{js['charts.js']}\n</script>\n<script>\n{js['evidence.js']}\n</script>\n<script>\n{js['demo_shim.js']}\n</script>\n"
+               f"<script>\n{js['app.js']}\n</script>")
+    html = html.replace('<script src="/static/charts.js"></script>\n<script src="/static/evidence.js"></script>\n<script src="/static/app.js"></script>', scripts)
+    if "/static/" in html:
+        raise RuntimeError("unresolved static reference in demo build")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=str(ROOT / "demo" / "index.html"))
+    ap.add_argument("--profile", default="small", choices=["tiny", "small"])
+    a = ap.parse_args()
+    p = build(Path(a.out), a.profile)
+    print(f"demo written: {p} ({p.stat().st_size / 1e6:.2f} MB)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

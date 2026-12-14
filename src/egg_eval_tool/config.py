@@ -1,0 +1,179 @@
+"""Job config loading, defaults and adapter resolution (spec section 7)."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .adapters.base import CheckMeta, validate_checks
+from .adapters.file_criteria import FileCriteriaAdapter
+from .adapters.loader import instantiate
+from .adapters.policy import ConfigPolicy
+
+DEFAULTS: dict[str, Any] = {
+    "job_id": "job",
+    "criteria": {"mode": "file"},
+    "policy": {},
+    "methodology": {
+        "association": "egg_eval_tool.methods:AucAssociation",
+    },
+    "data": {"date_from": None, "date_to": None, "trays": None, "stages": None, "checks": None},
+    "policy_params": {"good_grade": "g0001", "label_mode": "provided"},
+    "targets": [],
+    "analysis": {
+        "item_pairs": {"enabled": False, "top_k": 50},
+        "stats": {"hist_bins": 20, "compaction": "weekly"},
+        "margin": {"k_sigma": 2.0, "data_edge": True},
+        "score": {
+            "lfsr_max": 0.05,
+            "stability_blocks": 10,
+            "pi_min": 0.6,
+            "top_n_volume": 50,
+            "top_n_critical": 50,
+            "mash": False,
+        },
+        "replay": {"sample_trays": 40, "max_candidate_checks": 100},
+        "sweetspot": {"hold_tolerance": 0.001, "side_effect_rel": 0.001, "objective": "max_good"},
+        "rare_grade": {"min_n_unit": 30, "min_units_meta": 20, "min_n_total": 30},
+        "cluster": {"enabled": True},
+        "stratify_by": [],
+        "raw_recheck": {"enabled": False, "top_k": 100, "max_samples": 20000},
+    },
+    "work": {
+        "max_workers": 8,
+        "memory_budget_gb": 24,
+        "threads_per_worker": 1,
+        "auto_resume": True,           # UI restarts a run that died abnormally (resumes from committed units)
+        "auto_resume_max_per_hour": 5,
+        "supervisor": {},  # see orchestrator.supervisor.SUP_DEFAULTS (memory governor, respawn, hang guard)
+        "prefetch": 1,
+        "checkpoint_unit": "tray",
+        "state_dir": "./.state",
+        "resume": True,
+        "sampling_trays": 8,
+        "mode": "full",
+        "window_days": 365,
+        "keep_raw": False,
+        "storage_target_gb": 3,
+        "storage_max_gb": 5,
+        "snapshots_keep": 5,
+        "retention": {
+            "window_partitions": "weekly",
+            "after_window": "monthly_summary",
+            "summary_keep_years": 5,
+        },
+        "seed": 20240101,
+    },
+    "output": {"dir": "./out", "excel": True, "parquet": True, "ai_bundle": True, "evidence_pack": True},
+}
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+class ConfigError(ValueError):
+    pass
+
+
+@dataclass
+class Job:
+    """A resolved job: merged config + instantiated adapters."""
+
+    config: dict
+    base_dir: Path
+    source: Any
+    criteria: Any
+    policy: Any
+
+    @property
+    def job_id(self) -> str:
+        return str(self.config["job_id"])
+
+    def path(self, p: str | Path) -> Path:
+        p = Path(p)
+        return p if p.is_absolute() else (self.base_dir / p).resolve()
+
+    @property
+    def state_dir(self) -> Path:
+        return self.path(self.config["work"]["state_dir"])
+
+    @property
+    def out_dir(self) -> Path:
+        return self.path(self.config["output"]["dir"])
+
+    def config_hash(self) -> str:
+        blob = json.dumps(self.config, sort_keys=True, default=str).encode()
+        return hashlib.sha256(blob).hexdigest()[:16]
+
+    def checks(self) -> list[CheckMeta]:
+        checks = self.criteria.list_checks()
+        validate_checks(checks)
+        return sorted(checks, key=lambda c: c.check_order)
+
+
+def load_config_dict(path: str | Path) -> tuple[dict, Path]:
+    path = Path(path).resolve()
+    with open(path, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+    if not isinstance(raw, dict):
+        raise ConfigError("config root must be a mapping")
+    return _deep_merge(DEFAULTS, raw), path.parent
+
+
+def _resolve_path_params(params: dict, base_dir: Path) -> dict:
+    out = dict(params or {})
+    for k, v in list(out.items()):
+        if isinstance(v, str) and (k.endswith("_dir") or k.endswith("_path") or k == "path") and not Path(v).is_absolute():
+            out[k] = str((base_dir / v).resolve())
+    return out
+
+
+def build_job(cfg: dict, base_dir: Path) -> Job:
+    if "source" not in cfg or "adapter_class" not in (cfg.get("source") or {}):
+        raise ConfigError("source.adapter_class is required")
+    src_cfg = cfg["source"]
+    source = instantiate(src_cfg["adapter_class"], _resolve_path_params(src_cfg.get("params", {}), base_dir))
+
+    crit_cfg = cfg.get("criteria") or {}
+    mode = crit_cfg.get("mode", "file")
+    if mode == "adapter":
+        if "adapter_class" not in crit_cfg:
+            raise ConfigError("criteria.mode=adapter requires criteria.adapter_class")
+        criteria = instantiate(crit_cfg["adapter_class"], _resolve_path_params(crit_cfg.get("params", {}), base_dir))
+    elif mode == "file":
+        if "path" not in crit_cfg:
+            raise ConfigError("criteria.mode=file requires criteria.path")
+        p = Path(crit_cfg["path"])
+        criteria = FileCriteriaAdapter(str(p if p.is_absolute() else (base_dir / p).resolve()))
+    else:
+        raise ConfigError(f"criteria.mode must be adapter|file, got {mode!r}")
+
+    pol_cfg = cfg.get("policy") or {}
+    if pol_cfg.get("adapter_class"):
+        policy = instantiate(pol_cfg["adapter_class"], _resolve_path_params(pol_cfg.get("params", {}), base_dir))
+    else:
+        pp = cfg.get("policy_params") or {}
+        policy = ConfigPolicy(
+            good_grade=pp.get("good_grade", "g0001"),
+            label_mode=pp.get("label_mode", "provided"),
+            grade_order=pp.get("grade_order"),
+            stage_order=pp.get("stage_order"),
+        )
+    return Job(config=cfg, base_dir=base_dir, source=source, criteria=criteria, policy=policy)
+
+
+def load_job(path: str | Path) -> Job:
+    cfg, base = load_config_dict(path)
+    return build_job(cfg, base)
