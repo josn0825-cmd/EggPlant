@@ -55,10 +55,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .folded .navsec + a, .folded nav a + .navsec { margin-top: 0; }
 .folded nav .navsec { display: block; height: 1px; padding: 0; margin: 10px 8px; background: var(--side-hover); font-size: 0; }
 aside {
-  position: sticky; top: 0; height: 100vh; padding: 20px 14px; border-right: 1px solid var(--line);
+  position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 20px 14px; border-right: 1px solid var(--line);
   background: var(--side-bg); color: var(--side-ink); display: flex; flex-direction: column; gap: 4px;
 }
-.brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; }
+.brand { flex: none; display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; }
 .brand svg { width: 30px; height: 30px; }
 .brand b { font-size: 15px; font-weight: 750; letter-spacing: -0.02em; }
 .brand span { display: block; font: 500 11px var(--mono); color: var(--side-ink-3); }
@@ -241,3 +241,7 @@ textarea.cfg { width: 100%; min-height: 520px; height: auto; padding: 14px; font
 .meter > div { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 6px; }
 .meter > span { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--s4-ink); }
 
+
+aside nav { flex: none; }
+aside .foot { flex: none; }
+@media (max-height: 640px) { aside a { padding-block: 6px; } .navsec { padding-top: 8px; } }
