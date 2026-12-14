@@ -179,14 +179,15 @@ class App:
                    for t in body.get("targets", []) if t.get("value") not in (None, "")]
         ss_cfg = self.job.config["analysis"].get("sweetspot", {})
         hold = body.get("hold", {"tolerance": float(ss_cfg.get("hold_tolerance", 0.001))})
+        obj = body.get("objective") or ss_cfg.get("objective", "max_good")
         rel = body.get("side_effect_rel", self.job.config["analysis"].get("sweetspot", {}).get("side_effect_rel", 0.001))
         res = search(trade, sid, targets, baseline=body.get("baseline"), hold=hold, side_effect_rel=float(rel),
-                     good_grade=self.job.policy.good_grade())
+                     good_grade=self.job.policy.good_grade(), objective=obj)
         sub = trade[trade["scenario_id"] == sid]
         fset = set(res.focus or [])
         curves = sub[[(g, m) in fset for g, m in zip(sub["grade_code"], sub["metric"])]]
         return {"grades": sorted(set(sub["grade_code"]) - {"good_loss", self.job.policy.good_grade()}), "point_viol": res.point_viol,
-                "grade_info": res.grade_info, "good": res.good,
+                "grade_info": res.grade_info, "good": res.good, "objective": obj,
                 "focus": [list(f) for f in res.focus or []],
                 "hold_total": sum(1 for t in res.targets if t.get("hold")),"source": source, "scenario_id": sid, "dims": res.dims, "feasible": res.feasible,
                 "targets": res.targets, "hold": hold, "side_effect_rel": float(rel),
@@ -215,7 +216,8 @@ class App:
         sets = [x for x in self.target_sets()["sets"] if x.get("name") != name]
         if not body.get("delete"):
             sets.append({"name": name, "targets": body.get("targets", []),
-                         "tolerance": float(body.get("tolerance", 0.0)), "saved_at": int(time.time())})
+                         "tolerance": float(body.get("tolerance", 0.0)),
+                         "objective": body.get("objective", "max_good"), "saved_at": int(time.time())})
         p = self._sets_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")

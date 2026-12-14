@@ -38,7 +38,7 @@ DEFAULTS: dict[str, Any] = {
             "mash": False,
         },
         "replay": {"sample_trays": 40, "max_candidate_checks": 100},
-        "sweetspot": {"hold_tolerance": 0.001, "side_effect_rel": 0.001},
+        "sweetspot": {"hold_tolerance": 0.001, "side_effect_rel": 0.001, "objective": "max_good"},
         "rare_grade": {"min_n_unit": 30, "min_units_meta": 20, "min_n_total": 30},
         "cluster": {"enabled": True},
         "stratify_by": [],

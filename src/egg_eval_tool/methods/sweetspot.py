@@ -84,8 +84,14 @@ def effective_targets(wide: pd.DataFrame, targets: list[dict], base_i: int, hold
 
 def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
            baseline: dict | None = None, hold: dict | None = None,
-           side_effect_rel: float = SIDE_EFFECT_REL, good_grade: str | None = None) -> SweetSpotResult:
-    """``good_grade`` (higher is better) is never held or targeted; it is reported on its own."""
+           side_effect_rel: float = SIDE_EFFECT_REL, good_grade: str | None = None,
+           objective: str = "max_good") -> SweetSpotResult:
+    """``good_grade`` (higher is better) is never held or targeted; it is reported on its own.
+
+    ``objective``: ``max_good`` picks, among the feasible points (or the least-violating ones),
+    the point with the highest good-grade ratio; ties go to the most central point.
+    ``center`` keeps the most central feasible point.
+    """
     df = tradeoff[tradeoff["scenario_id"] == scenario_id].copy()
     if df.empty:
         raise KeyError(f"unknown scenario {scenario_id!r}")
@@ -130,6 +136,20 @@ def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
     else:
         region, bbox = [], None
         best_i = int(np.argmin(viol))
+
+    if objective == "max_good" and good_grade and (good_grade, "ratio") in wide.columns:
+        gv = wide[(good_grade, "ratio")].to_numpy()
+        cand = np.flatnonzero(ok) if ok.any() else np.flatnonzero(viol <= viol.min() + 1e-12)
+        top = gv[cand].max()
+        keep = cand[gv[cand] >= top - max(abs(top), 1e-12) * 1e-9]
+        if best_i not in keep:
+            if dims == 1:
+                ref = pts["t1"].to_numpy()
+                best_i = int(keep[np.argmin(np.abs(ref[keep] - ref[best_i]))])
+            else:
+                d = (pts["t1"].to_numpy()[keep] - pts["t1"].iloc[best_i]) ** 2 + \
+                    (pts["t2"].to_numpy()[keep] - pts["t2"].iloc[best_i]) ** 2
+                best_i = int(keep[np.argmin(d)])
 
     conflicts = []
     hmap = {(t["group_grade"], t["type"]): t.get("hold", False) for t in tgt}

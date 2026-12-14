@@ -293,6 +293,8 @@ const V = {
           <div class="lbl2">목표 세트</div>
           <div class="setrow"><select id="sets"><option value="">불러오기…</option></select><button class="btn" id="setdel" title="선택한 세트 삭제">삭제</button></div>
           <div class="setrow"><input id="setname" placeholder="현재 목표를 이름 붙여 저장" maxlength="60"><button class="btn" id="setsave">저장</button></div>
+          <div class="lbl2">기본 목표</div>
+          <div class="objrow"><div class="seg mini" id="obj"><button data-o="max_good">${esc(o.good_grade || "양품")} 최대</button><button data-o="center">구간 중앙</button></div><span class="dim" id="objhint"></span></div>
           <div class="lbl2">입력 안 한 등급</div>
           <div class="rule">현행 <b>+</b><input type="number" step="any" min="0" id="tol"><span class="dim">% 까지 허용</span></div>
           <div class="counts" id="counts"></div>
@@ -303,6 +305,13 @@ const V = {
         <div class="goodpin" id="goodpin"></div>
         <div class="hint">목표 칸에 값을 넣으면 목표, 비우면 현상 유지 · Enter로 탐색</div><div id="imp"></div></div>`);
     $("#tol").value = +((first.hold && first.hold.tolerance) || 0) * 100;
+    st.obj = first.objective || "max_good";
+    const drawObj = () => {
+      $$("#obj button").forEach((b) => b.classList.toggle("on", b.dataset.o === st.obj));
+      $("#objhint").textContent = st.obj === "max_good" ? "달성 구간 안에서 양품률이 가장 높은 점" : "달성 구간의 가운데 점";
+    };
+    drawObj();
+    $$("#obj button").forEach((b) => b.onclick = () => { st.obj = b.dataset.o; drawObj(); go(); });
     const dirty = (on = true) => $("#go").classList.toggle("dirty", on);
     const collect = () => [...st.val].filter(([, v]) => v != null && !Number.isNaN(v)).map(([g, v]) => ({ group_grade: g, type: unitOf(g), value: v }));
     const counts = () => {
@@ -349,7 +358,7 @@ const V = {
     };
     $("#q").oninput = (e) => { st.q = e.target.value.trim(); drawTable(); };
     const run = async () => {
-      const r = st.r = await api.post("/api/sweetspot", { scenario_id: sid, targets: collect(), hold: { tolerance: (+$("#tol").value || 0) / 100 } });
+      const r = st.r = await api.post("/api/sweetspot", { scenario_id: sid, targets: collect(), hold: { tolerance: (+$("#tol").value || 0) / 100 }, objective: st.obj });
       const region = r.dims === 1 ? r.region.map(([a, b]) => `${fmt(a, 2)}–${fmt(b, 2)}`).join(", ") : r.bbox ? `${fmt(r.bbox.t1[0], 1)}–${fmt(r.bbox.t1[1], 1)} × ${fmt(r.bbox.t2[0], 1)}–${fmt(r.bbox.t2[1], 1)}` : "";
       const nm = (p) => `${p.group_grade}${p.hold ? "(유지)" : ""}`;
       const conf = r.conflicts.slice(0, 3).map((p) => `${nm(p[0])} ↔ ${nm(p[1])}`).join(", ") + (r.conflicts.length > 3 ? ` 외 ${r.conflicts.length - 3}쌍` : "");
@@ -365,7 +374,7 @@ const V = {
         return `<div class="gp-name"><span class="nm">${esc(gd.grade_code)}</span><span class="dim">최종 양품률</span></div>
           <div class="gp-v"><span class="k">현행</span><b>${fmt(gd.cur * 100, 2)}%</b></div>
           <div class="gp-arrow">→</div>
-          <div class="gp-v"><span class="k">${r.feasible ? "권장점" : "최소 위반점"}</span><b>${fmt(gd.new * 100, 2)}%</b></div>
+          <div class="gp-v"><span class="k">${r.feasible ? "권장점" : "최소 위반점"}${r.objective === "max_good" ? " · 최대화" : ""}</span><b>${fmt(gd.new * 100, 2)}%</b></div>
           <div class="gp-v"><span class="k">증감</span><b class="${cls}">${Math.abs(d) < 1e-12 ? "0%p" : (d > 0 ? "▲ " : "▼ ") + fmt(Math.abs(d) * 100, 2) + "%p"}</b></div>
           <div class="gp-v"><span class="k">기준 범위 내</span><b class="rng">${fmt(gd.min * 100, 2)} ~ ${fmt(gd.max * 100, 2)}%</b></div>`; })();
       st.more = false; dirty(false); counts(); drawTable();
@@ -375,10 +384,10 @@ const V = {
       st.sets = (await api.get("/api/target_sets")).sets || [];
       $("#sets").innerHTML = `<option value="">${st.sets.length ? `불러오기 · ${st.sets.length}개` : "저장된 세트 없음"}</option>` + st.sets.map((x) => `<option value="${esc(x.name)}">${esc(x.name)} · 목표 ${x.targets.length}</option>`).join("");
     };
-    $("#sets").onchange = (e) => { const x = st.sets.find((s) => s.name === e.target.value); if (!x) return; setTargets(x.targets); $("#tol").value = +(x.tolerance * 100).toPrecision(6); $("#setname").value = x.name; go(); };
+    $("#sets").onchange = (e) => { const x = st.sets.find((s) => s.name === e.target.value); if (!x) return; setTargets(x.targets); $("#tol").value = +(x.tolerance * 100).toPrecision(6); if (x.objective) { st.obj = x.objective; drawObj(); } $("#setname").value = x.name; go(); };
     $("#setsave").onclick = async () => {
       const name = $("#setname").value.trim(); if (!name) { $("#setname").focus(); return notify("세트 이름을 입력하세요"); }
-      try { await api.post("/api/target_sets", { name, targets: collect(), tolerance: (+$("#tol").value || 0) / 100 }); await loadSets(); $("#sets").value = name; notify(`저장됨 · ${name}`, false); } catch (e) { notify(e.message); }
+      try { await api.post("/api/target_sets", { name, targets: collect(), tolerance: (+$("#tol").value || 0) / 100, objective: st.obj }); await loadSets(); $("#sets").value = name; notify(`저장됨 · ${name}`, false); } catch (e) { notify(e.message); }
     };
     $("#setdel").onclick = async () => {
       const name = $("#sets").value; if (!name) return notify("삭제할 세트를 고르세요");

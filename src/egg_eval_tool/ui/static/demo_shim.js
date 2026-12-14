@@ -93,6 +93,15 @@
         bbox = { t1: [Math.min(...t1s), Math.max(...t1s)], t2: [Math.min(...t2s), Math.max(...t2s)] };
       }
     } else bestI = viol.reduce((a, v, i) => (v < viol[a] ? i : a), 0);
+    const OBJ = body.objective || "max_good", GK = GOOD + "|ratio";
+    if (OBJ === "max_good" && cols.has(GK)) {
+      const vmin = Math.min(...viol), cand = idxOk.length ? idxOk : viol.map((v, i) => (v <= vmin + 1e-12 ? i : -1)).filter((i) => i >= 0);
+      const top = Math.max(...cand.map((i) => P[i].v[GK])), keep = cand.filter((i) => P[i].v[GK] >= top - Math.max(Math.abs(top), 1e-12) * 1e-9);
+      if (!keep.includes(bestI)) {
+        const d = (i) => (P[i].t1 - P[bestI].t1) ** 2 + (dims === 2 ? (P[i].t2 - P[bestI].t2) ** 2 : 0);
+        bestI = keep.reduce((a, i) => (d(i) < d(a) ? i : a), keep[0]);
+      }
+    }
     const hmap = Object.fromEntries(tg.map((t) => [t.group_grade + "|" + t.type, t.hold]));
     const keys = Object.keys(sat), conflicts = [];
     for (let a = 0; a < keys.length; a++) for (let b = a + 1; b < keys.length; b++) {
@@ -128,7 +137,7 @@
     });
     return json({ grade_info: gradeInfo, good, grades: [...new Set(colList.map((k) => k.split("|")[0]))].filter((g) => !NON_GRADE.has(g) && !SKIP.has(g)).sort(),
       point_viol: P.map((p, i) => [p.t1, dims === 2 ? p.t2 : null, viol[i]]), focus, hold_total: tg.filter((t) => t.hold).length,
-      source: D.tables.tradeoff.source, scenario_id: sid, dims, feasible: idxOk.length > 0, targets: tg, hold, side_effect_rel: SER, region, bbox, best,
+      objective: OBJ, source: D.tables.tradeoff.source, scenario_id: sid, dims, feasible: idxOk.length > 0, targets: tg, hold, side_effect_rel: SER, region, bbox, best,
       violation_sum: viol[bestI], conflicts, impact, curves: rows.filter((r) => fset.has(r.grade_code + "|" + r.metric)),
       checks: [rows[0].check_1, rows[0].check_2].filter((c) => typeof c === "string" && c),
       scenarios, scenario_info: (D.status.fixture || {}).scenarios || {} });
@@ -171,7 +180,7 @@
         const name = String(body.name || "").trim().slice(0, 60);
         if (!name) return json({ error: "이름이 필요합니다" }, 400);
         const sets = loadSets().filter((x) => x.name !== name);
-        if (!body.delete) sets.push({ name, targets: body.targets || [], tolerance: +body.tolerance || 0, saved_at: Math.floor(Date.now() / 1000) });
+        if (!body.delete) sets.push({ name, targets: body.targets || [], tolerance: +body.tolerance || 0, objective: body.objective || "max_good", saved_at: Math.floor(Date.now() / 1000) });
         saveSets(sets); return json({ sets });
       }
       if (path === "/api/control" || path === "/api/fixtures") return json({ error: DEMO_MSG }, 400);
