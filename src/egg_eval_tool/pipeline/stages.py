@@ -216,6 +216,19 @@ def s2_unit_status(store: FileStateStore, unit_id: str, bin_version: str) -> Sta
     return st
 
 
+# Set inside supervised worker processes: phase callback and the shared DB-query semaphore.
+UNIT_HOOK = None   # callable(phase: str) -> None
+DB_SEM = None      # multiprocessing semaphore limiting concurrent source queries
+
+
+def _phase(name: str) -> None:
+    if UNIT_HOOK is not None:
+        try:
+            UNIT_HOOK(name)
+        except Exception:  # noqa: BLE001 - reporting must never break a unit
+            pass
+
+
 def process_unit(cfg: dict, base_dir: str, unit: dict, shared_payload: dict) -> dict:
     """Compute and commit one unit. Returns a small status dict."""
     t0 = time.time()
@@ -232,9 +245,20 @@ def process_unit(cfg: dict, base_dir: str, unit: dict, shared_payload: dict) -> 
             "s1": shared_payload["s1"],
         }
         uctx = unit_context_from(shared, job.policy.good_grade())
-        frame = job.source.load_unit(unit_ref, shared_payload["load_codes"])
+        if DB_SEM is not None:
+            _phase("db_wait")
+            DB_SEM.acquire()
+            _phase("db_acquired")
+        try:
+            _phase("load")
+            frame = job.source.load_unit(unit_ref, shared_payload["load_codes"])
+        finally:
+            if DB_SEM is not None:
+                DB_SEM.release()
+                _phase("db_released")
         validate_wide_frame(frame, shared_payload["load_codes"])
         t_load = time.time() - t0
+        _phase("compute")
         if os.environ.get("EGG_EVAL_TEST_UNIT_DELAY"):
             time.sleep(float(os.environ["EGG_EVAL_TEST_UNIT_DELAY"]))  # test hook: slow units down
         labels = resolve_labels(frame, shared["gates"], job.policy.good_grade(), job.policy.label_mode())
@@ -243,6 +267,7 @@ def process_unit(cfg: dict, base_dir: str, unit: dict, shared_payload: dict) -> 
         tables = strategy.last_tables
         n_rows = len(frame)
         del frame
+        _phase("write")
         tmp = store.tmp_dir(unit_ref.unit_id, S2)
         for name in UNIT_TABLES:
             tables[name].to_parquet(tmp / f"{name}.parquet", index=False, compression="zstd")

@@ -62,7 +62,36 @@ class App:
         self.config_path = Path(config_path).resolve()
         self.lock = threading.Lock()
         self.proc: subprocess.Popen | None = None
+        self.restarts: list[float] = []
         self.reload()
+        threading.Thread(target=self._watchdog, daemon=True, name="job-watchdog").start()
+
+    def _watchdog(self) -> None:
+        """Job-level fallback: if the run this UI started dies abnormally while it should be
+        running, start it again (it resumes from committed units) with a growing delay."""
+        while True:
+            time.sleep(10)
+            try:
+                w = self.job.config["work"]
+                if not w.get("auto_resume", True) or self.proc is None or self.proc.poll() is None:
+                    continue
+                code = self.proc.returncode
+                st = self.store.read_status()
+                if code == 0 or self.store.get_control() != "run" or st.get("state") in ("completed", "stopped"):
+                    continue
+                now = time.time()
+                self.restarts = [t for t in self.restarts if now - t < 3600]
+                if len(self.restarts) >= int(w.get("auto_resume_max_per_hour", 5)):
+                    continue
+                delay = min(300, 15 * 2 ** len(self.restarts))
+                if now - (self.restarts[-1] if self.restarts else 0) < delay:
+                    continue
+                self.restarts.append(now)
+                self.store.log("job_auto_resume", exitcode=code, attempt=len(self.restarts))
+                self.proc = None
+                self.start()
+            except Exception:  # noqa: BLE001 - the watchdog must never die
+                pass
 
     def reload(self):
         self.job = load_job(self.config_path)
@@ -104,6 +133,7 @@ class App:
     def status(self) -> dict:
         st = self.store.read_status()
         return {"status": st, "control": self.store.get_control(), "worker_alive": self.running(),
+                "auto_resumes": len(self.restarts),
                 "log": self.store.tail_log(30), "version": __version__, "job_id": self.job.job_id,
                 "fixture": self.src.fixture_info(), "s2_units": len(self.src.s2_units()),
                 "s1": {k: v for k, v in (self.store.read_global("s1_profile") or {}).items()

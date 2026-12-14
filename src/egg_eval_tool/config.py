@@ -48,6 +48,9 @@ DEFAULTS: dict[str, Any] = {
         "max_workers": 8,
         "memory_budget_gb": 24,
         "threads_per_worker": 1,
+        "auto_resume": True,           # UI restarts a run that died abnormally (resumes from committed units)
+        "auto_resume_max_per_hour": 5,
+        "supervisor": {},  # see orchestrator.supervisor.SUP_DEFAULTS (memory governor, respawn, hang guard)
         "prefetch": 1,
         "checkpoint_unit": "tray",
         "state_dir": "./.state",

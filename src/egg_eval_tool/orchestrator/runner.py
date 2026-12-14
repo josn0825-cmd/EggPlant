@@ -1,11 +1,9 @@
 """JobOrchestrator: unit enumeration, scheduling, pause/resume/stop, status (spec 4, 9, 9.1)."""
 from __future__ import annotations
 
-import multiprocessing as mp
 import os
 import shutil
 import time
-from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from pathlib import Path
 
 from .. import INTERFACE_VERSION, __version__
@@ -14,12 +12,14 @@ from ..pipeline.stages import (
     S2, S0Validate, S1Coverage, StageContext, process_unit, s2_unit_status,
 )
 from ..state.store import FileStateStore, Status
+from .supervisor import Supervisor
 
 THREAD_ENV = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
               "VECLIB_MAXIMUM_THREADS")
 
 
 def plan_workers(cfg: dict, unit_peak_gb: float) -> int:
+    """Upper bound of workers for this run; the supervisor moves the live count below it."""
     w = cfg["work"]
     max_w = max(1, int(w["max_workers"]))
     budget = float(w["memory_budget_gb"])
@@ -94,7 +94,6 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
     fault_after = int(os.environ.get("EGG_EVAL_FAULT_AFTER_UNITS", "0") or 0)
     times, loads, completed_now = [], [], 0
     queue = list(pending)
-    running: dict[Future, str] = {}
 
     def handle(result: dict):
         nonlocal completed_now
@@ -111,45 +110,34 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
             status["avg_unit_seconds"] = sum(times) / len(times)
             status["avg_load_seconds"] = sum(loads) / len(loads)
             remaining = status["units_total"] - status["units_done"]
-            status["eta_seconds"] = remaining * status["avg_unit_seconds"] / max(n_workers, 1)
+            active = max(int(status.get("workers") or n_workers), 1)
+            status["eta_seconds"] = remaining * status["avg_unit_seconds"] / active
         status["last_unit"] = result["unit_id"]
         store.write_status(status)
         if fault_after and completed_now >= fault_after:
             os._exit(18)  # test hook: simulated hard crash of the orchestrator
 
-    executor = None
     if n_workers > 1:
-        executor = ProcessPoolExecutor(max_workers=n_workers, mp_context=mp.get_context("spawn"))
-    try:
-        while queue or running:
+        sup = Supervisor(cfg=cfg, base_dir=base_dir, payload=payload, store=store, status=status, units=queue,
+                         n_max=n_workers, est_unit_gb=float(ctx.shared["s1"].get("unit_peak_gb", 0) or 0),
+                         on_result=handle, unit_seconds=lambda: times)
+        sup.run()
+    else:
+        while queue:
             control = store.get_control()
             if control == "stop":
-                queue.clear()
                 status["state"] = "stopping"
-            elif control == "pause":
+                break
+            if control == "pause":
                 status["state"] = "paused"
-            else:
-                status["state"] = "running"
-                while queue and len(running) < n_workers:
-                    u = queue.pop(0)
-                    if executor is None:
-                        status["current"] = [u.unit_id]
-                        store.write_status(status)
-                        handle(process_unit(cfg, base_dir, u.to_dict(), payload))
-                        break
-                    running[executor.submit(process_unit, cfg, base_dir, u.to_dict(), payload)] = u.unit_id
-            status["current"] = list(running.values())
-            store.write_status(status)
-            if running:
-                done, _ = wait(list(running), timeout=0.5, return_when=FIRST_COMPLETED)
-                for f in done:
-                    running.pop(f)
-                    handle(f.result())
-            elif control == "pause" and queue:
+                store.write_status(status)
                 time.sleep(0.5)
-    finally:
-        if executor is not None:
-            executor.shutdown(wait=True, cancel_futures=True)
+                continue
+            status["state"] = "running"
+            u = queue.pop(0)
+            status["current"] = [u.unit_id]
+            store.write_status(status)
+            handle(process_unit(cfg, base_dir, u.to_dict(), payload))
 
     store.write_manifest({"job_id": job.job_id, "bin_edges_version": version})
     all_done = all(s2_unit_status(store, u.unit_id, version) is Status.DONE for u in units)

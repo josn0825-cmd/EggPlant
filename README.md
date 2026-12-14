@@ -136,3 +136,22 @@ EGG_EVAL_FORBIDDEN_TOKENS=/path/to/tokens.txt python -m pytest -q tests/test_for
 - `unit_stats`는 아직 tray별 파일입니다. check 수가 많으면 tray당 수 MB가 쌓이므로, 주 단위 병합(M2)과 보존 정책(M4) 전까지는 저장 목표(3GB)를 넘을 수 있습니다.
 - fixture 집계는 UI 개발용 간이 방식(고정효과 합산 + 정규 축소)이며 M2 방법이 아닙니다.
 - 화면은 밝은 테마만 지원합니다.
+
+## 워커 운영 (S2)
+
+S2는 감독(supervisor) 프로세스가 워커를 하나씩 직접 띄워 관리합니다. 설정은 `work.max_workers`(상한, CPU 수를 넘지 않음)와 `work.supervisor` 아래 값입니다.
+
+| 기능 | 동작 | 주요 설정 (기본값) |
+|---|---|---|
+| 시작 워커 수 | (여유 메모리 − 예비분) ÷ tray당 예상 메모리, 상한 이내 | `reserve_gb` 1.5 |
+| 메모리 조절 | 사용률 85% 신규 투입 보류 · 90% 목표 −1 · 95% 메모리를 가장 많이 쓰는 작업 정지 후 재대기 · 75% 이하로 60초 유지 시 목표 +1 | `mem_pause` `mem_shrink` `mem_kill` `mem_resume` `grow_after_s` |
+| 투입 조건 | 여유 메모리 − 예비분 ≥ tray당 예상 메모리(관측값 상위 10%) | — |
+| 비정상 종료 복구 | 해당 tray만 재대기, 워커는 2→4→…→60초 간격으로 재시작, tray당 3회 실패 시 실패 처리, 5분에 5회 이상 종료 시 목표 −1 | `max_attempts` `backoff_base_s` `backoff_max_s` `crash_window_s` `crash_limit` |
+| 멈춤 감지 | 응답 없음 120초 또는 tray 처리 시간이 max(30분, 중앙값×4) 초과 시 강제 종료 후 재대기 | `hb_timeout_s` `unit_timeout_min_s` `unit_timeout_factor` |
+| 워커 교체 | 20 tray마다 새 프로세스로 교체 (메모리 단편화 해소) | `max_units_per_worker` |
+| DB 동시 조회 상한 | 0이면 제한 없음 | `db_max_concurrent` |
+| 낮은 우선순위 | 워커를 보통 이하 우선순위로 실행해 PC 사용성 유지 | `low_priority` true |
+| 큰 tray 먼저 | 어댑터가 `UnitRef.extra["size_hint"]`를 주면 큰 것부터 처리해 마지막 꼬리 시간을 줄임 | `order` |
+| 실행 자동 재개 | 화면 서버로 시작한 실행이 비정상 종료되면 15초→… 간격으로 다시 시작(완료 tray는 건너뜀), 시간당 5회까지 | `work.auto_resume` `work.auto_resume_max_per_hour` |
+
+실행 화면의 "워커" 카드에 워커별 상태·tray·단계·경과·메모리, 메모리 사용률(표시선 포함), 최근 조절 이벤트가 표시됩니다. 메모리 측정은 psutil이 있으면 사용하고, 없으면 Windows API / `/proc`로 대신합니다.

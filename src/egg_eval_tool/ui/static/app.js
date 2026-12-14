@@ -102,6 +102,44 @@ async function openDetail(grade, check) {
   } catch (e) { $("#drawer-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
+/* live worker pool (run view) */
+const WSTATE = { busy: ["작업 중", "busy"], idle: ["대기", "idle"], starting: ["시작 중", "start"], retiring: ["교체 중", "start"],
+  backoff: ["재시작 대기", "bad"], empty: ["꺼짐", "off"] };
+const WPHASE = { start: "시작", db_wait: "DB 대기", load: "조회", compute: "계산", write: "저장" };
+const ADMIT = { ok: ["정상", "ok"], mem_pause: ["신규 투입 보류", "warn"], mem_shrink: ["워커 축소", "warn"], mem_kill: ["긴급 정지", "bad"] };
+const EVK = { start: "시작", worker_exit: "워커 종료", unit_retry: "재시도", unit_failed: "실패 처리", crash_shrink: "축소",
+  hang_kill: "멈춤 감지", mem_kill: "메모리 정지", mem_shrink: "메모리 축소", mem_grow: "확대" };
+function workersCard(s, st) {
+  const g = s.governor, ws = s.workers_live;
+  if (!g || !ws) return "";
+  const used = g.mem_used, th = g.thresholds || {};
+  const pctx = (v) => `${(v * 100).toFixed(1)}%`;
+  const ad = ADMIT[g.admission] || [g.admission, "warn"];
+  const sec = (v) => v == null ? "" : v < 90 ? `${fmt(v, 0)}s` : `${fmt(v / 60, 1)}분`;
+  const tiles = ws.map((w) => {
+    const [lab, cls] = WSTATE[w.state] || [w.state, "off"];
+    return `<div class="wt ${cls}">
+      <div class="wh"><b>W${w.slot}</b><span class="wst">${lab}${w.state === "backoff" && w.backoff_s != null ? ` · ${fmt(w.backoff_s, 0)}s` : ""}</span>${w.restarts ? `<span class="wr" data-tip="비정상 종료 후 다시 띄운 횟수${w.last_exit ? `<br>최근: ${esc(w.last_exit)}` : ""}">↻${w.restarts}</span>` : ""}</div>
+      <div class="wu mono">${w.unit ? esc(w.unit) : "–"}${w.attempt > 1 ? `<span class="dim"> #${w.attempt}</span>` : ""}</div>
+      <div class="wm"><span>${w.unit ? (WPHASE[w.phase] || w.phase || "") : ""}</span><span class="mono">${sec(w.elapsed)}</span></div>
+      <div class="wm dim"><span class="mono">${w.rss_gb != null ? fmt(w.rss_gb, 2) + " GB" : ""}</span><span>완료 ${w.units_done}</span></div></div>`;
+  }).join("");
+  const ev = (g.events || []).slice().reverse().slice(0, 6).map((e) => `<div><b>${new Date(e.t * 1000).toLocaleTimeString()}</b><span class="tag ${/kill|exit|failed/.test(e.kind) ? "cw" : "c2"}">${EVK[e.kind] || e.kind}</span> ${esc(e.msg)}</div>`).join("");
+  const mark = (v, cls) => v != null ? `<i class="${cls}" style="left:${v * 100}%"></i>` : "";
+  return `<div class="grid"><div class="card s12 wcard"><h3>${term("워커")}<small>${g.busy} 작업 · 목표 ${g.target} · 최대 ${g.max}</small><span class="sp"></span>
+      <span class="tag ${ad[1] === "ok" ? "c3" : "cw"} term"${gtip(ad[0])}>${ad[0]}</span></h3>
+    <div class="wgov">
+      <div class="memb"><div class="k">${term("메모리")}<span class="mono">${used != null ? pctx(used) : "–"}${g.mem_avail_gb != null ? ` · 여유 ${fmt(g.mem_avail_gb, 1)} GB` : ""}</span></div>
+        <div class="mbar"><div style="width:${used != null ? used * 100 : 0}%" class="${used >= th.mem_shrink ? "bad" : used >= th.mem_pause ? "warn" : ""}"></div>${mark(th.mem_pause, "p")}${mark(th.mem_shrink, "s")}${mark(th.mem_kill, "k")}</div></div>
+      <div class="stat"><div class="k">${term("단위당 예상")}</div><div class="v">${fmt(g.est_unit_gb, 2)}<small> GB</small></div></div>
+      <div class="stat"><div class="k">대기 tray</div><div class="v">${g.queue}</div></div>
+      <div class="stat"><div class="k">${term("DB 동시 조회")}</div><div class="v">${g.db_limit ? `${g.db_in_use}<small> / ${g.db_limit}</small>` : `${g.db_in_use}<small> · 제한 없음</small>`}</div></div>
+      <div class="stat"><div class="k">${term("자동 재개")}</div><div class="v">${st.auto_resumes || 0}</div></div>
+    </div>
+    <div class="wgrid">${tiles}</div>
+    ${ev ? `<div class="wev log">${ev}</div>` : ""}</div></div>`;
+}
+
 /* ------------------------------------------------------------ views */
 const V = {
   async overview() {
@@ -169,7 +207,7 @@ const V = {
               <button class="btn" data-cmd="stop" ${st.worker_alive ? "" : "disabled"}>중지</button>
             </div>
             <div class="kv">
-              <div class="stat"><div class="k">worker</div><div class="v">${s.workers ?? "–"}</div></div>
+              <div class="stat"><div class="k">${term("워커")}</div><div class="v">${s.governor ? `${s.governor.busy}<small class="dim"> / ${s.governor.target}</small>` : s.workers ?? "–"}</div></div>
               <div class="stat"><div class="k">tray당</div><div class="v">${s.avg_unit_seconds ? fmt(s.avg_unit_seconds, 1) + "s" : "–"}</div></div>
               <div class="stat"><div class="k">남은 시간</div><div class="v">${s.eta_seconds ? fmt(s.eta_seconds / 60, 0) + "분" : "–"}</div></div>
             </div></div></div></div>
@@ -179,6 +217,7 @@ const V = {
           ${step("S2", "tray 통계", ph === "S2_done", ph === "S2_unit_association")}
           ${step("S3–S8", "집계 · 기준 (M2+)", false, false)}
         </div></div></div>
+        ${workersCard(s, st)}
         <div class="grid"><div class="card s12"><h3>로그</h3><div class="log">${(st.log || []).slice().reverse().map((l) =>
           `<div><b>${new Date(l.ts * 1000).toLocaleTimeString()}</b>${esc(l.event)} ${esc(l.unit || l.stage || "")} ${esc(l.error || "")}</div>`).join("")}</div></div></div>`);
       $$("button[data-cmd]").forEach((b) => b.addEventListener("click", async () => {
