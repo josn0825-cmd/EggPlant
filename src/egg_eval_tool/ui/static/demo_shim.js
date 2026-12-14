@@ -117,12 +117,22 @@
     const q = url.searchParams;
     const method = ((init && init.method) || "GET").toUpperCase();
     const body = init && init.body ? JSON.parse(init.body) : {};
+    if (method === "GET" && path === "/api/evidence_bundle") {
+      const b = atob(D.evidence_bundle_b64), u = new Uint8Array(b.length);
+      for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+      return new Response(u.buffer, { headers: { "Content-Type": "application/octet-stream" } });
+    }
     if (method === "GET") {
       if (path === "/api/status") return json(D.status);
       if (path === "/api/storage") return json(D.storage);
       if (path === "/api/config") return json(D.config);
       if (path === "/api/overview") return json(D.overview);
       if (path.startsWith("/api/table/")) return table(path.split("/").pop(), q);
+      if (path === "/api/evidence_keys") return json(D.evidence_keys);
+      if (path === "/api/evidence_items") {
+        const keys = (q.get("keys") || "").split(",").filter(Boolean);
+        return json({ source: D.evidence_keys.source, items: keys.map((k) => ({ key: k, ...(D.details[k] || { meta: null, dist: null, trend: [] }) })) });
+      }
       if (path === "/api/detail") {
         const k = q.get("grade") + "|" + q.get("check");
         if (D.details[k]) return json(D.details[k]);

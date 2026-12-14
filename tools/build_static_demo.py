@@ -64,6 +64,9 @@ def collect(profile: str) -> dict:
         for r in tables["importance"]["rows"]:
             if r.get("best_grade"):
                 pairs.add((r["best_grade"], r["check_code"]))
+        ek = app.evidence_keys()
+        for r in ek["items"]:
+            pairs.add((r["group_grade"], r["check_code"]))
         details = {f"{g}|{c}": app.detail(g, c) for g, c in sorted(pairs)}
         status = app.status()
         status["worker_alive"] = False
@@ -71,7 +74,8 @@ def collect(profile: str) -> dict:
         storage["disk_free"] = 200e9
         config = {"path": "sample/sample.yaml (demo)", "text": CONFIG}
         return {"status": status, "storage": storage, "config": config, "overview": app.overview(),
-                "tables": tables, "details": details}
+                "tables": tables, "details": details, "evidence_keys": ek,
+                "evidence_bundle_b64": base64.b64encode(app.evidence_bundle()).decode()}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -82,16 +86,16 @@ def build(out: Path, profile: str) -> Path:
     blob = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str).replace("</", "<\\/")
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     css = (STATIC / "style.css").read_text(encoding="utf-8")
-    js = {n: (STATIC / n).read_text(encoding="utf-8") for n in ("charts.js", "demo_shim.js", "app.js")}
+    js = {n: (STATIC / n).read_text(encoding="utf-8") for n in ("charts.js", "evidence.js", "demo_shim.js", "app.js")}
     for font in ("PretendardVariable.woff2", "GeistMono-Variable.woff2"):
         b64 = base64.b64encode((STATIC / "fonts" / font).read_bytes()).decode()
         css = css.replace(f'url("/static/fonts/{font}")', f'url("data:font/woff2;base64,{b64}")')
     html = html.replace('<link rel="stylesheet" href="/static/style.css">', f"<style>\n{css}\n</style>")
     html = html.replace("<title>egg_eval_tool</title>", "<title>달걀 평가 분석 UI 데모</title>")
     scripts = (f"<script>window.DEMO_DATA = {blob};</script>\n"
-               f"<script>\n{js['charts.js']}\n</script>\n<script>\n{js['demo_shim.js']}\n</script>\n"
+               f"<script>\n{js['charts.js']}\n</script>\n<script>\n{js['evidence.js']}\n</script>\n<script>\n{js['demo_shim.js']}\n</script>\n"
                f"<script>\n{js['app.js']}\n</script>")
-    html = html.replace('<script src="/static/charts.js"></script>\n<script src="/static/app.js"></script>', scripts)
+    html = html.replace('<script src="/static/charts.js"></script>\n<script src="/static/evidence.js"></script>\n<script src="/static/app.js"></script>', scripts)
     if "/static/" in html:
         raise RuntimeError("unresolved static reference in demo build")
     out.parent.mkdir(parents=True, exist_ok=True)

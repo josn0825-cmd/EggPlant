@@ -129,25 +129,35 @@ function histCompare(el, dist) {
   el.innerHTML = legend([{ label: "정상", color: C.teal, line: true }, { label: dist.grade, color: C.coral, line: true }, { label: `마지널 ±${k}σ`, color: C.amberHi }]) + s + "</svg>";
 }
 
-/* per-unit effect over time */
+/* effect over time (weekly or per unit): one path per layer + a single hover overlay */
 function trendChart(el, pts) {
   if (!pts || !pts.length) { el.innerHTML = `<div class="empty">추이 데이터 없음</div>`; return; }
   const W = el.clientWidth || 640, H = 190, L = 44, R = 10, T = 10, B = 22;
   const cl = (v) => Math.max(-1, Math.min(1, v));
-  pts = pts.map((p) => ({ ...p, lo: cl(p.effect - 1.96 * p.se), hi: cl(p.effect + 1.96 * p.se) }));
-  const lo = Math.min(0, ...pts.map((p) => p.lo)), hi = Math.max(0, ...pts.map((p) => p.hi));
-  const x = scale(0, Math.max(pts.length - 1, 1), L + 8, W - R - 8), y = scale(lo, hi, H - B, T);
-  let s = `<svg width="${W}" height="${H}" role="img" aria-label="tray별 효과 추이">`;
+  const P = pts.map((p) => ({ ...p, lo: cl(p.effect - 1.96 * p.se), hi: cl(p.effect + 1.96 * p.se) }));
+  const lo = Math.min(0, ...P.map((p) => p.lo)), hi = Math.max(0, ...P.map((p) => p.hi));
+  const x = scale(0, Math.max(P.length - 1, 1), L + 8, W - R - 8), y = scale(lo, hi, H - B, T);
+  let s = `<svg width="${W}" height="${H}" role="img" aria-label="효과 추이">`;
   niceTicks(lo, hi, 4).forEach((t) => { s += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="${C.grid}"/><text x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t, 2)}</text>`; });
   s += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="${C.axis}"/>`;
-  s += `<path d="${pts.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.effect)}`).join("")}" fill="none" stroke="${C.violet}" stroke-opacity=".5" stroke-width="1.5"/>`;
-  pts.forEach((p, i) => {
-    const col = p.effect < 0 ? C.coral : C.teal;
-    s += `<g${tip(`${esc(p.tray_id)} · ${esc(p.unit_time)}<br>δ ${fmt(p.effect)} ± ${fmt(1.96 * p.se)} · n ${p.n}`)}>`
-      + `<line x1="${x(i)}" x2="${x(i)}" y1="${y(p.lo)}" y2="${y(p.hi)}" stroke="${col}" stroke-opacity=".4" stroke-width="3" stroke-linecap="round"/>`
-      + `<circle cx="${x(i)}" cy="${y(p.effect)}" r="4.5" fill="${col}" stroke="${C.panel}" stroke-width="2"/><rect x="${x(i) - 8}" y="${T}" width="16" height="${H - B - T}" fill="transparent"/></g>`;
-  });
+  const bars = (sign, col) => { const d = P.map((p, i) => (sign(p) ? `M${x(i)},${y(p.lo)}V${y(p.hi)}` : "")).join(""); return d ? `<path d="${d}" stroke="${col}" stroke-opacity=".4" stroke-width="3" stroke-linecap="round"/>` : ""; };
+  s += bars((p) => p.effect >= 0, C.teal) + bars((p) => p.effect < 0, C.coral);
+  s += `<path d="${P.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.effect)}`).join("")}" fill="none" stroke="${C.violet}" stroke-opacity=".5" stroke-width="1.5"/>`;
+  const dots = (sign, col) => { const d = P.map((p, i) => (sign(p) ? `M${x(i) - 0.01},${y(p.effect)}h0.02` : "")).join(""); return d ? `<path d="${d}" stroke="${col}" stroke-width="9" stroke-linecap="round"/>` : ""; };
+  s += dots((p) => p.effect >= 0, C.teal) + dots((p) => p.effect < 0, C.coral);
+  s += `<circle class="hl" r="7" fill="none" stroke="${C.ink}" stroke-width="2" style="display:none"/>`;
+  s += `<rect class="ov" x="${L}" y="${T}" width="${W - L - R}" height="${H - B - T}" fill="transparent" data-tip=""/>`;
+  if (P.length > 1) s += `<text x="${L + 8}" y="${H - 4}">${esc(P[0].label || "")}</text><text x="${W - R - 8}" y="${H - 4}" text-anchor="end">${esc(P[P.length - 1].label || "")}</text>`;
   el.innerHTML = s + "</svg>";
+  const ov = el.querySelector(".ov"), hl = el.querySelector(".hl"), box = el.querySelector("svg");
+  ov.addEventListener("mousemove", (e) => {
+    const px = e.clientX - box.getBoundingClientRect().left;
+    const i = Math.max(0, Math.min(P.length - 1, Math.round((px - (L + 8)) / ((W - R - 8 - (L + 8)) / Math.max(P.length - 1, 1)))));
+    const p = P[i];
+    hl.setAttribute("cx", x(i)); hl.setAttribute("cy", y(p.effect)); hl.style.display = "";
+    ov.setAttribute("data-tip", `${esc(p.label || "")}<br>δ ${fmt(p.effect)} ± ${fmt(1.96 * p.se)} · n ${p.n}`);
+  });
+  ov.addEventListener("mouseleave", () => { hl.style.display = "none"; });
 }
 
 /* sweet spot 1-D: value / target per targeted grade */

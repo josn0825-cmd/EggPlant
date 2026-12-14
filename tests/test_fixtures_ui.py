@@ -112,3 +112,27 @@ def test_ui_api_smoke_and_evidence_has_no_element_values(ran):
         assert not bad["ok"]
     finally:
         httpd.shutdown()
+
+
+def test_evidence_bundle_roundtrip(ran):
+    import struct
+
+    from egg_eval_tool.export.evidence_cache import NULL16
+    from egg_eval_tool.ui.server import App
+
+    d, cfg, truth = ran
+    generate_fixtures(cfg)
+    app = App(str(cfg))
+    b = app.evidence_bundle()
+    n = struct.unpack("<I", b[:4])[0]
+    head = json.loads(b[4:4 + n])
+    base = 4 + n
+    cols = {k: np.frombuffer(b, dtype=v[0], count=v[2], offset=base + v[1]) for k, v in head["cols"].items()}
+    assert all((base + v[1]) % 4 == 0 for v in head["cols"].values())
+    assert len(head["keys"]) == len(head["meta"]) == len(cols["d_off"]) - 1 == len(cols["t_off"]) - 1
+    # dequantised shares match the cache within quantisation error
+    cache, _ = app.src.evidence_cache()
+    k0 = head["keys"][0]
+    lo, hi = head["q"]["d_good"]
+    got = lo + cols["d_good"][cols["d_off"][0]:cols["d_off"][1]] / (NULL16 - 1) * (hi - lo)
+    assert np.allclose(got, cache.dist[k0]["good"], atol=(hi - lo) / 60000 + 1e-9)

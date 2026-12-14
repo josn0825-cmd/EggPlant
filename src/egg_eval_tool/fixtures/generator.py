@@ -347,6 +347,9 @@ def generate_fixtures(config_path: str | Path | None = None, out: str | Path | N
         p = out_dir / f"{name}.parquet"
         df.to_parquet(p, index=False)
         written.append(p)
+    from ..export.evidence_cache import build_evidence_cache
+
+    written += build_evidence_cache(job, m.assign(score=m["score"]), cases, out_dir)
     atomic_write_json(out_dir / "fixture_info.json", {
         "generated": time.time(), "basis": basis, "note": FIXTURE_NOTE, "targets": targets,
         "scenarios": scenarios, "units": len(order), "tables": list(tables)})

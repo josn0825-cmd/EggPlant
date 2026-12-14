@@ -46,6 +46,19 @@ class ResultSource:
         self._cache[(str(path),)] = (mt, df)
         return df
 
+    def evidence_cache(self):
+        """Return (EvidenceCache, source) preferring real results, else fixtures."""
+        from .evidence_cache import EvidenceCache
+
+        if not hasattr(self, "_ev"):
+            self._ev = {"result": EvidenceCache(self.results_dir), "fixture": EvidenceCache(self.fixtures_dir)}
+        if self._ev["result"].available():
+            return self._ev["result"], "result"
+        self.ensure_fixtures()
+        if self._ev["fixture"].available():
+            return self._ev["fixture"], "fixture"
+        return None, ""
+
     def fixture_info(self) -> dict:
         return read_json(self.fixtures_dir / "fixture_info.json", {}) or {}
 
@@ -86,5 +99,5 @@ class ResultSource:
         units = {u["unit_id"]: u.get("unit_time") for u in (self.store.read_global("s0_resolved", {}) or {}).get("units", [])}
         a = a.assign(unit_time=a["tray_id"].map(units))
         a = a.sort_values("unit_time")
-        return [{"tray_id": r.tray_id, "unit_time": r.unit_time, "effect": float(r.effect_size), "se": float(r.se),
+        return [{"label": f"{r.tray_id} · {r.unit_time}", "effect": float(r.effect_size), "se": float(r.se),
                  "n": int(r.n)} for r in a.itertuples()]

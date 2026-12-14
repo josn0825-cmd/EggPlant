@@ -187,7 +187,65 @@ class App:
                 "scenarios": sorted(trade["scenario_id"].unique()),
                 "scenario_info": self.src.fixture_info().get("scenarios", {})}
 
+    @staticmethod
+    def _chart_item(it: dict) -> dict:
+        m = it["meta"]
+        d = it.get("dist")
+        dist = None
+        if d:
+            edges = list(d["lo"]) + [d["hi"][-1]] if d["lo"] else []
+            dist = {"edges": edges, "counts": {m["good_grade"]: [0] + list(d["n_good"]) + [0],
+                                               m["group_grade"]: [0] + list(d["n_grade"]) + [0]},
+                    "good_grade": m["good_grade"], "grade": m["group_grade"], "lower": m.get("lower"),
+                    "upper": m.get("upper"), "sigma_good": m.get("sigma_good"), "k_sigma": m.get("k_sigma", 2.0)}
+        trend = [{"label": t["week"], "effect": t["effect"], "se": t["se"], "n": t["n"]} for t in it.get("trend", [])]
+        return {"key": it["key"], "meta": {k: _clean(v) for k, v in m.items()}, "dist": dist, "trend": trend}
+
+    def evidence_bundle(self) -> bytes:
+        from ..export.evidence_cache import bundle_bytes
+
+        cache, src = self.src.evidence_cache()
+        if cache is None:
+            return b""
+        cache.keys()  # load
+        key = (src, cache._mtime)
+        if getattr(self, "_bundle_key", None) != key:
+            self._bundle, self._bundle_key = bundle_bytes(cache), key
+        return self._bundle
+
+    def evidence_keys(self) -> dict:
+        cache, src = self.src.evidence_cache()
+        if cache is None:
+            return {"source": src, "items": []}
+        rows = sorted(cache.index.values() if cache.keys() else [], key=lambda r: r["rank"])
+        return {"source": src, "items": [{k: _clean(r[k]) for k in ("key", "group_grade", "check_code", "rank",
+                                                                     "case_type", "theta_shrunk", "score")} for r in rows]}
+
+    def evidence_items(self, keys: list[str]) -> dict:
+        cache, src = self.src.evidence_cache()
+        out = []
+        for k in keys[:50]:
+            it = cache.item(k) if cache else None
+            if it is None:
+                g, _, c = k.partition("|")
+                d = self.detail(g, c)
+                out.append({"key": k, **d})
+            else:
+                out.append({**self._chart_item(it), "source": src})
+        return {"source": src, "items": out}
+
     def detail(self, grade: str, check: str) -> dict:
+        cache, src = self.src.evidence_cache()
+        it = cache.item(f"{grade}|{check}") if cache else None
+        if it is not None:
+            meta, msrc = self.src.table("meta_assoc")
+            row = meta[(meta["group_grade"] == grade) & (meta["check_code"] == check)]
+            ci = self._chart_item(it)
+            return {"source": msrc, "meta": df_records(row)[0] if len(row) else ci["meta"], "dist": ci["dist"],
+                    "trend": ci["trend"]}
+        return self._detail_scan(grade, check)
+
+    def _detail_scan(self, grade: str, check: str) -> dict:
         meta, source = self.src.table("meta_assoc")
         row = meta[(meta["group_grade"] == grade) & (meta["check_code"] == check)]
         return {"source": source, "meta": df_records(row)[0] if len(row) else None,
@@ -246,6 +304,12 @@ def make_handler(app: App):
                     if name not in RESULT_TABLES:
                         return self._json({"error": "unknown table"}, 404)
                     return self._json(app.table(name, q))
+                if u.path == "/api/evidence_bundle":
+                    return self._send(200, app.evidence_bundle(), "application/octet-stream")
+                if u.path == "/api/evidence_keys":
+                    return self._json(app.evidence_keys())
+                if u.path == "/api/evidence_items":
+                    return self._json(app.evidence_items([k for k in q.get("keys", "").split(",") if k]))
                 if u.path == "/api/detail":
                     return self._json(app.detail(q["grade"], q["check"]))
                 return self._json({"error": "not found"}, 404)

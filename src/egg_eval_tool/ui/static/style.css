@@ -258,7 +258,10 @@ aside .foot { flex: none; }
 .pa-i .nm { font-size: 12.5px; }
 .pb { overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
 .ev { margin-bottom: 16px; scroll-margin-top: 4px; }
-.evf { min-height: 470px; } .evs { min-height: 700px; }
+.vin { position: relative; }
+.vcard { position: absolute; left: 0; right: 4px; margin: 0; overflow: hidden; }
+.cv { display: block; width: 100%; height: 250px; }
+.cv.big { height: 520px; margin: 14px 0; }
 .ev-h { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .ev-h h3 { margin: 0 6px 0 0; font: 700 16px var(--mono); letter-spacing: -0.02em; }
 .ev .stats { margin: 14px 0; }

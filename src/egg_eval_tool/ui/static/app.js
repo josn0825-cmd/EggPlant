@@ -307,71 +307,15 @@ const V = {
   },
 
   async evidence() {
-    const [m, cs, o] = await Promise.all([api.get(`/api/table/meta_assoc?limit=30&min_score=0.0000001`),
-      api.get(`/api/table/case_table?limit=100000`), api.get("/api/overview")]);
-    setSource(m.source);
-    const first = await api.post("/api/sweetspot", { targets: o.targets });
-    const info = first.scenario_info || {};
-    const cmap = new Map(cs.rows.map((r) => [r.group_grade + "|" + r.check_code, r.case_type]));
-    const items = m.rows.map((r) => ({ kind: "f", g: r.group_grade, c: r.check_code, score: r.score, theta: r.theta_shrunk, case: cmap.get(r.group_grade + "|" + r.check_code) }))
-      .concat(first.scenarios.map((s) => ({ kind: "s", id: s, checks: (info[s] && info[s].checks) || [s] })));
-    const label = (it) => it.kind === "f" ? `${it.g} × ${it.c}` : it.checks.join(" + ");
-    view(`<div class="split">
-      <div class="pa card">
-        <div class="pa-h"><b>근거 항목</b><span class="dim mono">${items.length}</span><span class="sp"></span><button class="btn sm" id="exp" title="로컬 서버에서 out/evidence 로 저장">내보내기</button></div>
-        <div class="pa-g">발견</div>
-        ${items.map((it, i) => it.kind === "f" ? `<button class="pa-i" data-i="${i}"><span class="nm">${esc(it.g)}</span><span class="nm">${esc(it.c)}</span>${it.theta < 0 ? `<span class="tag cw">▼</span>` : `<span class="tag c3">▲</span>`}</button>`
-          : (it === items.find((x) => x.kind === "s") ? `<div class="pa-g">기준 시나리오</div>` : "") + `<button class="pa-i" data-i="${i}"><span class="nm" style="grid-column:span 2">${esc(it.checks.map((c) => c.replace("check_", "")).join(" + "))}</span><span class="tag c2">◎</span></button>`).join("")}
-      </div>
-      <div class="pb" id="pb">${items.map((it, i) => `<section class="card ev ${it.kind === "f" ? "evf" : "evs"}" id="ev-${i}" data-i="${i}">
-          <div class="ev-h"><h3>${esc(label(it))}</h3>${it.kind === "f" ? caseTag(it.case) + (it.theta < 0 ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>`) : `<span class="tag c2">기준 시나리오</span>`}</div>
-          <div class="ev-b"><div class="empty">…</div></div></section>`).join("")}<div style="height:40vh"></div></div>
-    </div>`);
-    const pb = $("#pb"), btns = $$(".pa-i");
-    const mark = (i) => { btns.forEach((b) => b.classList.toggle("on", +b.dataset.i === i)); const b = btns.find((x) => +x.dataset.i === i); if (b) b.scrollIntoView({ block: "nearest" }); };
-    let lock = 0;
-    const jump = (i) => { pb.scrollTop = $("#ev-" + i).offsetTop - pb.offsetTop - 4; };
-    btns.forEach((b) => b.addEventListener("click", async () => {
-      const i = +b.dataset.i; lock = Date.now() + 1500; mark(i);
-      await render($("#ev-" + i)); jump(i);
-      setTimeout(() => jump(i), 350); setTimeout(() => jump(i), 900);   // re-anchor after nearby sections render
-    }));
-    const render = async (sec) => {
-      if (sec.dataset.done) return;
-      sec.dataset.done = "1";
-      const it = items[+sec.dataset.i], body = $(".ev-b", sec);
-      try {
-        if (it.kind === "f") {
-          const d = await api.get(`/api/detail?grade=${encodeURIComponent(it.g)}&check=${encodeURIComponent(it.c)}`);
-          const mm = d.meta || {};
-          body.innerHTML = `<div class="stats">${[["효과 δ", mm.theta_shrunk], ["score A", mm.score], ["lfsr", mm.lfsr], ["안정성 π", mm.pi_stability]]
-            .map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div>
-            <div class="ev-2"><div><div class="ev-t">분포</div><div class="d1"></div></div><div><div class="ev-t">tray별 효과</div><div class="d2"></div></div></div>`;
-          histCompare($(".d1", body), d.dist);
-          trendChart($(".d2", body), d.trend);
-        } else {
-          const r = await api.post("/api/sweetspot", { scenario_id: it.id, targets: o.targets });
-          body.innerHTML = `<div class="verdict ${r.feasible ? "ok" : "no"}" style="font-size:15px"><i>${r.feasible ? "✓" : "✕"}</i>${r.feasible ? "모든 목표 달성 가능" : "동시 달성 불가"}</div>
-            <div class="d1" style="margin:14px 0"></div><div class="d2"></div>`;
-          if (r.dims === 1) curves1D($(".d1", body), r, o.targets); else heat2D($(".d1", body), r, o.targets);
-          $(".d2", body).innerHTML = impactTable(r.impact);
-        }
-      } catch (e) { body.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
-    };
-    const lazy = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) render(e.target); }), { root: pb, rootMargin: "300px 0px" });
-    const spy = new IntersectionObserver((es) => {
-      if (Date.now() < lock) return;
-      const vis = es.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-      if (vis.length) mark(+vis[0].target.dataset.i);
-    }, { root: pb, rootMargin: "0px 0px -70% 0px" });
-    $$(".ev", pb).forEach((s) => { lazy.observe(s); spy.observe(s); });
-    mark(0);
-    $("#exp").onclick = async () => {
-      try {
-        const r = await api.post("/api/evidence", { findings: items.filter((x) => x.kind === "f").map((x) => ({ group_grade: x.g, check_code: x.c })), proposals: items.filter((x) => x.kind === "s").map((x) => x.id) });
-        notify(`내보냄 · ${r.dir}`, false);
-      } catch (e) { notify(e.message); }
-    };
+    const o = await api.get("/api/overview");
+    const ss = await api.post("/api/sweetspot", { targets: o.targets });
+    setSource(ss.source);
+    await EV.mount($("#view"), {
+      targets: o.targets, scenarios: ss.scenarios, info: ss.scenario_info || {},
+      onExport: async () => {
+        try { const r = await api.post("/api/evidence", { top_n: 1000 }); notify(`내보냄 · ${r.dir}`, false); } catch (e) { notify(e.message); }
+      },
+    });
   },
 
   async storage() {
