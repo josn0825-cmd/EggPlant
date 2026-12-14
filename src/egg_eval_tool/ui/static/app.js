@@ -358,6 +358,18 @@ async function route() {
   try { await V[key](param ? decodeURIComponent(param) : undefined); } catch (e) { view(`<div class="card"><div class="bad-t">${esc(e.message)}</div></div>`); }
 }
 addEventListener("hashchange", route);
+(function sidebarFold() {
+  const shell = $(".shell");
+  let folded = false;
+  try { folded = localStorage.getItem("egg-side-folded") === "1"; } catch (e) { /* storage unavailable */ }
+  shell.classList.toggle("folded", folded);
+  $("#fold").addEventListener("click", () => {
+    folded = !shell.classList.contains("folded");
+    shell.classList.toggle("folded", folded);
+    try { localStorage.setItem("egg-side-folded", folded ? "1" : "0"); } catch (e) { /* storage unavailable */ }
+    setTimeout(route, 220);  // redraw charts for the new width
+  });
+})();
 addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
 refreshHeader().then(route);
 setInterval(refreshHeader, 4000);

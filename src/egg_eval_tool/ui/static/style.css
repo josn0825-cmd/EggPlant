@@ -39,7 +39,21 @@ body {
 button, input, select, textarea { font: inherit; color: inherit; }
 
 /* ---------- shell ---------- */
-.shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; background: linear-gradient(90deg, var(--side-bg) 232px, transparent 232px); }
+.shell { --side-w: 232px; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); min-height: 100vh;
+  background: linear-gradient(90deg, var(--side-bg) var(--side-w), transparent var(--side-w)); transition: grid-template-columns .2s; }
+.shell.folded { --side-w: 68px; }
+.fold { order: 3; margin-left: auto; width: 30px; height: 30px; border-radius: 8px; border: 0; background: transparent; color: var(--side-ink-2);
+  display: grid; place-items: center; cursor: pointer; flex: none; padding: 0; }
+.fold:hover { background: var(--side-hover); color: var(--side-ink); }
+.fold svg { width: 18px; height: 18px; }
+.folded aside { padding: 20px 10px; }
+.folded .brand { flex-direction: column; gap: 10px; padding: 4px 0 18px; }
+.folded .brand .bt, .folded .lbl, .folded .navsec, .folded aside .foot { display: none; }
+.folded .fold { margin: 0; order: 0; }
+.folded aside a { justify-content: center; padding: 10px 0; }
+.folded aside a svg { width: 19px; height: 19px; }
+.folded .navsec + a, .folded nav a + .navsec { margin-top: 0; }
+.folded nav .navsec { display: block; height: 1px; padding: 0; margin: 10px 8px; background: var(--side-hover); font-size: 0; }
 aside {
   position: sticky; top: 0; height: 100vh; padding: 20px 14px; border-right: 1px solid var(--line);
   background: var(--side-bg); color: var(--side-ink); display: flex; flex-direction: column; gap: 4px;
