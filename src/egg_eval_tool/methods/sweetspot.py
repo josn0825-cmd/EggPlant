@@ -39,6 +39,7 @@ class SweetSpotResult:
     targets: list = None         # effective targets (explicit + hold)
     point_viol: list = None      # [t1, t2|None, violation] per grid point, over all effective targets
     focus: list = None           # (grade, metric) pairs worth plotting: explicit + worst held grades
+    grade_info: list = None      # per grade: current values, largest rise/fall over the grid, moving flag
 
     def to_row(self, targets: list[dict], checks: list[str]) -> dict:
         return {
@@ -157,9 +158,20 @@ def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
             [(t["group_grade"], t["type"]) for t in worst]
     pv = [[float(pts["t1"].iloc[i]), float(pts["t2"].iloc[i]) if dims == 2 else None, float(viol[i])]
           for i in range(len(pts))]
+    info = []
+    for g in sorted({g for g, _ in wide.columns}):
+        metric = "ratio" if (g, "ratio") in wide.columns else next(m for gg, m in wide.columns if gg == g)
+        v = wide[(g, metric)].to_numpy()
+        cur = float(v[base_i])
+        rel = (v - cur) / abs(cur) if cur else np.where(v > 0, np.inf, 0.0)
+        up, down = float(np.nanmax(rel)), float(np.nanmin(rel))
+        info.append({"grade_code": g, "metric": metric, "cur_ratio": cur if metric == "ratio" else None,
+                     "cur_count": float(wide[(g, "count")].iloc[base_i]) if (g, "count") in wide.columns else None,
+                     "max_up": up if np.isfinite(up) else 1e9, "max_down": down,
+                     "moving": bool(max(up, -down) > side_effect_rel)})
     tg_grades = {g for g, _ in tmap}
     rows = [r for r in rows if (r["grade_code"], r["metric"]) in tmap
             or (r["grade_code"] not in tg_grades and (r["metric"] == "ratio" or r["grade_code"] in NON_GRADE))]
     impact = pd.DataFrame(rows)
     return SweetSpotResult(scenario_id, dims, bool(ok.any()), region, bbox, best, float(viol[best_i]),
-                           conflicts, impact, df, tgt, pv, focus)
+                           conflicts, impact, df, tgt, pv, focus, info)

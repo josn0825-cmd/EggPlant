@@ -177,13 +177,15 @@ class App:
         sid = body.get("scenario_id") or sorted(trade["scenario_id"].unique())[0]
         targets = [{"group_grade": t["group_grade"], "type": t["type"], "value": float(t["value"])}
                    for t in body.get("targets", []) if t.get("value") not in (None, "")]
-        hold = body.get("hold", {"tolerance": 0.0})
+        ss_cfg = self.job.config["analysis"].get("sweetspot", {})
+        hold = body.get("hold", {"tolerance": float(ss_cfg.get("hold_tolerance", 0.001))})
         rel = body.get("side_effect_rel", self.job.config["analysis"].get("sweetspot", {}).get("side_effect_rel", 0.001))
         res = search(trade, sid, targets, baseline=body.get("baseline"), hold=hold, side_effect_rel=float(rel))
         sub = trade[trade["scenario_id"] == sid]
         fset = set(res.focus or [])
         curves = sub[[(g, m) in fset for g, m in zip(sub["grade_code"], sub["metric"])]]
         return {"grades": sorted(set(sub["grade_code"]) - {"good_loss"}), "point_viol": res.point_viol,
+                "grade_info": res.grade_info,
                 "focus": [list(f) for f in res.focus or []],
                 "hold_total": sum(1 for t in res.targets if t.get("hold")),"source": source, "scenario_id": sid, "dims": res.dims, "feasible": res.feasible,
                 "targets": res.targets, "hold": hold, "side_effect_rel": float(rel),
@@ -193,6 +195,32 @@ class App:
                 "checks": [c for c in (sub["check_1"].iloc[0], sub["check_2"].iloc[0]) if isinstance(c, str)],
                 "scenarios": sorted(trade["scenario_id"].unique()),
                 "scenario_info": self.src.fixture_info().get("scenarios", {})}
+
+    # ---- saved target sets (named presets for the sweet-spot screen) ----
+    def _sets_path(self) -> Path:
+        return self.job.state_dir / "target_sets.json"
+
+    def target_sets(self) -> dict:
+        p = self._sets_path()
+        try:
+            return {"sets": json.loads(p.read_text(encoding="utf-8"))}
+        except (OSError, ValueError):
+            return {"sets": []}
+
+    def save_target_set(self, body: dict) -> dict:
+        name = str(body.get("name", "")).strip()[:60]
+        if not name:
+            raise ValueError("이름이 필요합니다")
+        sets = [x for x in self.target_sets()["sets"] if x.get("name") != name]
+        if not body.get("delete"):
+            sets.append({"name": name, "targets": body.get("targets", []),
+                         "tolerance": float(body.get("tolerance", 0.0)), "saved_at": int(time.time())})
+        p = self._sets_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(sets, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(p)
+        return {"sets": sets}
 
     @staticmethod
     def _chart_item(it: dict) -> dict:
@@ -313,6 +341,8 @@ def make_handler(app: App):
                     return self._json(app.table(name, q))
                 if u.path == "/api/evidence_bundle":
                     return self._send(200, app.evidence_bundle(), "application/octet-stream")
+                if u.path == "/api/target_sets":
+                    return self._json(app.target_sets())
                 if u.path == "/api/evidence_keys":
                     return self._json(app.evidence_keys())
                 if u.path == "/api/evidence_items":
@@ -331,6 +361,8 @@ def make_handler(app: App):
                     return self._json(app.control(body.get("command", "")))
                 if u.path == "/api/config":
                     return self._json(app.save_config(body.get("text", "")))
+                if u.path == "/api/target_sets":
+                    return self._json(app.save_target_set(self._body()))
                 if u.path == "/api/sweetspot":
                     return self._json(app.sweetspot(body))
                 if u.path == "/api/evidence":

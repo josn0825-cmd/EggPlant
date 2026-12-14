@@ -272,7 +272,7 @@ const EV = (() => {
     async function loadScenario(it) {
       if (it._loading) return; it._loading = true;
       try {
-        const r = await api.post("/api/sweetspot", { scenario_id: it.id, targets, hold: { tolerance: 0 } });
+        const r = await api.post("/api/sweetspot", { scenario_id: it.id, targets });
         SCN.set(it.key, r);
         const el = [...active.values()].find((e) => e._idx === items.indexOf(it)); if (el) fill(el, el._idx);
       } finally { it._loading = false; }

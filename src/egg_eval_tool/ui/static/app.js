@@ -279,88 +279,105 @@ const V = {
     const first = await api.post("/api/sweetspot", { scenario_id: param || null, targets: o.targets });
     setSource(first.source);
     const sid = first.scenario_id, info = first.scenario_info || {};
-    const grades = first.grades || [];
-    const hasLoss = first.impact.some((x) => x.grade_code === "good_loss");
-    const st = { tg: new Map((o.targets || []).filter((t) => grades.includes(t.group_grade)).map((t) => [t.group_grade, { type: t.type, value: t.value }])), loss: null, filt: "key", q: "", more: false, r: null };
-    const unitVal = (t, v) => t === "ratio" ? fmt(v * 100, 3) + "%" : fmt(v, 2) + "개";
+    const gi = new Map((first.grade_info || []).map((x) => [x.grade_code, x]));
+    const all = [...gi.keys()];
+    const st = { unit: new Map(), val: new Map(), filt: "move", q: "", more: false, r: null, sets: [] };
+    const setTargets = (ts) => { st.unit.clear(); st.val.clear(); (ts || []).filter((t) => gi.has(t.group_grade)).forEach((t) => { st.unit.set(t.group_grade, t.type); st.val.set(t.group_grade, +t.value); }); };
+    setTargets(o.targets);
+    const unitOf = (g) => g === "good_loss" ? "ratio" : st.unit.get(g) || "ratio";
+    const unitVal = (t, v) => v == null ? "–" : t === "ratio" ? fmt(v * 100, 3) + "%" : fmt(v, 2) + "개";
+    const relTxt = (v) => (v > 0 ? "+" : "") + (Math.abs(v) >= 1e8 ? "신규" : fmt(v * 100, Math.abs(v) < 0.01 ? 2 : 1) + "%");
     view(`<div class="bar"><div class="seg">${first.scenarios.map((s) => `<button data-s="${esc(s)}" class="${s === sid ? "on" : ""}">${esc(((info[s] && info[s].checks) || [s]).map((c) => c.replace("check_", "")).join(" + "))}</button>`).join("")}</div></div>
       <div class="grid">
-        <div class="card s4"><h3>등급별 목표 상한</h3>
-          <div class="add"><input id="addg" list="glist" placeholder="등급 추가 · ${grades.length}개 중 검색" autocomplete="off"><datalist id="glist">${grades.map((g) => `<option value="${esc(g)}">`).join("")}</datalist></div>
-          <div class="tgt" id="tgt"></div>
-          <div class="holdline" id="holdline"></div>
-          <div class="tol"><span>현상 유지 허용폭</span><input type="number" step="any" min="0" id="tol" value="0"><span class="dim">%</span></div>
-          <button class="btn pri" id="go" style="width:100%;justify-content:center;margin-top:14px">탐색</button></div>
+        <div class="card s4 cond"><h3>조건</h3>
+          <div class="lbl2">목표 세트</div>
+          <div class="setrow"><select id="sets"><option value="">불러오기…</option></select><button class="btn" id="setdel" title="선택한 세트 삭제">삭제</button></div>
+          <div class="setrow"><input id="setname" placeholder="현재 목표를 이름 붙여 저장" maxlength="60"><button class="btn" id="setsave">저장</button></div>
+          <div class="lbl2">입력 안 한 등급</div>
+          <div class="rule">현행 <b>+</b><input type="number" step="any" min="0" id="tol"><span class="dim">% 까지 허용</span></div>
+          <div class="counts" id="counts"></div>
+          <button class="btn pri" id="go">탐색</button></div>
         <div class="card s8"><div id="sum"></div><div id="chart" style="margin-top:14px"></div></div>
       </div>
-      <div class="card"><div class="imphead"><h3>등급 간 영향</h3><div class="seg mini" id="filt"></div><input id="q" placeholder="등급 검색" autocomplete="off"></div><div id="imp"></div></div>`);
-    const drawTargets = () => {
-      const row = (g, t, fixed) => `<div class="tr" data-g="${esc(g)}"><span class="nm">${esc(fixed ? "정상 손실" : g)}</span>
-        ${fixed ? `<span class="unit dim">%</span>` : `<div class="seg mini"><button data-u="ratio" class="${t.type === "ratio" ? "on" : ""}">%</button><button data-u="count" class="${t.type === "count" ? "on" : ""}">개</button></div>`}
-        <input type="number" step="any" min="0" value="${t.value == null ? "" : t.type === "ratio" ? +(t.value * 100).toPrecision(6) : t.value}" placeholder="${fixed ? "제약 없음" : "값 입력"}">
-        ${fixed ? "<span></span>" : `<button class="x" title="빼기 (현상 유지로)">×</button>`}</div>`;
-      $("#tgt").innerHTML = [...st.tg].map(([g, t]) => row(g, t)).join("") + (hasLoss ? row("good_loss", { type: "ratio", value: st.loss }, true) : "")
-        || `<div class="empty">목표 없음</div>`;
-      $("#holdline").innerHTML = `<b>${grades.length - st.tg.size}</b>개 등급 현상 유지 <span class="dim">· 입력하지 않은 등급 전부</span>`;
-      $$("#tgt .tr").forEach((tr) => {
-        const g = tr.dataset.g, inp = tr.querySelector("input");
-        inp.oninput = () => { const v = inp.value === "" ? null : +inp.value; if (g === "good_loss") st.loss = v === null ? null : v / 100; else { const t = st.tg.get(g); t.value = v === null ? null : t.type === "ratio" ? v / 100 : v; } };
-        $$(".seg.mini button", tr).forEach((b) => b.onclick = () => { st.tg.set(g, { type: b.dataset.u, value: null }); drawTargets(); });
-        const x = tr.querySelector(".x"); if (x) x.onclick = () => { st.tg.delete(g); drawTargets(); };
-      });
+      <div class="card"><div class="imphead"><h3>등급 목표 · 영향</h3><div class="seg mini" id="filt"></div><input id="q" placeholder="등급 검색" autocomplete="off"></div>
+        <div class="hint">목표 칸에 값을 넣으면 목표, 비우면 현상 유지 · Enter로 탐색</div><div id="imp"></div></div>`);
+    $("#tol").value = +((first.hold && first.hold.tolerance) || 0) * 100;
+    const dirty = (on = true) => $("#go").classList.toggle("dirty", on);
+    const collect = () => [...st.val].filter(([, v]) => v != null && !Number.isNaN(v)).map(([g, v]) => ({ group_grade: g, type: unitOf(g), value: v }));
+    const counts = () => {
+      const r = st.r, nT = collect().length, nMove = (r ? r.grade_info : first.grade_info).filter((x) => x.moving && x.grade_code !== "good_loss").length;
+      $("#counts").innerHTML = `<div><b>${nT}</b><span>목표</span></div><div><b>${all.filter((g) => g !== "good_loss").length - collect().filter((t) => t.group_grade !== "good_loss").length}</b><span>현상 유지</span></div><div><b>${nMove}</b><span>영향 등급</span></div>`;
     };
-    const addGrade = (g, focus = true) => {
-      if (!grades.includes(g)) return notify(`없는 등급: ${g}`);
-      if (!st.tg.has(g)) { const cur = st.r && st.r.impact.find((x) => x.grade_code === g && x.metric === "ratio"); st.tg.set(g, { type: "ratio", value: cur ? cur.cur_value : null }); }
-      drawTargets();
-      if (focus) { const inp = $(`#tgt .tr[data-g="${CSS.escape(g)}"] input`); inp && (inp.focus(), inp.select()); }
-    };
-    $("#addg").onchange = (e) => { const g = e.target.value.trim(); e.target.value = ""; if (g) addGrade(g); };
-    const collect = () => [...st.tg].filter(([, t]) => t.value != null).map(([g, t]) => ({ group_grade: g, type: t.type, value: t.value }))
-      .concat(st.loss != null ? [{ group_grade: "good_loss", type: "ratio", value: st.loss }] : []);
-    const isWarn = (x) => x.side_effect || x.status === "exceeded";
-    const drawImpact = () => {
+    const isWarn = (x) => x && (x.side_effect || x.status === "exceeded");
+    const drawTable = () => {
       const r = st.r; if (!r) return;
-      const rel = (x) => x.cur_value ? (x.new_value - x.cur_value) / Math.abs(x.cur_value) : 0;
-      const tgt = (x) => x.target_type && x.target_type !== "hold";
-      const key = (x) => isWarn(x) || tgt(x);
-      const nW = r.impact.filter(isWarn).length, nK = r.impact.filter(key).length;
-      $("#filt").innerHTML = [["key", `목표+주의 ${nK}`], ["warn", `주의 ${nW}`], ["all", `전체 ${r.impact.length}`]].map(([k, l]) => `<button data-f="${k}" class="${st.filt === k ? "on" : ""}">${l}</button>`).join("");
-      $$("#filt button").forEach((b) => b.onclick = () => { st.filt = b.dataset.f; st.more = false; drawImpact(); });
-      let rows = r.impact.filter((x) => st.filt === "all" || (st.filt === "warn" ? isWarn(x) : key(x)));
-      if (st.q) rows = rows.filter((x) => x.grade_code.includes(st.q));
-      rows.sort((a, b) => (isWarn(b) - isWarn(a)) || (tgt(b) - tgt(a)) || Math.abs(rel(b)) - Math.abs(rel(a)));
-      const LIM = 30, shown = st.more ? rows : rows.slice(0, LIM);
-      $("#imp").innerHTML = (rows.length ? table([
+      const imp = new Map(r.impact.map((x) => [x.grade_code, x]));
+      const rows = r.grade_info.map((g) => ({ ...g, imp: imp.get(g.grade_code), tgt: st.val.has(g.grade_code) }));
+      const mag = (x) => Math.max(x.max_up, -x.max_down);
+      const isMove = (x) => x.moving || x.tgt || isWarn(x.imp);
+      const n = { move: rows.filter(isMove).length, tgt: rows.filter((x) => x.tgt).length, warn: rows.filter((x) => isWarn(x.imp)).length, all: rows.length };
+      $("#filt").innerHTML = [["move", "영향"], ["tgt", "목표"], ["warn", "주의"], ["all", "전체"]].map(([k, l]) => `<button data-f="${k}" class="${st.filt === k ? "on" : ""}">${l} ${n[k]}</button>`).join("");
+      $$("#filt button").forEach((b) => b.onclick = () => { st.filt = b.dataset.f; st.more = false; drawTable(); });
+      let list = rows.filter((x) => st.filt === "all" || (st.filt === "move" ? isMove(x) : st.filt === "tgt" ? x.tgt : isWarn(x.imp)));
+      if (st.q) list = list.filter((x) => x.grade_code.includes(st.q) || (x.grade_code === "good_loss" && "정상 손실".includes(st.q)));
+      list.sort((a, b) => (isWarn(b.imp) - isWarn(a.imp)) || (b.tgt - a.tgt) || mag(b) - mag(a));
+      const LIM = 30, shown = st.more ? list : list.slice(0, LIM), hidden = rows.length - list.length;
+      const curIn = (x, u) => u === "ratio" ? x.cur_ratio : x.cur_count;
+      $("#imp").innerHTML = (list.length ? table([
         { h: "등급", html: (x) => `<span class="nm">${x.grade_code === "good_loss" ? "정상 손실" : esc(x.grade_code)}</span>` },
-        { h: "현행", n: 1, html: (x) => unitVal(x.metric, x.cur_value) }, { h: "변경 후", n: 1, html: (x) => unitVal(x.metric, x.new_value) },
-        { h: "증감", n: 1, html: (x) => Math.abs(x.delta) < 1e-12 ? `<span class="dim">–</span>` : `<span class="${x.delta > 0 ? "bad-t" : "ok-t"}">${x.delta > 0 ? "▲" : "▼"} ${x.metric === "ratio" ? fmt(Math.abs(x.delta) * 100, 3) + "%p" : unitVal(x.metric, Math.abs(x.delta))}</span>` },
-        { h: "변화율", n: 1, html: (x) => x.cur_value ? `<span class="${rel(x) > r.side_effect_rel ? "bad-t" : "dim"}">${rel(x) > 0 ? "+" : ""}${fmt(rel(x) * 100, 2)}%</span>` : `<span class="dim">–</span>` },
-        { h: "목표", n: 1, html: (x) => x.target_value == null ? `<span class="dim">–</span>` : (x.target_type === "hold" ? `<span class="dim">유지 ≤ </span>` : "≤ ") + unitVal(x.metric, x.target_value) },
-        { h: "상태", html: (x) => x.status === "met" ? `<span class="tag c3">달성</span>` : x.status === "exceeded" ? `<span class="tag cw">초과</span>` : "" },
-        { h: "", html: (x) => (x.side_effect ? `<span class="tag cw">⚠ 부작용</span>` : "") + (x.target_type === "hold" ? `<button class="mini-add" data-add="${esc(x.grade_code)}" title="목표로 지정">＋목표</button>` : "") }],
-        shown, { rowClass: (x) => isWarn(x) ? "warn" : "" }) : `<div class="empty">${st.filt === "warn" ? "주의할 등급 없음" : "해당 없음"}</div>`)
-        + (rows.length > shown.length ? `<button class="btn more" id="more">나머지 ${rows.length - shown.length}개 더 보기</button>` : "");
-      $$("[data-add]").forEach((b) => b.onclick = () => addGrade(b.dataset.add));
-      const m = $("#more"); if (m) m.onclick = () => { st.more = true; drawImpact(); };
+        { h: "단위", html: (x) => x.grade_code === "good_loss" || x.cur_count == null ? `<span class="dim">%</span>` : `<div class="seg mini" data-g="${esc(x.grade_code)}"><button data-u="ratio" class="${unitOf(x.grade_code) === "ratio" ? "on" : ""}">%</button><button data-u="count" class="${unitOf(x.grade_code) === "count" ? "on" : ""}">개</button></div>` },
+        { h: "목표 ≤", n: 1, html: (x) => { const u = unitOf(x.grade_code), v = st.val.get(x.grade_code), c = curIn(x, u);
+          return `<input class="tin${x.tgt ? " set" : ""}" data-g="${esc(x.grade_code)}" type="number" step="any" min="0" value="${v == null ? "" : u === "ratio" ? +(v * 100).toPrecision(6) : v}" placeholder="${x.grade_code === "good_loss" ? "제약 없음" : "유지 " + (c == null ? "" : u === "ratio" ? fmt(c * 100, 3) : fmt(c, 2))}">`; } },
+        { h: "현행", n: 1, html: (x) => x.imp ? unitVal(x.imp.metric, x.imp.cur_value) : "–" },
+        { h: "권장점", n: 1, html: (x) => x.imp ? unitVal(x.imp.metric, x.imp.new_value) : "–" },
+        { h: "변화율", n: 1, html: (x) => { const i = x.imp; if (!i || !i.cur_value) return `<span class="dim">–</span>`; const v = (i.new_value - i.cur_value) / Math.abs(i.cur_value);
+          return Math.abs(v) < 1e-9 ? `<span class="dim">0%</span>` : `<span class="${v > r.side_effect_rel ? "bad-t" : v < 0 ? "ok-t" : "dim"}">${relTxt(v)}</span>`; } },
+        { h: "기준 범위 내 변화", n: 1, html: (x) => !x.moving ? `<span class="dim">변화 없음</span>` : `<span class="rng"><span class="${x.max_down < -1e-9 ? "ok-t" : "dim"}">${Math.abs(x.max_down) < 1e-9 ? "0%" : relTxt(x.max_down)}</span><span class="dim"> ~ </span><span class="${x.max_up > r.side_effect_rel ? "bad-t" : "dim"}">${Math.abs(x.max_up) < 1e-9 ? "0%" : relTxt(x.max_up)}</span></span>` },
+        { h: "상태", html: (x) => { const i = x.imp; if (!i) return ""; const t = i.status === "met" ? `<span class="tag c3">${i.target_type === "hold" ? "유지" : "달성"}</span>` : i.status === "exceeded" ? `<span class="tag cw">초과</span>` : "";
+          return t + (i.side_effect ? ` <span class="tag cw">⚠ 부작용</span>` : ""); } }],
+        shown, { rowClass: (x) => (isWarn(x.imp) ? "warn" : "") + (x.tgt ? " tgt-row" : "") }) : `<div class="empty">해당 등급 없음</div>`)
+        + (list.length > shown.length ? `<button class="btn more" id="more">나머지 ${list.length - shown.length}개 더 보기</button>` : "")
+        + (st.filt === "move" && hidden ? `<button class="btn more ghost" id="showall">변화 없음 ${hidden}개 등급 펼치기</button>` : "");
+      $$("#imp .tin").forEach((inp) => {
+        inp.oninput = () => { const g = inp.dataset.g; if (inp.value === "") st.val.delete(g); else st.val.set(g, unitOf(g) === "ratio" ? +inp.value / 100 : +inp.value); inp.classList.toggle("set", inp.value !== ""); dirty(); counts(); };
+        inp.onkeydown = (e) => { if (e.key === "Enter") go(); };
+      });
+      $$("#imp .seg.mini").forEach((sg) => $$("button", sg).forEach((b) => b.onclick = () => { const g = sg.dataset.g; st.unit.set(g, b.dataset.u); st.val.delete(g); dirty(); drawTable(); counts(); }));
+      const m = $("#more"); if (m) m.onclick = () => { st.more = true; drawTable(); };
+      const sa = $("#showall"); if (sa) sa.onclick = () => { st.filt = "all"; st.more = false; drawTable(); };
     };
-    $("#q").oninput = (e) => { st.q = e.target.value.trim(); drawImpact(); };
+    $("#q").oninput = (e) => { st.q = e.target.value.trim(); drawTable(); };
     const run = async () => {
       const r = st.r = await api.post("/api/sweetspot", { scenario_id: sid, targets: collect(), hold: { tolerance: (+$("#tol").value || 0) / 100 } });
       const region = r.dims === 1 ? r.region.map(([a, b]) => `${fmt(a, 2)}–${fmt(b, 2)}`).join(", ") : r.bbox ? `${fmt(r.bbox.t1[0], 1)}–${fmt(r.bbox.t1[1], 1)} × ${fmt(r.bbox.t2[0], 1)}–${fmt(r.bbox.t2[1], 1)}` : "";
       const nm = (p) => `${p.group_grade}${p.hold ? "(유지)" : ""}`;
       const conf = r.conflicts.slice(0, 3).map((p) => `${nm(p[0])} ↔ ${nm(p[1])}`).join(", ") + (r.conflicts.length > 3 ? ` 외 ${r.conflicts.length - 3}쌍` : "");
-      const nHold = r.hold_total ?? r.targets.filter((t) => t.hold).length, nWarn = r.impact.filter(isWarn).length;
+      const nWarn = r.impact.filter(isWarn).length;
       $("#sum").innerHTML = `<div class="verdict ${r.feasible ? "ok" : "no"}"><i>${r.feasible ? "✓" : "✕"}</i>${r.feasible ? "모든 목표 달성 가능" : "동시 달성 불가"}</div>
         <div class="kv"><div class="stat"><div class="k">${r.feasible ? "달성 구간" : "충돌"}</div><div class="v" style="font-size:14px">${esc(r.feasible ? region : conf || "–")}</div></div>
         <div class="stat"><div class="k">${r.feasible ? "권장점" : "최소 위반점"}</div><div class="v" style="font-size:15px">${esc(Object.values(r.best).map((v) => fmt(v, 2)).join(" , "))}</div></div>
-        <div class="stat"><div class="k">목표 · 유지 · 주의</div><div class="v" style="font-size:15px">${r.targets.length - nHold} · ${nHold} · <span class="${nWarn ? "bad-t" : ""}">${nWarn}</span></div></div></div>`;
+        <div class="stat"><div class="k">주의 등급</div><div class="v" style="font-size:15px"><span class="${nWarn ? "bad-t" : ""}">${nWarn}</span></div></div></div>`;
       if (r.dims === 1) curves1D($("#chart"), r, r.targets); else heat2D($("#chart"), r, r.targets);
-      st.more = false; drawImpact();
+      st.more = false; dirty(false); counts(); drawTable();
     };
-    drawTargets();
-    $("#go").onclick = () => run().catch((e) => notify(e.message));
+    const go = () => run().catch((e) => notify(e.message));
+    const loadSets = async () => {
+      st.sets = (await api.get("/api/target_sets")).sets || [];
+      $("#sets").innerHTML = `<option value="">${st.sets.length ? `불러오기 · ${st.sets.length}개` : "저장된 세트 없음"}</option>` + st.sets.map((x) => `<option value="${esc(x.name)}">${esc(x.name)} · 목표 ${x.targets.length}</option>`).join("");
+    };
+    $("#sets").onchange = (e) => { const x = st.sets.find((s) => s.name === e.target.value); if (!x) return; setTargets(x.targets); $("#tol").value = +(x.tolerance * 100).toPrecision(6); $("#setname").value = x.name; go(); };
+    $("#setsave").onclick = async () => {
+      const name = $("#setname").value.trim(); if (!name) { $("#setname").focus(); return notify("세트 이름을 입력하세요"); }
+      try { await api.post("/api/target_sets", { name, targets: collect(), tolerance: (+$("#tol").value || 0) / 100 }); await loadSets(); $("#sets").value = name; notify(`저장됨 · ${name}`, false); } catch (e) { notify(e.message); }
+    };
+    $("#setdel").onclick = async () => {
+      const name = $("#sets").value; if (!name) return notify("삭제할 세트를 고르세요");
+      try { await api.post("/api/target_sets", { name, delete: true }); await loadSets(); notify(`삭제됨 · ${name}`, false); } catch (e) { notify(e.message); }
+    };
+    $("#tol").oninput = () => dirty();
+    $("#go").onclick = go;
     $$("[data-s]").forEach((b) => b.onclick = () => { location.hash = "#sweetspot/" + b.dataset.s; });
+    await loadSets().catch(() => {});
     await run();
   },
 

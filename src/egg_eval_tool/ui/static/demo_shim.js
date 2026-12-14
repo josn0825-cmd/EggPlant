@@ -30,6 +30,10 @@
 
   /* Port of egg_eval_tool.methods.sweetspot.search (same rules, incl. hold-current targets). */
   const NON_GRADE = new Set(["good_loss"]);
+  /* demo only: target sets live in this browser (localStorage may be unavailable -> memory) */
+  let memSets = [];
+  const loadSets = () => { try { return JSON.parse(localStorage.getItem("egg-target-sets") || "[]"); } catch (e) { return memSets; } };
+  const saveSets = (v) => { memSets = v; try { localStorage.setItem("egg-target-sets", JSON.stringify(v)); } catch (e) { /* memory only */ } };
   Object.values(D.tables).forEach((t) => {  // columnar tables -> rows
     if (!t.cols) return;
     t.rows = Array.from({ length: t.n }, (_, i) => Object.fromEntries(t.columns.map((c) => {
@@ -53,7 +57,7 @@
     const P = [...pts.values()].sort((a, b) => a.t1 - b.t1 || (a.t2 ?? 0) - (b.t2 ?? 0));
     const colList = [...cols].sort();
     const base = 0;
-    const hold = body.hold === undefined ? { tolerance: 0 } : body.hold;
+    const hold = body.hold === undefined ? { tolerance: 0.001 } : body.hold;
     const SER = body.side_effect_rel ?? 0.001;
     const tg = (body.targets || []).filter((t) => t.value !== "" && t.value !== null && cols.has(t.group_grade + "|" + t.type))
       .map((t) => ({ group_grade: t.group_grade, type: t.type, value: +t.value, hold: false }));
@@ -113,7 +117,13 @@
       .sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1]).slice(0, 5).map(([t]) => t);
     const focus = tg.filter((t) => !t.hold).concat(worst).map((t) => [t.group_grade, t.type]);
     const fset = new Set(focus.map((f) => f.join("|")));
-    return json({ grades: [...new Set(colList.map((k) => k.split("|")[0]))].filter((g) => !NON_GRADE.has(g)).sort(),
+    const gradeInfo = [...new Set(colList.map((k) => k.split("|")[0]))].sort().map((g) => {
+      const metric = cols.has(g + "|ratio") ? "ratio" : colList.find((k) => k.startsWith(g + "|")).split("|")[1], k = g + "|" + metric, cur = P[base].v[k];
+      const rel = P.map((p) => (cur ? (p.v[k] - cur) / Math.abs(cur) : p.v[k] > 0 ? 1e9 : 0)), up = Math.max(...rel), down = Math.min(...rel);
+      return { grade_code: g, metric, cur_ratio: metric === "ratio" ? cur : null, cur_count: cols.has(g + "|count") ? P[base].v[g + "|count"] : null,
+        max_up: up, max_down: down, moving: Math.max(up, -down) > SER };
+    });
+    return json({ grade_info: gradeInfo, grades: [...new Set(colList.map((k) => k.split("|")[0]))].filter((g) => !NON_GRADE.has(g)).sort(),
       point_viol: P.map((p, i) => [p.t1, dims === 2 ? p.t2 : null, viol[i]]), focus, hold_total: tg.filter((t) => t.hold).length,
       source: D.tables.tradeoff.source, scenario_id: sid, dims, feasible: idxOk.length > 0, targets: tg, hold, side_effect_rel: SER, region, bbox, best,
       violation_sum: viol[bestI], conflicts, impact, curves: rows.filter((r) => fset.has(r.grade_code + "|" + r.metric)),
@@ -141,6 +151,7 @@
       if (path === "/api/overview") return json(D.overview);
       if (path.startsWith("/api/table/")) return table(path.split("/").pop(), q);
       if (path === "/api/evidence_keys") return json(D.evidence_keys);
+      if (path === "/api/target_sets" && method === "GET") return json({ sets: loadSets() });
       if (path === "/api/evidence_items") {
         const keys = (q.get("keys") || "").split(",").filter(Boolean);
         return json({ source: D.evidence_keys.source, items: keys.map((k) => ({ key: k, ...(D.details[k] || { meta: null, dist: null, trend: [] }) })) });
@@ -153,6 +164,13 @@
       }
     } else {
       if (path === "/api/sweetspot") return search(body);
+      if (path === "/api/target_sets") {
+        const name = String(body.name || "").trim().slice(0, 60);
+        if (!name) return json({ error: "이름이 필요합니다" }, 400);
+        const sets = loadSets().filter((x) => x.name !== name);
+        if (!body.delete) sets.push({ name, targets: body.targets || [], tolerance: +body.tolerance || 0, saved_at: Math.floor(Date.now() / 1000) });
+        saveSets(sets); return json({ sets });
+      }
       if (path === "/api/control" || path === "/api/fixtures") return json({ error: DEMO_MSG }, 400);
       if (path === "/api/config") return json({ ok: false, message: DEMO_MSG });
       if (path === "/api/evidence") return json({ error: DEMO_MSG }, 400);
