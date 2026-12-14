@@ -168,6 +168,7 @@ const EV = (() => {
     const cells = [...pts.values()];
     const t1s = [...new Set(cells.map((c) => c.t1))].sort((a, b) => a - b), t2s = [...new Set(cells.map((c) => c.t2))].sort((a, b) => a - b);
     cells.forEach((c) => { c.viol = targets.reduce((s, t) => { const v = c.v[t.group_grade + "|" + t.type]; return v === undefined ? s : s + Math.max(0, v / t.value - 1); }, 0); });
+    if (r.point_viol) { const pv = new Map(r.point_viol.map(([a, b, v]) => [a + "|" + b, v])); cells.forEach((c) => { const v = pv.get(c.t1 + "|" + c.t2); if (v !== undefined) c.viol = v; }); }
     const vmax = Math.max(...cells.map((c) => c.viol), 1e-9), nx = t1s.length, ny = t2s.length;
     const S = Math.min(W - L - R, H - T - B), ox = L, oy = T;
     // ImageData 1:1, then one scaled drawImage

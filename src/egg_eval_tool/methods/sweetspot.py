@@ -21,6 +21,7 @@ import pandas as pd
 
 NON_GRADE = {"good_loss"}
 SIDE_EFFECT_REL = 0.001  # any grade rising by more than 0.1 % of its current value is a side effect
+HOLD_FOCUS = 5           # held grades plotted besides explicit targets (100-200 grades exist)
 
 
 @dataclass
@@ -36,6 +37,8 @@ class SweetSpotResult:
     impact: pd.DataFrame         # grade_impact rows
     curves: pd.DataFrame         # tidy rows for plotting
     targets: list = None         # effective targets (explicit + hold)
+    point_viol: list = None      # [t1, t2|None, violation] per grid point, over all effective targets
+    focus: list = None           # (grade, metric) pairs worth plotting: explicit + worst held grades
 
     def to_row(self, targets: list[dict], checks: list[str]) -> dict:
         return {
@@ -142,9 +145,21 @@ def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
                      "grade_code": g, "metric": metric, "cur_value": cur, "new_value": new, "delta": new - cur,
                      "target_type": ("hold" if hmap.get((g, metric)) else metric) if tv is not None else None,
                      "target_value": tv, "status": status, "side_effect": side})
+    # held grades ranked by how badly they rise at the chosen point, then anywhere on the grid
+    held = [t for t in tgt if t.get("hold")]
+    def _rank(t):
+        v = wide[(t["group_grade"], t["type"])].to_numpy()
+        den = max(float(t["value"]), 1e-12)
+        return (float(v[best_i] / den), float(v.max() / den))
+    worst = sorted(held, key=_rank, reverse=True)
+    worst = [t for t in worst if _rank(t)[1] > 1][:HOLD_FOCUS]
+    focus = [(t["group_grade"], t["type"]) for t in tgt if not t.get("hold")] + \
+            [(t["group_grade"], t["type"]) for t in worst]
+    pv = [[float(pts["t1"].iloc[i]), float(pts["t2"].iloc[i]) if dims == 2 else None, float(viol[i])]
+          for i in range(len(pts))]
     tg_grades = {g for g, _ in tmap}
     rows = [r for r in rows if (r["grade_code"], r["metric"]) in tmap
             or (r["grade_code"] not in tg_grades and (r["metric"] == "ratio" or r["grade_code"] in NON_GRADE))]
     impact = pd.DataFrame(rows)
     return SweetSpotResult(scenario_id, dims, bool(ok.any()), region, bbox, best, float(viol[best_i]),
-                           conflicts, impact, df, tgt)
+                           conflicts, impact, df, tgt, pv, focus)

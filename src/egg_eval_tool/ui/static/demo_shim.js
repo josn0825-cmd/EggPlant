@@ -30,6 +30,13 @@
 
   /* Port of egg_eval_tool.methods.sweetspot.search (same rules, incl. hold-current targets). */
   const NON_GRADE = new Set(["good_loss"]);
+  Object.values(D.tables).forEach((t) => {  // columnar tables -> rows
+    if (!t.cols) return;
+    t.rows = Array.from({ length: t.n }, (_, i) => Object.fromEntries(t.columns.map((c) => {
+      const col = t.cols[c]; return [c, Array.isArray(col) ? col[i] : col.idx[i] < 0 ? null : col.dict[col.idx[i]]];
+    })));
+    delete t.cols;
+  });
   function search(body) {
     const trade = D.tables.tradeoff.rows;
     const scenarios = [...new Set(trade.map((r) => r.scenario_id))].sort();
@@ -100,8 +107,16 @@
         target_type: tv === undefined ? null : (hmap[k] ? "hold" : metric), target_value: tv ?? null, status,
         side_effect: nw > cur && (cur ? rel > SER : nw > 0) };
     }).filter((r) => tmap[r.grade_code + "|" + r.metric] !== undefined || (!tgGrades.has(r.grade_code) && (r.metric === "ratio" || NON_GRADE.has(r.grade_code))));
-    return json({ source: D.tables.tradeoff.source, scenario_id: sid, dims, feasible: idxOk.length > 0, targets: tg, hold, side_effect_rel: SER, region, bbox, best,
-      violation_sum: viol[bestI], conflicts, impact, curves: rows,
+    const rank = (t) => { const k = t.group_grade + "|" + t.type, den = Math.max(t.value, 1e-12);
+      return [P[bestI].v[k] / den, Math.max(...P.map((p) => p.v[k])) / den]; };
+    const worst = tg.filter((t) => t.hold).map((t) => [t, rank(t)]).filter(([, r]) => r[1] > 1)
+      .sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1]).slice(0, 5).map(([t]) => t);
+    const focus = tg.filter((t) => !t.hold).concat(worst).map((t) => [t.group_grade, t.type]);
+    const fset = new Set(focus.map((f) => f.join("|")));
+    return json({ grades: [...new Set(colList.map((k) => k.split("|")[0]))].filter((g) => !NON_GRADE.has(g)).sort(),
+      point_viol: P.map((p, i) => [p.t1, dims === 2 ? p.t2 : null, viol[i]]), focus, hold_total: tg.filter((t) => t.hold).length,
+      source: D.tables.tradeoff.source, scenario_id: sid, dims, feasible: idxOk.length > 0, targets: tg, hold, side_effect_rel: SER, region, bbox, best,
+      violation_sum: viol[bestI], conflicts, impact, curves: rows.filter((r) => fset.has(r.grade_code + "|" + r.metric)),
       checks: [rows[0].check_1, rows[0].check_2].filter((c) => typeof c === "string" && c),
       scenarios, scenario_info: (D.status.fixture || {}).scenarios || {} });
   }

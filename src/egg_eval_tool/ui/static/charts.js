@@ -188,9 +188,9 @@ function curves1D(el, res, targets) {
     const rows = series.map((sr) => { const p = sr.pts.find((q) => q.t === t); return `${esc(sr.t.group_grade)} ${fmt(p.v, 4)} (${fmt(p.r * 100, 0)}%)`; });
     s += `<rect x="${x(t) - 5}" y="${T}" width="10" height="${H - B - T}" fill="transparent"${tip(`기준선 ${fmt(t, 3)}<br>${rows.join("<br>")}`)}/>`;
   });
-  const nh = series.filter((sr) => sr.t.hold).length;
+  const nh = series.filter((sr) => sr.t.hold).length, NH = res.hold_total ?? nh;
   el.innerHTML = legend(series.filter((sr) => !sr.t.hold).map((sr) => ({ label: `${sr.t.group_grade} ÷ 목표`, color: sr.color, line: true }))
-    .concat(nh ? [{ label: `현상 유지 ${nh}개 등급 ÷ 현행`, color: C.ink3, line: true }] : []).concat([{ label: "달성 구간", color: C.tealRamp[2] }])) + s + "</svg>";
+    .concat(nh ? [{ label: `현상 유지 중 상승 상위 ${nh}개 ÷ 현행 (유지 ${NH}개)`, color: C.ink3, line: true }] : []).concat([{ label: "달성 구간", color: C.tealRamp[2] }])) + s + "</svg>";
 }
 
 /* sweet spot 2-D feasibility map */
@@ -201,6 +201,8 @@ function heat2D(el, res, targets) {
   const cells = Object.values(pts);
   const t1s = [...new Set(cells.map((c) => c.t1))].sort((a, b) => a - b), t2s = [...new Set(cells.map((c) => c.t2))].sort((a, b) => a - b);
   cells.forEach((c) => { c.viol = targets.reduce((a, t) => { const v = c.v[t.group_grade + "|" + t.type]; return v === undefined ? a : a + Math.max(0, v / t.value - 1); }, 0); });
+  if (res.point_viol) { const pv = new Map(res.point_viol.map(([a, b, v]) => [a + "|" + b, v])); cells.forEach((c) => { const v = pv.get(c.t1 + "|" + c.t2); if (v !== undefined) c.viol = v; }); }
+  targets = targets.filter((t) => cells.some((c) => c.v[t.group_grade + "|" + t.type] !== undefined));
   const vmax = Math.max(...cells.map((c) => c.viol), 1e-9), cw = (W - L - R) / t1s.length, ch = (H - T - B) / t2s.length;
   let s = `<svg width="${W}" height="${H}" role="img" aria-label="2차원 달성 영역">`;
   cells.forEach((c) => {

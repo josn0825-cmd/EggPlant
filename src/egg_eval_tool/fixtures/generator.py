@@ -205,6 +205,7 @@ def _targets(job: Job) -> list[dict]:
 
 
 PER_EGG = 400.0  # fixture only: elements per egg used to express a ratio as a per-egg count
+N_GRADES = 150  # fixture only: grades on the trade-off grid (real runs: 100-200)
 
 
 def _tradeoff(cases: pd.DataFrame, targets: list[dict], m: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
@@ -217,6 +218,13 @@ def _tradeoff(cases: pd.DataFrame, targets: list[dict], m: pd.DataFrame) -> tupl
     c1 = pool[0]
     c2 = pool[1] if len(pool) > 1 else pool[0]
     rows, scen = [], {}
+    # real runs carry 100-200 grades: pad the grid with quiet grades so the UI is exercised at scale
+    rng = np.random.default_rng(7)
+    taken = set(m["group_grade"].unique()) | {ta["group_grade"], tb["group_grade"]}
+    extra = [f"g{k:04d}" for k in range(1, 400) if f"g{k:04d}" not in taken][:N_GRADES - len(taken)]
+    ebase = np.exp(rng.normal(np.log(0.004), 0.8, len(extra)))
+    egrow = {"S1_feasible": -rng.uniform(0, 0.08, len(extra)) * (rng.random(len(extra)) > 0.3),
+             "S2_conflict": rng.uniform(-0.05, 0.04, len(extra)) * (rng.random(len(extra)) > 0.3)}
 
     def sig(x, x0, w):
         return 1 / (1 + np.exp(-(x - x0) / w))
@@ -245,6 +253,8 @@ def _tradeoff(cases: pd.DataFrame, targets: list[dict], m: pd.DataFrame) -> tupl
             ratios = {ta["group_grade"]: ra * 1.4 * (1 - 0.7 * s_), tb["group_grade"]: rb * b_scale * (1 + b_growth * s_)}
             for g, gr in zip(others, o_growth):
                 ratios[g] = 0.004 * (1 + gr * s_)
+            for g, b, gr in zip(extra, ebase, egrow[sid]):
+                ratios[g] = b * (1 + gr * s_)
             add(sid, check, t, None, None, ratios, 0.002 + 0.02 * s_)
         scen[sid] = {"title": title, "checks": [check], "dims": 1}
     t2s = np.linspace(0, 1, 21)
@@ -255,6 +265,8 @@ def _tradeoff(cases: pd.DataFrame, targets: list[dict], m: pd.DataFrame) -> tupl
                       tb["group_grade"]: rb * 0.65 * (1 + 0.6 * s1 + 0.25 * s2)}
             for g in others[:2]:
                 ratios[g] = 0.004 * (1 - 0.1 * s1)
+            for g, b in zip(extra[:40], ebase[:40]):
+                ratios[g] = b * (1 - 0.05 * s1 * (int(g[1:]) % 3) / 2)
             add("S3_two_checks", c1, t, c2, u, ratios, 0.002 + 0.012 * s1 + 0.01 * s2)
     scen["S3_two_checks"] = {"title": "two checks, 2-D region", "checks": [c1, c2], "dims": 2}
     return pd.DataFrame(rows), scen

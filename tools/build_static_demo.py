@@ -55,6 +55,7 @@ def collect(profile: str) -> dict:
         for name in RESULT_TABLES:
             df, source = app.src.table(name)
             tables[name] = {"source": source, "columns": list(df.columns), "rows": df_records(df)}
+        tables["tradeoff"] = _columnar(tables["tradeoff"])
         pairs = set()
         for r in tables["meta_assoc"]["rows"]:
             if (r.get("score") or 0) > 0 or (r.get("score_C") or 0) > 0:
@@ -78,6 +79,22 @@ def collect(profile: str) -> dict:
                 "evidence_bundle_b64": base64.b64encode(app.evidence_bundle()).decode()}
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _columnar(t: dict) -> dict:
+    """Large grid tables travel as columns (strings dictionary-coded) to keep the page small."""
+    rows = t.pop("rows")
+    cols = {}
+    for c in t["columns"]:
+        vals = [r.get(c) for r in rows]
+        if any(isinstance(v, str) for v in vals):
+            dic = sorted({v for v in vals if v is not None})
+            ix = {v: i for i, v in enumerate(dic)}
+            cols[c] = {"dict": dic, "idx": [ix[v] if v is not None else -1 for v in vals]}
+        else:
+            cols[c] = [None if v is None or v != v else float(f"{v:.6g}") for v in vals]
+    t["cols"], t["n"] = cols, len(rows)
+    return t
 
 
 def build(out: Path, profile: str) -> Path:

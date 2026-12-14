@@ -181,11 +181,15 @@ class App:
         rel = body.get("side_effect_rel", self.job.config["analysis"].get("sweetspot", {}).get("side_effect_rel", 0.001))
         res = search(trade, sid, targets, baseline=body.get("baseline"), hold=hold, side_effect_rel=float(rel))
         sub = trade[trade["scenario_id"] == sid]
-        return {"source": source, "scenario_id": sid, "dims": res.dims, "feasible": res.feasible,
+        fset = set(res.focus or [])
+        curves = sub[[(g, m) in fset for g, m in zip(sub["grade_code"], sub["metric"])]]
+        return {"grades": sorted(set(sub["grade_code"]) - {"good_loss"}), "point_viol": res.point_viol,
+                "focus": [list(f) for f in res.focus or []],
+                "hold_total": sum(1 for t in res.targets if t.get("hold")),"source": source, "scenario_id": sid, "dims": res.dims, "feasible": res.feasible,
                 "targets": res.targets, "hold": hold, "side_effect_rel": float(rel),
                 "region": res.region, "bbox": res.bbox, "best": res.best_point,
                 "violation_sum": res.violation_sum, "conflicts": res.conflict_pairs,
-                "impact": df_records(res.impact), "curves": df_records(sub),
+                "impact": df_records(res.impact), "curves": df_records(curves),
                 "checks": [c for c in (sub["check_1"].iloc[0], sub["check_2"].iloc[0]) if isinstance(c, str)],
                 "scenarios": sorted(trade["scenario_id"].unique()),
                 "scenario_info": self.src.fixture_info().get("scenarios", {})}
