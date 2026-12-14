@@ -15,11 +15,11 @@ const TITLES = { overview: "대시보드", run: "실행", ranking: "중요도 �
 const STATE = { running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패", idle: "대기" };
 const CASE = { case1: ["판정항목", "c1"], case2: ["타 등급 판정", "c2"], case3: ["신규 후보", "c3"], case1_weak: ["재검토", "cw"] };
 let STATUS = null, TIMER = null, SRC = "";
-const SKINS = [["executive", "Executive"], ["enterprise", "Enterprise"], ["report", "Report"], ["graphite", "Graphite"], ["midnight", "Midnight"]];
-function getSkin() { try { return localStorage.getItem("egg-skin") || "executive"; } catch (e) { return "executive"; } }
+const SKINS = [["report", "Report"], ["executive", "Executive"], ["enterprise", "Enterprise"], ["graphite", "Graphite"], ["midnight", "Midnight"]];
+function getSkin() { try { return localStorage.getItem("egg-skin-v2") || "report"; } catch (e) { return "report"; } }
 function applySkin(k) {
   document.documentElement.dataset.skin = k;
-  try { localStorage.setItem("egg-skin", k); } catch (e) { /* storage unavailable */ }
+  try { localStorage.setItem("egg-skin-v2", k); } catch (e) { /* storage unavailable */ }
   refreshTheme();
 }
 applySkin(getSkin());
