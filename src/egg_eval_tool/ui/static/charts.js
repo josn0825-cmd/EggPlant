@@ -2,13 +2,18 @@
    Palette validated (dark surface #141821): teal / coral / violet / amber. */
 "use strict";
 
-const C = {
-  teal: "#1fae9b", tealHi: "#4fe0cb", coral: "#f0683f", coralHi: "#ff8f6b", violet: "#8a78f0", amber: "#c48d0a",
-  amberHi: "#f2bd4a", grid: "rgba(255,255,255,.06)", axis: "rgba(255,255,255,.16)", ink: "#eceef2", ink2: "#a3a9b5", ink3: "#6b7280",
-  margin: "rgba(242,189,74,.10)",
-  tealRamp: ["#13302d", "#164641", "#195d56", "#1b776d", "#1f9585", "#2fbfab", "#6fe6d4"],
-  coralRamp: ["#3a1d16", "#56271a", "#74311e", "#963d22", "#bd4d2b", "#e2643a", "#ff9873"],
-};
+let C = {};
+function hex2rgb(h) { h = h.trim().replace("#", ""); if (h.length === 3) h = h.split("").map((c) => c + c).join(""); const n = parseInt(h, 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+function mixHex(a, b, t) { const x = hex2rgb(a), y = hex2rgb(b); return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join(""); }
+function refreshTheme() {
+  const cs = getComputedStyle(document.documentElement), v = (k) => cs.getPropertyValue(k).trim();
+  const panel = v("--panel"), hi = v("--hi"), lo = v("--lo");
+  const ramp = (c) => [0.10, 0.22, 0.36, 0.52, 0.68, 0.84, 1].map((t) => mixHex(panel, c, t));
+  C = { teal: hi, tealHi: v("--hi-ink"), coral: lo, coralHi: v("--lo-ink"), violet: v("--s3"), amber: v("--s4"), amberHi: v("--s4-ink"),
+    grid: v("--line"), axis: v("--line-2"), ink: v("--ink"), ink2: v("--ink-2"), ink3: v("--ink-3"), margin: v("--zone"), panel,
+    tealRamp: ramp(hi), coralRamp: ramp(lo), empty: v("--neutral-bg") };
+}
+refreshTheme();
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -48,7 +53,7 @@ document.addEventListener("mousemove", (e) => {
 function ring(pct, label, sub) {
   const r = 64, c = 2 * Math.PI * r, p = Math.max(0, Math.min(1, pct || 0));
   return `<div class="ring"><svg width="150" height="150" viewBox="0 0 150 150"><defs><linearGradient id="rg" x1="0" x2="1"><stop offset="0" stop-color="${C.teal}"/><stop offset="1" stop-color="${C.tealHi}"/></linearGradient></defs>
-    <circle cx="75" cy="75" r="${r}" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="10"/>
+    <circle cx="75" cy="75" r="${r}" fill="none" stroke="${C.empty}" stroke-width="10"/>
     <circle cx="75" cy="75" r="${r}" fill="none" stroke="url(#rg)" stroke-width="10" stroke-linecap="round" stroke-dasharray="${c * p} ${c}" transform="rotate(-90 75 75)"/></svg>
     <div class="c"><div><b>${esc(label)}</b><span>${esc(sub)}</span></div></div></div>`;
 }
@@ -70,7 +75,7 @@ function signalMap(el, cells, grades, checks, onClick) {
   grades.forEach((g, i) => checks.forEach((c, j) => {
     const d = map.get(g + "|" + c);
     const x = L + j * cw + 1.5, y = T + i * ch + 1.5;
-    if (!d || d.score <= 0) { s += `<rect x="${x}" y="${y}" width="${cw - 3}" height="${ch - 3}" rx="4" fill="rgba(255,255,255,.025)"/>`; return; }
+    if (!d || d.score <= 0) { s += `<rect x="${x}" y="${y}" width="${cw - 3}" height="${ch - 3}" rx="4" fill="${C.empty}" fill-opacity=".6"/>`; return; }
     const ramp = d.dir < 0 ? C.coralRamp : C.tealRamp;
     const col = ramp[Math.min(ramp.length - 1, 1 + Math.floor((d.score / max) * (ramp.length - 2)))];
     s += `<rect class="cell" data-g="${esc(g)}" data-c="${esc(c)}" x="${x}" y="${y}" width="${cw - 3}" height="${ch - 3}" rx="4" fill="${col}" style="cursor:pointer"${tip(
@@ -121,7 +126,7 @@ function histCompare(el, dist) {
     if (v == null || v < e[0] || v > e[e.length - 1]) return;
     s += `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - B}" stroke="${C.amberHi}" stroke-dasharray="4 4" stroke-width="1.5"/><text class="lab" x="${x(v) + 6}" y="${T + 12}" style="fill:${C.amberHi}">${lab}</text>`;
   });
-  el.innerHTML = legend([{ label: "정상", color: C.teal, line: true }, { label: dist.grade, color: C.coral, line: true }, { label: `마지널 ±${k}σ`, color: "rgba(242,189,74,.35)" }]) + s + "</svg>";
+  el.innerHTML = legend([{ label: "정상", color: C.teal, line: true }, { label: dist.grade, color: C.coral, line: true }, { label: `마지널 ±${k}σ`, color: C.amberHi }]) + s + "</svg>";
 }
 
 /* per-unit effect over time */
@@ -140,7 +145,7 @@ function trendChart(el, pts) {
     const col = p.effect < 0 ? C.coral : C.teal;
     s += `<g${tip(`${esc(p.tray_id)} · ${esc(p.unit_time)}<br>δ ${fmt(p.effect)} ± ${fmt(1.96 * p.se)} · n ${p.n}`)}>`
       + `<line x1="${x(i)}" x2="${x(i)}" y1="${y(p.lo)}" y2="${y(p.hi)}" stroke="${col}" stroke-opacity=".4" stroke-width="3" stroke-linecap="round"/>`
-      + `<circle cx="${x(i)}" cy="${y(p.effect)}" r="4.5" fill="${col}" stroke="#0f1218" stroke-width="2"/><rect x="${x(i) - 8}" y="${T}" width="16" height="${H - B - T}" fill="transparent"/></g>`;
+      + `<circle cx="${x(i)}" cy="${y(p.effect)}" r="4.5" fill="${col}" stroke="${C.panel}" stroke-width="2"/><rect x="${x(i) - 8}" y="${T}" width="16" height="${H - B - T}" fill="transparent"/></g>`;
   });
   el.innerHTML = s + "</svg>";
 }
@@ -165,14 +170,14 @@ function curves1D(el, res, targets) {
   if (res.best && res.best.t1 != null) {
     const bx = x(res.best.t1);
     s += `<line x1="${bx}" x2="${bx}" y1="${T}" y2="${H - B}" stroke="${C.ink}" stroke-width="1.5"/>`;
-    series.forEach((sr) => { const p = sr.pts.find((q) => q.t === res.best.t1); if (p) s += `<circle cx="${bx}" cy="${y(p.r)}" r="5" fill="${sr.color}" stroke="#0f1218" stroke-width="2"/>`; });
+    series.forEach((sr) => { const p = sr.pts.find((q) => q.t === res.best.t1); if (p) s += `<circle cx="${bx}" cy="${y(p.r)}" r="5" fill="${sr.color}" stroke="${C.panel}" stroke-width="2"/>`; });
     s += `<text class="lab" x="${bx + 8}" y="${T + 14}">${res.feasible ? "권장점" : "최소 위반"}</text>`;
   }
   ts.forEach((t) => {
     const rows = series.map((sr) => { const p = sr.pts.find((q) => q.t === t); return `${esc(sr.t.group_grade)} ${fmt(p.v, 4)} (${fmt(p.r * 100, 0)}%)`; });
     s += `<rect x="${x(t) - 5}" y="${T}" width="10" height="${H - B - T}" fill="transparent"${tip(`기준선 ${fmt(t, 3)}<br>${rows.join("<br>")}`)}/>`;
   });
-  el.innerHTML = legend(series.map((sr) => ({ label: `${sr.t.group_grade} ÷ 목표`, color: sr.color, line: true })).concat([{ label: "달성 구간", color: "rgba(79,224,203,.35)" }])) + s + "</svg>";
+  el.innerHTML = legend(series.map((sr) => ({ label: `${sr.t.group_grade} ÷ 목표`, color: sr.color, line: true })).concat([{ label: "달성 구간", color: C.tealRamp[2] }])) + s + "</svg>";
 }
 
 /* sweet spot 2-D feasibility map */
@@ -194,12 +199,12 @@ function heat2D(el, res, targets) {
   });
   if (res.best) {
     const i = t1s.indexOf(res.best.t1), j = t2s.indexOf(res.best.t2);
-    s += `<circle cx="${L + (i + .5) * cw}" cy="${H - B - (j + .5) * ch}" r="${Math.max(Math.min(cw, ch) * .7, 6)}" fill="none" stroke="#fff" stroke-width="2.5"/>`;
+    s += `<circle cx="${L + (i + .5) * cw}" cy="${H - B - (j + .5) * ch}" r="${Math.max(Math.min(cw, ch) * .7, 6)}" fill="none" stroke="${C.ink}" stroke-width="2.5"/>`;
   }
   [0, .5, 1].forEach((t) => {
     s += `<text x="${L + t * (W - L - R)}" y="${H - B + 16}" text-anchor="middle">${fmt(t, 1)}</text><text x="${L - 8}" y="${H - B - t * (H - T - B) + 4}" text-anchor="end">${fmt(t, 1)}</text>`;
   });
   s += `<text class="lab" x="${L + (W - L - R) / 2}" y="${H - 4}" text-anchor="middle">${esc(res.checks[0] || "")}</text>`;
   s += `<text class="lab" transform="translate(12 ${T + (H - T - B) / 2}) rotate(-90)" text-anchor="middle">${esc(res.checks[1] || "")}</text>`;
-  el.innerHTML = legend([{ label: "모든 목표 달성", color: C.tealRamp[5] }, { label: "목표 초과 (진할수록 큼)", color: C.coralRamp[5] }, { label: res.feasible ? "권장점" : "최소 위반", color: "#fff" }]) + s + "</svg>";
+  el.innerHTML = legend([{ label: "모든 목표 달성", color: C.tealRamp[5] }, { label: "목표 초과 (진할수록 큼)", color: C.coralRamp[5] }, { label: res.feasible ? "권장점" : "최소 위반", color: C.ink }]) + s + "</svg>";
 }

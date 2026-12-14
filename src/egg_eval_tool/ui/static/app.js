@@ -15,6 +15,14 @@ const TITLES = { overview: "대시보드", run: "실행", ranking: "중요도 �
 const STATE = { running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패", idle: "대기" };
 const CASE = { case1: ["판정항목", "c1"], case2: ["타 등급 판정", "c2"], case3: ["신규 후보", "c3"], case1_weak: ["재검토", "cw"] };
 let STATUS = null, TIMER = null, SRC = "";
+const SKINS = [["executive", "Executive"], ["enterprise", "Enterprise"], ["report", "Report"], ["graphite", "Graphite"], ["midnight", "Midnight"]];
+function getSkin() { try { return localStorage.getItem("egg-skin") || "executive"; } catch (e) { return "executive"; } }
+function applySkin(k) {
+  document.documentElement.dataset.skin = k;
+  try { localStorage.setItem("egg-skin", k); } catch (e) { /* storage unavailable */ }
+  refreshTheme();
+}
+applySkin(getSkin());
 
 function caseTag(c) { const v = CASE[c]; return v ? `<span class="tag ${v[1]}">${v[0]}</span>` : ""; }
 function dirTag(theta) { return theta < 0 ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>`; }
@@ -37,7 +45,7 @@ function list(rows, cols, opts = {}) {
   const head = opts.head === false ? "" : `<div class="lh" style="grid-template-columns:${tpl}">${cols.map((c) => `<span class="${c.r ? "r" : ""}">${c.h || ""}</span>`).join("")}</div>`;
   return head + `<div class="list">${rows.map((r, i) => {
     const f = opts.fill ? Math.max(0, Math.min(1, opts.fill(r))) : 0;
-    const col = opts.color ? opts.color(r) : "rgba(31,174,155,.16)";
+    const col = opts.color ? opts.color(r) : "var(--hi-bg)";
     return `<div class="row" data-i="${i}" style="grid-template-columns:${tpl}">${f ? `<span class="fill" style="width:${(f * 100).toFixed(1)}%;background:${col}"></span>` : ""}${cols.map((c) => `<span class="${c.cls || ""}">${c.html(r, i)}</span>`).join("")}</div>`;
   }).join("")}</div>`;
 }
@@ -100,10 +108,10 @@ const V = {
     const nsig = meta.rows.length;
     const kpi = (k, v, sub, color, m) => `<div class="card kpi s3"><div class="glow" style="background:${color}"></div><div class="k"><i style="background:${color}"></i>${k}</div><div class="v">${v}${sub ? `<small>${sub}</small>` : ""}</div>${m != null ? `<div class="m"><div style="width:${(m * 100).toFixed(1)}%"></div></div>` : ""}</div>`;
     view(`<div class="grid">
-        ${kpi("처리 tray", s.units_done ?? 0, "/ " + (s.units_total ?? "–"), C.teal, s.units_total ? s.units_done / s.units_total : 0)}
-        ${kpi("분석 등급", o.grades.length, "", C.violet)}
-        ${kpi("유의 신호", nsig, "쌍", C.amberHi)}
-        ${kpi("신규 후보", case3.length, "CASE3", C.coral)}
+        ${kpi("처리 tray", s.units_done ?? 0, "/ " + (s.units_total ?? "–"), "var(--accent)", s.units_total ? s.units_done / s.units_total : 0)}
+        ${kpi("분석 등급", o.grades.length, "", "var(--s3)")}
+        ${kpi("유의 신호", nsig, "쌍", "var(--s4)")}
+        ${kpi("신규 후보", case3.length, "CASE3", "var(--lo)")}
       </div>
       <div class="grid">
         <div class="card s8"><h3>신호 맵<span class="sp"></span><span class="legend" style="margin:0"><span><i style="background:${C.tealRamp[5]}"></i>등급군 높음</span><span><i style="background:${C.coralRamp[5]}"></i>등급군 낮음</span></span></h3><div id="map"></div></div>
@@ -122,7 +130,7 @@ const V = {
     const gmax = Math.max(...perGrade.map((r) => r.n_first_fail), 1);
     const gRows = perGrade.slice(0, 11);
     $("#grades").innerHTML = list(gRows, [{ w: "70px", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="dim">신호 ${r.n_sig}</span>` },
-      { w: "70px", r: 1, cls: "num", html: (r) => r.n_first_fail.toLocaleString() }], { head: false, fill: (r) => r.n_first_fail / gmax, color: () => "rgba(138,120,240,.18)" });
+      { w: "70px", r: 1, cls: "num", html: (r) => r.n_first_fail.toLocaleString() }], { head: false, fill: (r) => r.n_first_fail / gmax, color: () => "var(--s3-bg)" });
     bindList($("#grades"), gRows, (r) => { location.hash = "#grade/" + r.group_grade; });
     const top = imp.rows.filter((r) => r.importance_volume > 0).slice(0, 10), tmax = Math.max(...top.map((r) => r.importance_volume), 1e-9);
     $("#top").innerHTML = list(top, [{ w: "28px", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "1fr", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
@@ -132,7 +140,7 @@ const V = {
     const nw = case3.slice(0, 10), nmax = Math.max(...nw.map((r) => r.score), 1e-9);
     $("#new").innerHTML = list(nw, [{ w: "70px", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
       { w: "70px", html: (r) => r.two_sided_dir === "low" ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>` }, { w: "64px", r: 1, cls: "num", html: (r) => fmt(r.score, 3) }],
-    { head: false, fill: (r) => r.score / nmax, color: (r) => r.two_sided_dir === "low" ? "rgba(240,104,63,.15)" : "rgba(31,174,155,.16)" });
+    { head: false, fill: (r) => r.score / nmax, color: (r) => r.two_sided_dir === "low" ? "var(--lo-bg)" : "var(--hi-bg)" });
     bindList($("#new"), nw, (r) => openDetail(r.group_grade, r.check_code));
   },
 
@@ -200,7 +208,7 @@ const V = {
     const cmap = Object.fromEntries(cs.rows.map((r) => [r.check_code, r.case_type]));
     const rows = t.rows.filter((r) => r[key] > 0), max = Math.max(...rows.map((r) => r[key]), 1e-9);
     const grades = o.per_grade.slice().sort((a, b) => (b.n_first_fail || 0) - (a.n_first_fail || 0));
-    const div = (th) => { const w = Math.min(Math.abs(th), 1) * 50; return `<span class="div"><span>${th < 0 ? `<b style="right:0;width:${w * 2}%;background:${C.coral}"></b>` : ""}</span><span>${th >= 0 ? `<b style="left:0;width:${w * 2}%;background:${C.teal}"></b>` : ""}</span></span>`; };
+    const div = (th) => { const w = Math.min(Math.abs(th), 1) * 50; return `<span class="div"><span>${th < 0 ? `<b style="right:0;width:${w * 2}%;background:var(--lo)"></b>` : ""}</span><span>${th >= 0 ? `<b style="left:0;width:${w * 2}%;background:var(--hi)"></b>` : ""}</span></span>`; };
     view(`<div class="chips" style="margin-bottom:14px">${grades.map((x) => `<button class="chip ${x.group_grade === g ? "on" : ""}" data-g="${esc(x.group_grade)}">${esc(x.group_grade)}<em>${x.n_sig}</em></button>`).join("")}</div>
       <div class="bar"><div class="seg"><button data-m="A" class="${mode === "A" ? "on" : ""}">설명력 A</button><button data-m="C" class="${mode === "C" ? "on" : ""}">마지널 위험 C</button></div></div>
       <div class="card">${list(rows, [{ w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
@@ -226,7 +234,7 @@ const V = {
       <div class="card">${list(rows, [{ w: "80px", h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
         { w: "100px", h: "CASE", html: (r) => caseTag(r.case_type) }, { w: "80px", h: "방향", html: (r) => r.two_sided_dir === "low" ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>` },
         { w: "80px", h: "score A", r: 1, cls: "num", html: (r) => fmt(r.score, 3) }, { w: "80px", h: "score C", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.score_C, 2)}</span>` }],
-      { fill: (r) => (r.score || 0) / max, color: (r) => r.two_sided_dir === "low" ? "rgba(240,104,63,.14)" : "rgba(31,174,155,.15)" })}</div>`);
+      { fill: (r) => (r.score || 0) / max, color: (r) => r.two_sided_dir === "low" ? "var(--lo-bg)" : "var(--hi-bg)" })}</div>`);
     $$("[data-t]").forEach((b) => b.onclick = () => { location.hash = "#cases/" + b.dataset.t; });
     bindList($("#view"), rows, (r) => openDetail(r.group_grade, r.check_code));
   },
@@ -241,7 +249,7 @@ const V = {
     view(`<div class="chips" style="margin-bottom:14px">${grades.map((x) => `<button class="chip ${x === g ? "on" : ""}" data-g="${esc(x)}">${esc(x)}<em>${tot[x].toLocaleString()}</em></button>`).join("")}</div>
       <div class="card"><h3>${esc(g)}<span class="sp"></span><small>판정항목 ${rows.length} · 불합격 ${tot[g].toLocaleString()}</small></h3>
       ${list(rows, [{ w: "minmax(120px,1fr)", h: "판정항목", html: (r) => `<span class="nm">${esc(r.gate_check_code)}</span>` }, { w: "90px", h: "건수", r: 1, cls: "num", html: (r) => `<span class="dim">${r.n_first_fail.toLocaleString()}</span>` },
-        { w: "80px", h: "기여율", r: 1, cls: "num", html: (r) => pct(r.share) }], { fill: (r) => r.share, color: () => "rgba(138,120,240,.2)" })}</div>`);
+        { w: "80px", h: "기여율", r: 1, cls: "num", html: (r) => pct(r.share) }], { fill: (r) => r.share, color: () => "var(--s3-bg)" })}</div>`);
     $$(".chip").forEach((b) => b.onclick = () => { location.hash = "#firstfail/" + b.dataset.g; });
     const on = $(".chip.on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
   },
@@ -325,10 +333,10 @@ const V = {
     const names = { state_units: "tray 결과", state_other: "상태 · 로그", results: "결과 테이블", fixtures: "Fixture", evidence: "근거 패키지" };
     const parts = Object.entries(s.parts).map(([k, v]) => ({ k: names[k] || k, v })), pmax = Math.max(...parts.map((p) => p.v), 1);
     view(`<div class="grid">
-      <div class="card kpi s4"><div class="glow" style="background:${C.teal}"></div><div class="k"><i style="background:${C.teal}"></i>사용량</div><div class="v">${fmt(tot, 3)}<small>GB</small></div>
+      <div class="card kpi s4"><div class="glow" style="background:var(--accent)"></div><div class="k"><i style="background:var(--accent)"></i>사용량</div><div class="v">${fmt(tot, 3)}<small>GB</small></div>
         <div class="meter" style="margin-top:14px"><div style="width:${Math.min(100, tot / s.max_gb * 100)}%"></div><span style="left:${s.target_gb / s.max_gb * 100}%"></span></div>
         <div class="bar" style="margin:10px 0 0;justify-content:space-between"><span class="mono dim">목표 ${s.target_gb} GB</span><span class="mono dim">상한 ${s.max_gb} GB</span></div></div>
-      <div class="card kpi s4"><div class="k"><i style="background:${C.violet}"></i>디스크 여유</div><div class="v">${fmt(s.disk_free / GB, 0)}<small>GB</small></div></div>
+      <div class="card kpi s4"><div class="k"><i style="background:var(--s3)"></i>디스크 여유</div><div class="v">${fmt(s.disk_free / GB, 0)}<small>GB</small></div></div>
       <div class="card s12">${list(parts, [{ w: "1fr", html: (p) => p.k }, { w: "120px", r: 1, cls: "num", html: (p) => fmt(p.v / 1e6, 2) + " MB" }], { head: false, fill: (p) => p.v / pmax })}</div></div>`);
   },
 
@@ -357,6 +365,13 @@ async function route() {
   try { await V[key](param ? decodeURIComponent(param) : undefined); } catch (e) { view(`<div class="card"><div class="bad-t">${esc(e.message)}</div></div>`); }
 }
 addEventListener("hashchange", route);
+(function skinPicker() {
+  const sel = document.createElement("select");
+  sel.id = "skin"; sel.title = "테마";
+  sel.innerHTML = SKINS.map(([k, n]) => `<option value="${k}" ${k === getSkin() ? "selected" : ""}>${n}</option>`).join("");
+  sel.onchange = () => { applySkin(sel.value); route(); };
+  $(".top").appendChild(sel);
+})();
 addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
 refreshHeader().then(route);
 setInterval(refreshHeader, 4000);
