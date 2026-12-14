@@ -12,6 +12,15 @@ const api = {
 const STATE_LABEL = { running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패" };
 const CASE_LABEL = { case1: "CASE1 판정항목", case2: "CASE2 타 등급 판정항목", case3: "CASE3 비판정 신규후보", case1_weak: "CASE1 약함(재검토)" };
 let STATUS = null, TIMER = null;
+function notify(msg, isErr = true) {
+  let t = document.getElementById("toast");
+  if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
+  t.className = isErr ? "err" : "";
+  t.textContent = msg;
+  t.style.display = "block";
+  clearTimeout(t._h);
+  t._h = setTimeout(() => { t.style.display = "none"; }, 5000);
+}
 
 function badge(source) {
   if (source === "result") return `<span class="badge result">실제 결과</span>`;
@@ -127,7 +136,7 @@ const VIEWS = {
         view(html);
         document.querySelectorAll("button[data-cmd]").forEach((b) => b.addEventListener("click", async () => {
           b.disabled = true;
-          try { await api.post("/api/control", { command: b.dataset.cmd }); } catch (e) { alert(e.message); }
+          try { await api.post("/api/control", { command: b.dataset.cmd }); } catch (e) { notify(e.message); }
           setTimeout(draw, 600);
         }));
       }
@@ -293,7 +302,7 @@ const VIEWS = {
         { key: "side_effect", label: "이중 효과", html: (r) => r.side_effect ? `<span class="status-icon bad">⚠ 부작용 증가</span>` : "" }],
       r.impact, { rowClass: (row) => row.side_effect ? "warn" : "" });
     };
-    $("#go").onclick = () => run().catch((e) => alert(e.message));
+    $("#go").onclick = () => run().catch((e) => notify(e.message));
     $("#ssel").onchange = (e) => { location.hash = "#sweetspot/" + e.target.value; };
     await run();
   },

@@ -1,0 +1,109 @@
+"""Build a single-file static demo of the UI on synthetic data.
+
+    python tools/build_static_demo.py [--out demo/index.html] [--profile small]
+
+The page embeds the API responses (status, overview, all result tables, detail
+views of notable grade x check pairs) and a shim that answers ``/api/*`` in the
+browser, so it opens without the local server. Sweet-spot search runs in the
+browser with the same rules as ``methods.sweetspot``. Run it again after UI
+changes to refresh the demo. The data is synthetic; never build it from real data.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from egg_eval_tool.export.results import RESULT_TABLES  # noqa: E402
+from egg_eval_tool.fixtures import generate_fixtures  # noqa: E402
+from egg_eval_tool.orchestrator import run_job  # noqa: E402
+from egg_eval_tool.synthetic import SynthSpec, generate_dataset  # noqa: E402
+from egg_eval_tool.ui.server import STATIC, App, df_records  # noqa: E402
+
+CONFIG = """job_id: "demo-001"
+source:
+  adapter_class: "egg_eval_tool.synthetic:SyntheticSource"
+  params: {data_dir: "./data"}
+criteria: {mode: "file", path: "./data/check_catalog.csv"}
+policy_params: {good_grade: "g0001", label_mode: "provided"}
+targets:
+  - {group_grade: "g0010", type: "ratio", value: 0.01}
+  - {group_grade: "g0020", type: "count", value: 20}
+work: {max_workers: 2, memory_budget_gb: 4, state_dir: "./.state", sampling_trays: 6}
+output: {dir: "./out"}
+"""
+
+
+def collect(profile: str) -> dict:
+    work = Path(tempfile.mkdtemp(prefix="egg_demo_"))
+    try:
+        generate_dataset(work / "data", SynthSpec.profile(profile))
+        cfg = work / "sample.yaml"
+        cfg.write_text(CONFIG, encoding="utf-8")
+        run_job(cfg, workers=1)
+        generate_fixtures(cfg)
+        app = App(str(cfg))
+        tables = {}
+        for name in RESULT_TABLES:
+            df, source = app.src.table(name)
+            tables[name] = {"source": source, "columns": list(df.columns), "rows": df_records(df)}
+        pairs = set()
+        for r in tables["meta_assoc"]["rows"]:
+            if (r.get("score") or 0) > 0 or (r.get("score_C") or 0) > 0:
+                pairs.add((r["group_grade"], r["check_code"]))
+        for r in tables["case_table"]["rows"] + tables["criteria_proposal"]["rows"]:
+            pairs.add((r["group_grade"], r["check_code"]))
+        for r in tables["importance"]["rows"]:
+            if r.get("best_grade"):
+                pairs.add((r["best_grade"], r["check_code"]))
+        details = {f"{g}|{c}": app.detail(g, c) for g, c in sorted(pairs)}
+        status = app.status()
+        status["worker_alive"] = False
+        storage = app.storage()
+        storage["disk_free"] = 200e9
+        config = {"path": "sample/sample.yaml (demo)", "text": CONFIG}
+        return {"status": status, "storage": storage, "config": config, "overview": app.overview(),
+                "tables": tables, "details": details}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def build(out: Path, profile: str) -> Path:
+    data = collect(profile)
+    data["built"] = dt.date.today().isoformat()
+    blob = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str).replace("</", "<\\/")
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    js = {n: (STATIC / n).read_text(encoding="utf-8") for n in ("charts.js", "demo_shim.js", "app.js")}
+    html = html.replace('<link rel="stylesheet" href="/static/style.css">', f"<style>\n{css}\n</style>")
+    html = html.replace("<title>egg_eval_tool</title>", "<title>달걀 평가 분석 UI 데모</title>")
+    scripts = (f"<script>window.DEMO_DATA = {blob};</script>\n"
+               f"<script>\n{js['charts.js']}\n</script>\n<script>\n{js['demo_shim.js']}\n</script>\n"
+               f"<script>\n{js['app.js']}\n</script>")
+    html = html.replace('<script src="/static/charts.js"></script>\n<script src="/static/app.js"></script>', scripts)
+    if "/static/" in html:
+        raise RuntimeError("unresolved static reference in demo build")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=str(ROOT / "demo" / "index.html"))
+    ap.add_argument("--profile", default="small", choices=["tiny", "small"])
+    a = ap.parse_args()
+    p = build(Path(a.out), a.profile)
+    print(f"demo written: {p} ({p.stat().st_size / 1e6:.2f} MB)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -140,3 +140,6 @@ svg .label-strong { fill: var(--text-primary); font-size: 12px; }
 .bar-meter { height: 14px; background: #eeeeee; border-radius: 4px; position: relative; overflow: hidden; }
 .bar-meter > div { position: absolute; top: 0; bottom: 0; left: 0; background: var(--series-1); }
 .bar-meter .mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #191919; }
+#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #191919; color: #fff;
+  padding: 10px 16px; border-radius: 8px; font-size: 13px; z-index: 60; display: none; max-width: 90vw; }
+#toast.err { background: #8f2324; }

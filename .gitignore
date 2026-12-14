@@ -8,3 +8,4 @@ sample/data/
 sample/*.bak.*.yaml
 build/
 dist/
+demo/
