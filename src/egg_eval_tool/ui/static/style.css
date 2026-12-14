@@ -264,7 +264,10 @@ aside .foot { flex: none; }
 .cv.big { height: 520px; margin: 14px 0; }
 .ev-h { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .ev-h h3 { margin: 0 6px 0 0; font: 700 16px var(--mono); letter-spacing: -0.02em; }
-.ev .stats { margin: 14px 0; }
+.ev .stats { margin: 10px 0 12px; gap: 8px; }
+.ev .stat { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 7px 12px; border-radius: 9px; }
+.ev .stat .k { font-size: 11.5px; white-space: nowrap; }
+.ev .stat .v { font: 600 14px var(--mono); margin: 0; letter-spacing: -0.01em; }
 .ev-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
 .ev-t { font-size: 12px; font-weight: 650; color: var(--ink-2); margin-bottom: 8px; }
 .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
@@ -369,3 +372,8 @@ tr.tgt-row td:first-child .nm { color: var(--hi); }
 .evcopy.ok svg { display: none; } .evcopy.ok .okic { display: block; }
 .evcopy.bad { color: #fff; background: var(--lo); border-color: var(--lo); }
 .evcopy[data-l]::after { content: attr(data-l); position: absolute; right: 0; top: calc(100% + 6px); white-space: nowrap; font-size: 11.5px; font-weight: 600; color: #fff; background: var(--ink); padding: 4px 8px; border-radius: 6px; pointer-events: none; }
+
+/* glossary terms: help cursor + subtle dotted underline */
+.term { cursor: help; text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.tag.term { text-decoration: none; }
+#tooltip b { font-weight: 700; }

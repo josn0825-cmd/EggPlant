@@ -17,8 +17,9 @@ const CASE = { case1: ["판정항목", "c1"], case2: ["타 등급 판정", "c2"]
 let STATUS = null, TIMER = null, SRC = "";
 
 
-function caseTag(c) { const v = CASE[c]; return v ? `<span class="tag ${v[1]}">${v[0]}</span>` : ""; }
-function dirTag(theta) { return theta < 0 ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>`; }
+function gtip(k) { const t = GLOSS[k]; return t ? ` data-tip="<b>${esc(k)}</b><br>${esc(t)}"` : ""; }
+function caseTag(c) { const v = CASE[c]; return v ? `<span class="tag term ${v[1]}"${gtip(v[0])}>${v[0]}</span>` : ""; }
+function dirTag(theta) { return theta < 0 ? `<span class="tag term cw"${gtip("낮음 ▼")}>낮음 ▼</span>` : `<span class="tag term c3"${gtip("높음 ▲")}>높음 ▲</span>`; }
 function notify(msg, err = true) {
   let t = $("#toast");
   if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
@@ -93,7 +94,7 @@ async function openDetail(grade, check) {
       ["n", m.n_total], ["n_eff", m.n_eff_total], ["τ²", m.tau2], ["마지널 σ", m.margin_sigma]];
     $("#drawer-body").innerHTML = `<h2>${esc(grade)} <em>×</em> ${esc(check)}</h2>
       <div class="bar">${caseTag(c && c.case_type)} ${m.theta_shrunk != null ? dirTag(m.theta_shrunk) : ""} <span class="tag ${d.source === "result" ? "real" : "fx"}">${d.source === "result" ? "실제 결과" : "Fixture"}</span></div>
-      <div class="stats">${st.map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div>
+      <div class="stats">${st.map(([k, v]) => `<div class="stat"><div class="k">${term(k)}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div>
       <div class="card" style="margin-bottom:14px"><h3>분포</h3><div id="d-hist"></div></div>
       <div class="card"><h3>tray별 효과</h3><div id="d-trend"></div></div>`;
     histCompare($("#d-hist"), d.dist);
@@ -116,8 +117,8 @@ const V = {
     view(`<div class="grid">
         ${kpi("처리 tray", s.units_done ?? 0, "/ " + (s.units_total ?? "–"), "var(--accent)", s.units_total ? s.units_done / s.units_total : 0)}
         ${kpi("분석 등급", o.grades.length, "", "var(--s3)")}
-        ${kpi("유의 신호", nsig, "쌍", "var(--s4)")}
-        ${kpi("신규 후보", case3.length, "CASE3", "var(--lo)")}
+        ${kpi(term("유의 신호"), nsig, "쌍", "var(--s4)")}
+        ${kpi(term("신규 후보"), case3.length, "CASE3", "var(--lo)")}
       </div>
       <div class="grid">
         <div class="card s8"><h3>신호 맵<span class="sp"></span><span class="legend" style="margin:0"><span><i style="background:${C.tealRamp[5]}"></i>등급군 높음</span><span><i style="background:${C.coralRamp[5]}"></i>등급군 낮음</span></span></h3><div id="map"></div></div>
@@ -195,7 +196,7 @@ const V = {
     const t = await api.get(`/api/table/importance?limit=400&sort=${key}`);
     setSource(t.source);
     const rows = t.rows.filter((r) => r[key] > 0), max = Math.max(...rows.map((r) => r[key]), 1e-9);
-    view(`<div class="bar"><div class="seg"><button data-m="volume" class="${mode === "volume" ? "on" : ""}">물량 기준</button><button data-m="critical" class="${mode === "critical" ? "on" : ""}">강한 신호</button></div></div>
+    view(`<div class="bar"><div class="seg"><button data-m="volume" class="${mode === "volume" ? "on" : ""}">${term("물량 기준")}</button><button data-m="critical" class="${mode === "critical" ? "on" : ""}">${term("강한 신호")}</button></div></div>
       <div class="card">${list(rows, [{ w: "36px", h: "#", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
         { w: "90px", h: "최강 등급", html: (r) => `<span class="mono dim">${esc(r.best_grade)}</span>` }, { w: "110px", h: "CASE", html: (r) => caseTag(r.case_type) },
         { w: "90px", h: mode === "volume" ? "강한 신호" : "물량", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r[mode === "volume" ? "importance_critical" : "importance_volume"], 3)}</span>` },
@@ -216,11 +217,11 @@ const V = {
     const grades = o.per_grade.slice().sort((a, b) => (b.n_first_fail || 0) - (a.n_first_fail || 0));
     const div = (th) => { const w = Math.min(Math.abs(th), 1) * 50; return `<span class="div"><span>${th < 0 ? `<b style="right:0;width:${w * 2}%;background:var(--lo)"></b>` : ""}</span><span>${th >= 0 ? `<b style="left:0;width:${w * 2}%;background:var(--hi)"></b>` : ""}</span></span>`; };
     view(`<div class="chips" style="margin-bottom:14px">${grades.map((x) => `<button class="chip ${x.group_grade === g ? "on" : ""}" data-g="${esc(x.group_grade)}">${esc(x.group_grade)}<em>${x.n_sig}</em></button>`).join("")}</div>
-      <div class="bar"><div class="seg"><button data-m="A" class="${mode === "A" ? "on" : ""}">설명력 A</button><button data-m="C" class="${mode === "C" ? "on" : ""}">마지널 위험 C</button></div></div>
+      <div class="bar"><div class="seg"><button data-m="A" class="${mode === "A" ? "on" : ""}">${term("설명력 A")}</button><button data-m="C" class="${mode === "C" ? "on" : ""}">${term("마지널 위험 C")}</button></div></div>
       <div class="card">${list(rows, [{ w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
-        { w: "130px", h: "방향 · 효과", html: (r) => div(r.theta_shrunk) }, { w: "60px", h: "δ", r: 1, cls: "num", html: (r) => fmt(r.theta_shrunk, 2) },
-        { w: "100px", h: "CASE", html: (r) => caseTag(cmap[r.check_code]) }, { w: "56px", h: "π", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.pi_stability, 2)}</span>` },
-        { w: "80px", h: mode === "A" ? "score A" : "score C", r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
+        { w: "130px", h: "방향 · 효과", html: (r) => div(r.theta_shrunk) }, { w: "60px", h: term("δ"), r: 1, cls: "num", html: (r) => fmt(r.theta_shrunk, 2) },
+        { w: "100px", h: "CASE", html: (r) => caseTag(cmap[r.check_code]) }, { w: "56px", h: term("π"), r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.pi_stability, 2)}</span>` },
+        { w: "80px", h: term(mode === "A" ? "score A" : "score C"), r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
     $$(".chip").forEach((b) => b.onclick = () => { location.hash = `#grade/${b.dataset.g}?m=${mode}`; });
     $$("[data-m]").forEach((b) => b.onclick = () => { location.hash = `#grade/${g}?m=${b.dataset.m}`; });
     bindList($("#view"), rows, (r) => openDetail(g, r.check_code));
@@ -236,10 +237,10 @@ const V = {
     const rows = (tab === "opposite" ? opp : t.rows.filter((r) => r.case_type === tab)).sort((a, b) => (b.score || 0) - (a.score || 0));
     const max = Math.max(...rows.map((r) => r.score || 0), 1e-9);
     const tabs = [["case3", "신규 후보"], ["case2", "타 등급 판정"], ["case1", "판정항목"], ["case1_weak", "재검토"], ["opposite", "등급 간 반대"]];
-    view(`<div class="bar"><div class="seg">${tabs.map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${n}<b>${k === "opposite" ? opp.length : cnt[k] || 0}</b></button>`).join("")}</div></div>
+    view(`<div class="bar"><div class="seg">${tabs.map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${term(n)}<b>${k === "opposite" ? opp.length : cnt[k] || 0}</b></button>`).join("")}</div></div>
       <div class="card">${list(rows, [{ w: "80px", h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
         { w: "100px", h: "CASE", html: (r) => caseTag(r.case_type) }, { w: "80px", h: "방향", html: (r) => r.two_sided_dir === "low" ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>` },
-        { w: "80px", h: "score A", r: 1, cls: "num", html: (r) => fmt(r.score, 3) }, { w: "80px", h: "score C", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.score_C, 2)}</span>` }],
+        { w: "80px", h: term("score A"), r: 1, cls: "num", html: (r) => fmt(r.score, 3) }, { w: "80px", h: term("score C"), r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.score_C, 2)}</span>` }],
       { fill: (r) => (r.score || 0) / max, color: (r) => r.two_sided_dir === "low" ? "var(--lo-bg)" : "var(--hi-bg)" })}</div>`);
     $$("[data-t]").forEach((b) => b.onclick = () => { location.hash = "#cases/" + b.dataset.t; });
     bindList($("#view"), rows, (r) => openDetail(r.group_grade, r.check_code));
@@ -255,7 +256,7 @@ const V = {
     view(`<div class="chips" style="margin-bottom:14px">${grades.map((x) => `<button class="chip ${x === g ? "on" : ""}" data-g="${esc(x)}">${esc(x)}<em>${tot[x].toLocaleString()}</em></button>`).join("")}</div>
       <div class="card"><h3>${esc(g)}<span class="sp"></span><small>판정항목 ${rows.length} · 불합격 ${tot[g].toLocaleString()}</small></h3>
       ${list(rows, [{ w: "minmax(120px,1fr)", h: "판정항목", html: (r) => `<span class="nm">${esc(r.gate_check_code)}</span>` }, { w: "90px", h: "건수", r: 1, cls: "num", html: (r) => `<span class="dim">${r.n_first_fail.toLocaleString()}</span>` },
-        { w: "80px", h: "기여율", r: 1, cls: "num", html: (r) => pct(r.share) }], { fill: (r) => r.share, color: () => "var(--s3-bg)" })}</div>`);
+        { w: "80px", h: term("기여율"), r: 1, cls: "num", html: (r) => pct(r.share) }], { fill: (r) => r.share, color: () => "var(--s3-bg)" })}</div>`);
     $$(".chip").forEach((b) => b.onclick = () => { location.hash = "#firstfail/" + b.dataset.g; });
     const on = $(".chip.on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
   },
@@ -269,8 +270,8 @@ const V = {
     view(`<div class="card">${table([
       { h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
       { h: "현행", n: 1, html: (r) => `<span class="dim">${lim(r, "cur")}</span>` }, { h: "제안", n: 1, html: (r) => `<span class="ok-t">${lim(r, "prop")}</span>` },
-      { h: "AUC", n: 1, html: (r) => fmt(r.auc, 2) }, { h: "검출", n: 1, html: (r) => pct(r.recall) }, { h: "과검", n: 1, html: (r) => pct(r.false_alarm) },
-      { h: "검증 10구간", n: 1, html: (r) => { const a = rec[r.group_grade + "|" + r.check_code] || []; return a.length ? `<span class="dim">${pct(Math.min(...a))} – ${pct(Math.max(...a))}</span>` : "–"; } },
+      { h: term("AUC"), n: 1, html: (r) => fmt(r.auc, 2) }, { h: term("검출"), n: 1, html: (r) => pct(r.recall) }, { h: term("과검"), n: 1, html: (r) => pct(r.false_alarm) },
+      { h: term("검증 10구간"), n: 1, html: (r) => { const a = rec[r.group_grade + "|" + r.check_code] || []; return a.length ? `<span class="dim">${pct(Math.min(...a))} – ${pct(Math.max(...a))}</span>` : "–"; } },
       { h: "목표", html: (r) => `<span class="mono dim">${esc(r.target || "")}</span>` }], p.rows, { click: true })}</div>`);
     bindTable($("#view"), p.rows, (r) => openDetail(r.group_grade, r.check_code));
   },
@@ -295,8 +296,8 @@ const V = {
           <div class="psave" id="psave"></div>
           <div class="curbox">
             <div class="sub">현재 조건</div>
-            <div class="crow"><span class="ck">권장점 기준</span><div class="seg mini" id="obj"><button data-o="max_good">${esc(o.good_grade || "양품")} 최대</button><button data-o="center">구간 중앙</button></div></div>
-            <div class="crow"><span class="ck">입력 안 한 등급</span><span class="rule">현행 +<input type="number" step="any" min="0" id="tol">%</span></div>
+            <div class="crow"><span class="ck">${term("권장점 기준")}</span><div class="seg mini" id="obj"><button data-o="max_good">${esc(o.good_grade || "양품")} 최대</button><button data-o="center">구간 중앙</button></div></div>
+            <div class="crow"><span class="ck">${term("입력 안 한 등급")}</span><span class="rule">현행 +<input type="number" step="any" min="0" id="tol">%</span></div>
             <div class="counts" id="counts"></div>
           </div>
           <button class="btn pri" id="go">탐색</button></div>
@@ -318,7 +319,7 @@ const V = {
     const collect = () => [...st.val].filter(([, v]) => v != null && !Number.isNaN(v)).map(([g, v]) => ({ group_grade: g, type: unitOf(g), value: v }));
     const counts = () => {
       const r = st.r, nT = collect().length, nMove = (r ? r.grade_info : first.grade_info).filter((x) => x.moving && x.grade_code !== "good_loss").length;
-      $("#counts").innerHTML = `<div><b>${nT}</b><span>목표</span></div><div><b>${all.filter((g) => g !== "good_loss").length - collect().filter((t) => t.group_grade !== "good_loss").length}</b><span>현상 유지</span></div><div><b>${nMove}</b><span>영향 등급</span></div>`;
+      $("#counts").innerHTML = `<div><b>${nT}</b><span>목표</span></div><div><b>${all.filter((g) => g !== "good_loss").length - collect().filter((t) => t.group_grade !== "good_loss").length}</b><span>현상 유지</span></div><div><b>${nMove}</b><span>${term("영향 등급")}</span></div>`;
     };
     const isWarn = (x) => x && (x.side_effect || x.status === "exceeded");
     const drawTable = () => {
@@ -336,17 +337,17 @@ const V = {
       const LIM = 30, shown = st.more ? list : list.slice(0, LIM), hidden = rows.length - list.length;
       const curIn = (x, u) => u === "ratio" ? x.cur_ratio : x.cur_count;
       $("#imp").innerHTML = (list.length ? table([
-        { h: "등급", html: (x) => `<span class="nm">${x.grade_code === "good_loss" ? "정상 손실" : esc(x.grade_code)}</span>` },
+        { h: "등급", html: (x) => `<span class="nm">${x.grade_code === "good_loss" ? term("정상 손실") : esc(x.grade_code)}</span>` },
         { h: "단위", html: (x) => x.grade_code === "good_loss" || x.cur_count == null ? `<span class="dim">%</span>` : `<div class="seg mini" data-g="${esc(x.grade_code)}"><button data-u="ratio" class="${unitOf(x.grade_code) === "ratio" ? "on" : ""}">%</button><button data-u="count" class="${unitOf(x.grade_code) === "count" ? "on" : ""}">개</button></div>` },
         { h: "목표 ≤", n: 1, html: (x) => { const u = unitOf(x.grade_code), v = st.val.get(x.grade_code), c = curIn(x, u);
           return `<input class="tin${x.tgt ? " set" : ""}" data-g="${esc(x.grade_code)}" type="number" step="any" min="0" value="${v == null ? "" : u === "ratio" ? +(v * 100).toPrecision(6) : v}" placeholder="${x.grade_code === "good_loss" ? "제약 없음" : "유지 " + (c == null ? "" : u === "ratio" ? fmt(c * 100, 3) : fmt(c, 2))}">`; } },
         { h: "현행", n: 1, html: (x) => x.imp ? unitVal(x.imp.metric, x.imp.cur_value) : "–" },
         { h: "권장점", n: 1, html: (x) => x.imp ? unitVal(x.imp.metric, x.imp.new_value) : "–" },
-        { h: "변화율", n: 1, html: (x) => { const i = x.imp; if (!i || !i.cur_value) return `<span class="dim">–</span>`; const v = (i.new_value - i.cur_value) / Math.abs(i.cur_value);
+        { h: term("변화율"), n: 1, html: (x) => { const i = x.imp; if (!i || !i.cur_value) return `<span class="dim">–</span>`; const v = (i.new_value - i.cur_value) / Math.abs(i.cur_value);
           return Math.abs(v) < 1e-9 ? `<span class="dim">0%</span>` : `<span class="${v > r.side_effect_rel ? "bad-t" : v < 0 ? "ok-t" : "dim"}">${relTxt(v)}</span>`; } },
-        { h: "기준 범위 내 변화", n: 1, html: (x) => !x.moving ? `<span class="dim">변화 없음</span>` : `<span class="rng"><span class="${x.max_down < -1e-9 ? "ok-t" : "dim"}">${Math.abs(x.max_down) < 1e-9 ? "0%" : relTxt(x.max_down)}</span><span class="dim"> ~ </span><span class="${x.max_up > r.side_effect_rel ? "bad-t" : "dim"}">${Math.abs(x.max_up) < 1e-9 ? "0%" : relTxt(x.max_up)}</span></span>` },
+        { h: term("기준 범위 내 변화"), n: 1, html: (x) => !x.moving ? `<span class="dim">변화 없음</span>` : `<span class="rng"><span class="${x.max_down < -1e-9 ? "ok-t" : "dim"}">${Math.abs(x.max_down) < 1e-9 ? "0%" : relTxt(x.max_down)}</span><span class="dim"> ~ </span><span class="${x.max_up > r.side_effect_rel ? "bad-t" : "dim"}">${Math.abs(x.max_up) < 1e-9 ? "0%" : relTxt(x.max_up)}</span></span>` },
         { h: "상태", html: (x) => { const i = x.imp; if (!i) return ""; const t = i.status === "met" ? `<span class="tag c3">${i.target_type === "hold" ? "유지" : "달성"}</span>` : i.status === "exceeded" ? `<span class="tag cw">초과</span>` : "";
-          return t + (i.side_effect ? ` <span class="tag cw">⚠ 부작용</span>` : ""); } }],
+          return t + (i.side_effect ? ` <span class="tag term cw"${gtip("부작용")}>⚠ 부작용</span>` : ""); } }],
         shown, { rowClass: (x) => (isWarn(x.imp) ? "warn" : "") + (x.tgt ? " tgt-row" : "") }) : `<div class="empty">해당 등급 없음</div>`)
         + (list.length > shown.length ? `<button class="btn more" id="more">나머지 ${list.length - shown.length}개 더 보기</button>` : "")
         + (st.filt === "move" && hidden ? `<button class="btn more ghost" id="showall">변화 없음 ${hidden}개 등급 펼치기</button>` : "");
@@ -366,19 +367,19 @@ const V = {
       const conf = r.conflicts.slice(0, 3).map((p) => `${nm(p[0])} ↔ ${nm(p[1])}`).join(", ") + (r.conflicts.length > 3 ? ` 외 ${r.conflicts.length - 3}쌍` : "");
       const nWarn = r.impact.filter(isWarn).length;
       $("#sum").innerHTML = `<div class="verdict ${r.feasible ? "ok" : "no"}"><i>${r.feasible ? "✓" : "✕"}</i>${r.feasible ? "모든 목표 달성 가능" : "동시 달성 불가"}</div>
-        <div class="kv"><div class="stat"><div class="k">${r.feasible ? "달성 구간" : "충돌"}</div><div class="v" style="font-size:14px">${esc(r.feasible ? region : conf || "–")}</div></div>
-        <div class="stat"><div class="k">${r.feasible ? "권장점" : "최소 위반점"}</div><div class="v" style="font-size:15px">${esc(Object.values(r.best).map((v) => fmt(v, 2)).join(" , "))}</div></div>
-        <div class="stat"><div class="k">주의 등급</div><div class="v" style="font-size:15px"><span class="${nWarn ? "bad-t" : ""}">${nWarn}</span></div></div></div>`;
+        <div class="kv"><div class="stat"><div class="k">${term(r.feasible ? "달성 구간" : "충돌")}</div><div class="v" style="font-size:14px">${esc(r.feasible ? region : conf || "–")}</div></div>
+        <div class="stat"><div class="k">${term(r.feasible ? "권장점" : "최소 위반점")}</div><div class="v" style="font-size:15px">${esc(Object.values(r.best).map((v) => fmt(v, 2)).join(" , "))}</div></div>
+        <div class="stat"><div class="k">${term("주의 등급")}</div><div class="v" style="font-size:15px"><span class="${nWarn ? "bad-t" : ""}">${nWarn}</span></div></div></div>`;
       if (r.dims === 1) curves1D($("#chart"), r, r.targets); else heat2D($("#chart"), r, r.targets);
       const gd = r.good;
       $("#goodpin").innerHTML = !gd ? "" : (() => {
         const d = gd.new - gd.cur, cls = d < -1e-12 ? "bad-t" : d > 1e-12 ? "ok-t" : "dim";
-        return `<div class="gp-name"><span class="nm">${esc(gd.grade_code)}</span><span class="dim">최종 양품률</span></div>
+        return `<div class="gp-name"><span class="nm">${esc(gd.grade_code)}</span><span class="dim">${term("최종 양품률")}</span></div>
           <div class="gp-v"><span class="k">현행</span><b>${fmt(gd.cur * 100, 2)}%</b></div>
           <div class="gp-arrow">→</div>
           <div class="gp-v"><span class="k">${r.feasible ? "권장점" : "최소 위반점"}${r.objective === "max_good" ? " · 최대화" : ""}</span><b>${fmt(gd.new * 100, 2)}%</b></div>
           <div class="gp-v"><span class="k">증감</span><b class="${cls}">${Math.abs(d) < 1e-12 ? "0%p" : (d > 0 ? "▲ " : "▼ ") + fmt(Math.abs(d) * 100, 2) + "%p"}</b></div>
-          <div class="gp-v"><span class="k">기준 범위 내</span><b class="rng">${fmt(gd.min * 100, 2)} ~ ${fmt(gd.max * 100, 2)}%</b></div>`; })();
+          <div class="gp-v"><span class="k">${term("기준 범위 내")}</span><b class="rng">${fmt(gd.min * 100, 2)} ~ ${fmt(gd.max * 100, 2)}%</b></div>`; })();
       st.more = false; dirty(false); counts(); drawTable();
     };
     const go = () => run().catch((e) => notify(e.message));

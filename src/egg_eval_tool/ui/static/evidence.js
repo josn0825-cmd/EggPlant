@@ -7,7 +7,7 @@
 "use strict";
 
 const EV = (() => {
-  const NULL16 = 65535, GAP = 16, H_F = 470, H_S = 900, BUDGET_MS = 8, FAST_PX_MS = 2, SETTLE_MS = 100, WARM_MS = 250;
+  const NULL16 = 65535, GAP = 16, H_F = 434, H_S = 900, BUDGET_MS = 8, FAST_PX_MS = 2, SETTLE_MS = 100, WARM_MS = 250;
   const S = (window.EV_STATS = { draws: 0, hits: 0, miss: 0, created: 0, reused: 0, fastFrames: 0 });
 
   /* ---------- LRU (count + bytes) ---------- */
@@ -308,11 +308,12 @@ const EV = (() => {
       el.className = "card ev vcard " + (kind === "f" ? "evf" : "evs");
       el.innerHTML = kind === "f"
         ? `<div class="ev-h"><h3></h3><span class="tags"></span>${COPY_BTN}</div><div class="stats">${"<div class=\"stat\"><div class=\"k\"></div><div class=\"v\"></div></div>".repeat(4)}</div>
-           <div class="ev-2"><div><div class="ev-t">분포</div><canvas class="cv" data-tip=""></canvas>${legend([{ label: "정상", color: TH.teal, line: true }, { label: "등급", color: TH.coral, line: true }, { label: "마지널", color: TH.amberHi }])}</div>
-           <div><div class="ev-t">주별 효과</div><canvas class="cv" data-tip=""></canvas></div></div>`
+           <div class="ev-2"><div><div class="ev-t">분포</div><canvas class="cv" data-tip=""></canvas>${legend([{ label: "정상", color: TH.teal, line: true }, { label: "등급", color: TH.coral, line: true }, { label: "마지널", color: TH.amberHi, term: "마지널" }])}</div>
+           <div><div class="ev-t">${term("주별 효과")}</div><canvas class="cv" data-tip=""></canvas></div></div>`
         : `<div class="ev-h"><h3></h3><span class="tags"></span>${COPY_BTN}</div><div class="verdict"><i></i><span></span></div><canvas class="cv big" data-tip=""></canvas><div class="tbl"></div>`;
       el._kind = kind; el._h3 = el.querySelector("h3"); el._tags = el.querySelector(".tags");
       el._k = [...el.querySelectorAll(".stat .k")]; el._v = [...el.querySelectorAll(".stat .v")];
+      ["효과 δ", "score A", "lfsr", "안정성 π"].forEach((k, j) => { if (el._k[j]) el._k[j].innerHTML = term(k); });
       el._cv = [...el.querySelectorAll("canvas")]; el._ver = el.querySelector(".verdict"); el._tbl = el.querySelector(".tbl");
       el._cv.forEach((cv) => { cv._ctx = cv.getContext("2d"); cv.addEventListener("mousemove", hover); });
       el._copy = el.querySelector(".evcopy");
@@ -333,8 +334,8 @@ const EV = (() => {
       if (it.kind === "f") {
         const m = it.m;
         el._h3.textContent = `${m.group_grade} × ${m.check_code}`;
-        el._tags.innerHTML = caseTag(m.case_type) + (m.theta_shrunk < 0 ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>`);
-        [["효과 δ", m.theta_shrunk], ["score A", m.score], ["lfsr", m.lfsr], ["안정성 π", m.pi_stability]].forEach(([k, v], j) => { el._k[j].textContent = k; el._v[j].textContent = fmt(v, 3); });
+        el._tags.innerHTML = caseTag(m.case_type) + dirTag(m.theta_shrunk);
+        [m.theta_shrunk, m.score, m.lfsr, m.pi_stability].forEach((v, j) => { el._v[j].textContent = fmt(v, 3); });
       } else {
         el._h3.textContent = it.checks.join(" + ");
         el._tags.innerHTML = `<span class="tag c2">기준 시나리오</span>`;
