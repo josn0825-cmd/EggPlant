@@ -53,7 +53,7 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
     started = time.time()
     status = {"job_id": job.job_id, "state": "running", "phase": "S0_validate", "units_total": 0,
               "units_done": 0, "units_failed": 0, "started": started, "pid": os.getpid(),
-              "milestone": "M1", "stages": {}}
+              "milestone": "M4", "stages": {}}
     store.write_status(status)
     store.log("job_start", job=job.job_id)
     ctx = StageContext(job=job, store=store)
@@ -76,12 +76,31 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
         shutil.rmtree(store.root / "units" / S2, ignore_errors=True)
     store.cleanup(S2)
     pending = [u for u in units if s2_unit_status(store, u.unit_id, version) is not Status.DONE]
+    stale = [u for u in pending if store.get_unit_status(u.unit_id, S2) is Status.DONE]
+    if stale and cfg["work"].get("mode") == "incremental":
+        msg = (f"histogram edges changed for {len(stale)} committed trays: incremental mode refuses; "
+               "run once with work.mode: full")
+        status.update(state="failed", error=msg)
+        store.write_status(status)
+        store.log("job_failed", error=msg)
+        raise RuntimeError(msg)
     for u in pending:  # stale results with another bin-edge version
         if store.unit_dir(u.unit_id, S2).exists():
             store.mark_incomplete(u.unit_id, S2)
     done_before = len(units) - len(pending)
     if max_units is not None:
         pending = pending[:max_units]
+
+    from ..pipeline.retention import enforce_budget
+
+    budget = enforce_budget(job, len(pending))
+    status["storage"] = {k: budget[k] for k in ("level", "total", "max", "projected", "blocked", "warn_projected", "actions")}
+    if budget["warn_projected"]:
+        store.log("storage_warning", projected_gb=round(budget["projected"] / 1e9, 2), max_gb=round(budget["max"] / 1e9, 2))
+    if budget["blocked"] and pending:
+        store.set_control("pause")
+        status["storage_blocked"] = True
+        store.log("storage_blocked", total_gb=round(budget["total"] / 1e9, 2))
 
     n_workers = workers or plan_workers(cfg, float(ctx.shared["s1"].get("unit_peak_gb", 0)))
     _set_thread_env(int(cfg["work"].get("threads_per_worker", 1)))
@@ -113,6 +132,13 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
             active = max(int(status.get("workers") or n_workers), 1)
             status["eta_seconds"] = remaining * status["avg_unit_seconds"] / active
         status["last_unit"] = result["unit_id"]
+        if completed_now and completed_now % 10 == 0:   # storage budget while trays keep arriving
+            b = enforce_budget(job, len(queue))
+            status["storage"] = {k: b[k] for k in ("level", "total", "max", "projected", "blocked", "warn_projected", "actions")}
+            if b["blocked"] and store.get_control() == "run":
+                store.set_control("pause")
+                status["storage_blocked"] = True
+                store.log("storage_blocked", total_gb=round(b["total"] / 1e9, 2))
         store.write_status(status)
         if fault_after and completed_now >= fault_after:
             os._exit(18)  # test hook: simulated hard crash of the orchestrator
@@ -145,18 +171,18 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
     status["state"] = "completed" if all_done else ("stopped" if store.get_control() == "stop" else "partial")
     status["phase"] = "S2_done" if all_done else S2
     if all_done and cfg["work"].get("aggregate_after_s2", True):
-        # S3-S6 on the committed statistics (no data-source access)
-        from ..pipeline.aggregate import S3, run_aggregate
+        # S3-S8 on the committed statistics (S7 re-queries only the replay sample)
+        from ..pipeline.post import run_post
 
-        status.update(phase=S3)
-        store.write_status(status)
-        try:
-            info = run_aggregate(job)
-            status["phase"] = "S3_done"
-            status["aggregate"] = {k: info[k] for k in ("seconds", "units", "pairs", "scored", "paths")}
-        except Exception as exc:  # noqa: BLE001 - S2 results stay valid; aggregation can be rerun alone
-            store.log("stage_failed", stage=S3, error=f"{type(exc).__name__}: {exc}")
-            status["aggregate"] = {"error": f"{type(exc).__name__}: {exc}"}
+        def phase(name):
+            status["phase"] = name
+            store.write_status(status)
+
+        post = run_post(job, phase=phase)
+        s3 = post.get("S3_aggregate", {})
+        status["aggregate"] = s3
+        status["post"] = {k: v for k, v in post.items() if k != "S3_aggregate"}
+        status["phase"] = "done" if not any("error" in v for v in post.values() if isinstance(v, dict)) else "post_partial"
     status["finished"] = time.time()
     status["elapsed_seconds"] = status["finished"] - started
     store.write_status(status)

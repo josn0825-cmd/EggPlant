@@ -278,25 +278,11 @@ def compute_meta(job: Job, a: pd.DataFrame, st: pd.DataFrame, profile: dict, n_u
     return m
 
 
-def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
-    """S3-S6 over every committed tray. Returns a summary dict."""
-    from ..export.evidence_cache import build_evidence_cache
-    from .stages import S2
-
-    t0 = time.time()
-    store = FileStateStore(job.state_dir)
-    resolved = store.read_global("s0_resolved", {}) or {}
-    profile = store.read_global("s1_profile", {}) or {}
-    units = resolved.get("units", [])
-    done = set(store.list_done(S2))
-    if not done:
-        raise RuntimeError("no committed S2 units: run the pipeline first")
-    merged = compact_weeks(store, units, done)
-    order = {u["unit_id"]: i for i, u in enumerate(units)}
-    ids = [u["unit_id"] for u in units if u["unit_id"] in done] or sorted(done)
-    week = {u["unit_id"]: week_of(u.get("unit_time")) for u in units}
-
-    groups = load_table(store, ids, "groups")
+def meta_for_units(job: Job, store: FileStateStore, ids: list[str], order: dict, profile: dict,
+                   groups: pd.DataFrame | None = None) -> pd.DataFrame:
+    """S3 on the given trays (all of them, or a discovery / validation subset in S8)."""
+    if groups is None:
+        groups = load_table(store, ids, "groups")
     grades = sorted(set(groups["group_grade"].astype(str))) if len(groups) else []
     checks = job.checks()
     cats = {"group_grade": pd.CategoricalDtype(grades),
@@ -322,8 +308,30 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
     assoc = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["ord"] + ASSOC_COLS[1:])
     del parts
     stats = compact(sum_stats_streaming(store, ids, keys=["stage_code", "group_grade", "check_code"]))
+    return compute_meta(job, assoc, stats, profile, len(ids))
+
+
+def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
+    """S3-S6 over every committed tray. Returns a summary dict."""
+    from ..export.evidence_cache import build_evidence_cache
+    from .stages import S2
+
+    t0 = time.time()
+    store = FileStateStore(job.state_dir)
+    resolved = store.read_global("s0_resolved", {}) or {}
+    profile = store.read_global("s1_profile", {}) or {}
+    units = resolved.get("units", [])
+    done = set(store.list_done(S2))
+    if not done:
+        raise RuntimeError("no committed S2 units: run the pipeline first")
+    merged = compact_weeks(store, units, done)
+    order = {u["unit_id"]: i for i, u in enumerate(units)}
+    ids = [u["unit_id"] for u in units if u["unit_id"] in done] or sorted(done)
+    week = {u["unit_id"]: week_of(u.get("unit_time")) for u in units}
+
+    groups = load_table(store, ids, "groups")
     ff = load_table(store, ids, "first_fail")
-    m = compute_meta(job, assoc, stats, profile, len(ids))
+    m = meta_for_units(job, store, ids, order, profile, groups)
     for k in ("group_grade", "check_code", "stage_code"):
         m[k] = m[k].astype(str)
     meta = m[SCHEMAS["meta_assoc"]].sort_values("score", ascending=False)

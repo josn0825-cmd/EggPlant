@@ -138,6 +138,22 @@ def compact_weeks(store: FileStateStore, units: list[dict], done: set[str]) -> l
             atomic_write_json(wdir / "_index.json", idx)
             store.log("stats_week_merged", week=week, units=len(ids))
             merged.append(week)
+        else:
+            late = [u for u in ids if u not in idx[week]
+                    and (store.unit_dir(u, S2) / "unit_stats.parquet").exists()]
+            wp = wdir / f"{week}.parquet"
+            if late and wp.exists():   # trays of an already merged week (incremental runs)
+                frames = [pd.read_parquet(wp).drop(columns=["week"])] + \
+                         [pd.read_parquet(store.unit_dir(u, S2) / "unit_stats.parquet").assign(n_units=1) for u in late]
+                s = sum_stats(pd.concat(frames, ignore_index=True))
+                s.insert(0, "week", week)
+                tmp = wdir / f".{week}.parquet.tmp"
+                s.to_parquet(tmp, index=False, compression="zstd")
+                os.replace(tmp, wp)
+                idx[week] = sorted(set(idx[week]) | set(late))
+                atomic_write_json(wdir / "_index.json", idx)
+                store.log("stats_week_merged", week=week, units=len(late), late=True)
+                merged.append(week)
         for u in idx[week]:
             _drop_stats_file(store, u, week)
     return merged

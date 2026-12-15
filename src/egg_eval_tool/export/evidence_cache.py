@@ -36,7 +36,9 @@ def _week(s: pd.Series) -> pd.Series:
 def build_evidence_cache(job: Job, meta: pd.DataFrame, cases: pd.DataFrame, out_dir: Path,
                          top_n: int = 300) -> list[Path]:
     store = FileStateStore(job.state_dir)
-    ids = store.list_done(S2)
+    done = set(store.list_done(S2))
+    ids = [u["unit_id"] for u in (store.read_global("s0_resolved", {}) or {}).get("units", [])
+           if u["unit_id"] in done] or sorted(done)   # the analysis window only
     prof = store.read_global("s1_profile") or {}
     edges_all = prof.get("bin_edges", {})
     sigma = prof.get("sigma_good", {})

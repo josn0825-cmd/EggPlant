@@ -210,7 +210,8 @@ svg .lab { fill: var(--ink); font: 600 12px var(--sans); }
 .scrim.on { display: block; }
 
 /* ---------- run ---------- */
-.steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 1100px) { .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .step { padding: 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); }
 .step .t { font: 600 12px var(--mono); color: var(--ink-3); }
 .step .n { font-weight: 700; margin-top: 4px; }
@@ -512,3 +513,8 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .cmf { display: flex; align-items: center; gap: 8px; padding: 12px 18px 14px; }
 .cstat { font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 640px; }
 .cstat .cerr { color: var(--lo-ink); } .cstat .pw { color: var(--ink-3); cursor: help; }
+.warnbar { background: var(--lo-bg); color: var(--lo-ink); font-size: 13px; } .warnbar a { color: inherit; font-weight: 700; }
+.sspick { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; font-size: 12.5px; }
+.sspick select { height: 30px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel); color: var(--ink); font: 12px var(--mono); max-width: 170px; }
+.cleanrow { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.cleanrow .dim { font-size: 11.5px; margin-top: 2px; } .warn-t { color: var(--s4-ink, #a15c00); }

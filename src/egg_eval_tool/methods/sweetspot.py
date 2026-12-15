@@ -90,7 +90,8 @@ def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
 
     ``objective``: ``max_good`` picks, among the feasible points (or the least-violating ones),
     the point with the highest good-grade ratio; ties go to the most central point.
-    ``center`` keeps the most central feasible point.
+    ``center`` keeps the most central feasible point. ``min_change`` keeps the feasible point
+    closest to the current limits (used for automatic proposals).
     """
     df = tradeoff[tradeoff["scenario_id"] == scenario_id].copy()
     if df.empty:
@@ -137,7 +138,14 @@ def search(tradeoff: pd.DataFrame, scenario_id: str, targets: list[dict],
         region, bbox = [], None
         best_i = int(np.argmin(viol))
 
-    if objective == "max_good" and good_grade and (good_grade, "ratio") in wide.columns:
+    if objective == "min_change":
+        # smallest move from the current limits that meets every target (spec: highest recall
+        # under the target); when nothing meets them, the least violating point nearest to now
+        cand = np.flatnonzero(ok) if ok.any() else np.flatnonzero(viol <= viol.min() + 1e-12)
+        span = {k: max(float(pts[k].max() - pts[k].min()), 1e-12) for k in keys}
+        d = sum(((pts[k].to_numpy()[cand] - float(pts[k].iloc[base_i])) / span[k]) ** 2 for k in keys)
+        best_i = int(cand[np.argmin(d)])
+    elif objective == "max_good" and good_grade and (good_grade, "ratio") in wide.columns:
         gv = wide[(good_grade, "ratio")].to_numpy()
         cand = np.flatnonzero(ok) if ok.any() else np.flatnonzero(viol <= viol.min() + 1e-12)
         top = gv[cand].max()

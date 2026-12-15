@@ -4,7 +4,7 @@
 예시 도메인은 달걀 농장(tray → egg → element → check)이며, 실제 데이터 연결은 전부 **adapter 인터페이스 뒤**에 있습니다.
 이 저장소는 실제 데이터 소스, 자격증명, 실제 스키마 이름을 포함하지 않습니다.
 
-현재 단계: **M1** (spec §17). S0~S2 연산 + 전체 UI. S3 이후 결과 화면은 fixture(고정 결과)로 동작하며 화면마다 배지로 표시됩니다.
+현재 단계: **M4** (spec §17). S0~S8 연산과 전체 UI가 모두 실제 결과로 동작합니다. 실제 결과가 아직 없는 화면만 샘플 결과(fixture)를 보여 주며 화면마다 배지로 구분합니다.
 
 ---
 
@@ -68,7 +68,7 @@ policy:
 
 file 모드 카탈로그(`check_catalog.csv`/`.xlsx`)의 헤더는 spec §5.2.1과 같습니다. `FileCriteriaAdapter`가 참조 구현입니다.
 
-## 4. 파이프라인 (M1 범위)
+## 4. 파이프라인 (S0~S2)
 
 | 단계 | 내용 | 산출 |
 |---|---|---|
@@ -123,15 +123,14 @@ EGG_EVAL_FORBIDDEN_TOKENS=/path/to/tokens.txt python -m pytest -q tests/test_for
 
 포함된 검증: adapter 동적 로드·계약 위반, 카탈로그 csv/xlsx, 라벨 정책, 상태 저장(원자성·checksum·잠금), 통계 정확성(원자료·전수 AUC와 비교), 조기중단 도달 마스크, E2E 신호 복원(심어 둔 CASE3·양방향 신호), 재실행 시 건너뜀, 손상 tray만 재계산, 강제 종료 후 재개(중복·누락 없음), 커밋 직전 종료, 일시정지/중지/재개, config만으로 adapter 교체, fixture 스키마, 스윗스팟 탐색(달성 가능/충돌), UI API·근거 패키지.
 
-## 9. 집계 (M2: S3~S6)
+## 9. 집계 (S3~S6)
 
-S2가 모든 tray를 커밋하면 이어서 집계가 자동으로 돌고(`work.aggregate_after_s2`), 결과는 `<output.dir>/results/`에 같은 스키마로 쓰입니다. 화면은 표마다 실제 결과가 있으면 그것을, 없으면 샘플 결과를 보여 줍니다. 데이터 소스에는 접속하지 않습니다.
+S2가 모든 tray를 커밋하면 이어서 S3~S8과 내보내기가 자동으로 돌고(`work.aggregate_after_s2`), 결과는 `<output.dir>/results/`에 같은 스키마로 쓰입니다. 화면은 표마다 실제 결과가 있으면 그것을, 없으면 샘플 결과를 보여 줍니다. S3~S6은 데이터 소스에 접속하지 않습니다(S7의 재판정 캐시 생성만 표본 tray를 다시 조회).
 
 ```bash
-python -m egg_eval_tool aggregate --config job.yaml      # 쌓인 tray 통계로 S3~S6만 다시
-python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서
+python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서만 다시
 ```
-실행 화면의 "다시 집계", "엑셀 보고서" 버튼도 같은 일을 합니다.
+다시 집계하는 명령은 §12를 보세요.
 
 | 단계 | 방법 |
 |---|---|
@@ -150,20 +149,58 @@ python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서
 
 규모: 등급 × 항목 8만 쌍 × tray 250개(2천만 행) 집계가 약 20초, 메모리 약 2GB 증가(2코어 기준). tray 수에 거의 비례합니다.
 
-엑셀 시트: README · 등급요약 · CASE1 · CASE2 · CASE3 · 양방향/반대연관 · CASE1_약함 · 판정기여율 · 전체 점수. 기준 제안 · 리스크 · 등급간영향 · 스윗스팟은 M3 이후 추가됩니다.
+엑셀 시트 구성은 §12를 보세요.
 
-## 10. 다음 단계 (spec §17)
+## 10. 기준 제안 (S7: 재판정 · 스윗스팟)
+
+판정은 "검사 순서상 최초 불합격"이라 한 항목의 기준을 바꾸면 다른 등급의 양도 바뀝니다(완화 → 뒤쪽 등급 증가, 조임 → 뒤쪽 등급 감소). 히스토그램으로는 이 연쇄를 정확히 계산할 수 없어 **재판정 캐시**를 씁니다.
 
 | 단계 | 내용 |
 |---|---|
-| M3 | S7 재판정 캐시, 연쇄 재판정, `grade_impact`/`sweet_spot`/기준 제안 실계산, 중복 군집 |
-| M4 | S8 검증, AI-bundle, 보존 정책·용량 상한, 증분 모드, 결과 스냅샷 |
+| 캐시 생성 | 기간 전체에서 고르게 tray `analysis.replay.sample_trays`개를 골라 판정항목 + 후보 항목만 다시 조회합니다. 원소마다 현행 기준에서 처음 불합격한 판정항목 4개의 위치와 후보 항목 값(float32)만 `.state/replay/`에 남깁니다. 끊겨도 이어서 만들고, 지워도 다시 만들 수 있습니다 |
+| 후보 | 목표가 걸린 등급의 판정항목 먼저, 다음은 중요도·판정 기여 순으로 `max_candidate_checks`개 |
+| 연쇄 재판정 | 바뀌지 않는 항목의 최초 불합격 위치 + 움직인 항목의 원값 재판정으로, 1~2개 항목을 함께 움직였을 때 **모든 등급의 양**을 정확히 다시 셉니다(원자료 전체 재판정과 같은 결과임을 테스트로 확인) |
+| 격자 | 각 항목의 등급 쪽 기준선(하한 또는 상한)을 현행값 중심, 정상군 σ의 ±3배 범위로 41점(2개 항목은 21×21) |
+| 제안 | 목표(config `targets`)를 만족하는 점 중 **현행에서 가장 덜 움직인 점**(= 목표 안에서 검출 최대). 목표가 없는 등급은 현행 유지(+허용 오차). 바꿀 필요가 없으면 제안하지 않습니다 |
+| 등급간영향 | 제안마다 모든 등급의 현행 → 변경 후 값, 목표 대비 상태, 다른 등급이 올라가는 **이중 효과** 표시 |
+| 스윗스팟 화면 | 저장된 시나리오 외에 캐시에 있는 항목 1~2개를 골라 몇 초 안에 새로 계산합니다(‘항목 조합’) |
+| 중복 군집 | 캐시에 있는 상위 항목끼리 순위상관 \|ρ\| ≥ 0.8이면 같은 군집(`importance.redundancy_cluster_id`, 대표 `cluster_rep`) |
 
-## 11. 알려진 제한 (M2)
+`criteria_proposal` 보조 컬럼: `proposal_id`, `bound`, `change`(loosen/tighten/none), `good_cur/new`(양품률), `side_effects`, `released_uncertain`(불합격 뒤 측정이 없어 통과로 바뀌는 비율 — 이후 결과를 알 수 없음), `good_loss`, `validation_pass_share`.
 
-- 기준 제안 · 검증 · 등급간영향 · 스윗스팟 화면은 아직 샘플 결과입니다(M3/M4).
+## 11. 검증 (S8)
+
+기간을 `analysis.validation.groups`개(기본 10) 연속 구간으로 나누고 구간마다 앞 70%는 발견, 뒤 30%는 검증으로 씁니다.
+
+- **제안 검증**: 발견 tray만으로 제안 지점을 다시 찾고, 구간별 검증 tray에서 검출·과검과 제약(목표 충족, 유지 등급 상승 없음 — 허용 오차 + 포아송 잡음)을 확인합니다. `pass_share`(기본 80%) 이상 구간에서 통과하면 판정이 `adopt`(채택 권장)가 됩니다.
+- **순위 일치도**: 발견 주차와 검증 주차로 S3를 따로 돌려 score A 상위 50의 겹침 비율과 Spearman 상관을 `results_info.json`의 `s8.rank_agreement`에 남깁니다.
+
+## 12. 내보내기 · 스냅샷 · 보존 · 용량 (M4)
+
+| 항목 | 동작 | 설정 |
+|---|---|---|
+| 엑셀 | README · 등급요약 · CASE1~3 · 양방향 · **합격기준_제안 · 리스크** · CASE1_약함 · 판정기여율 · **등급간영향 · 스윗스팟** · 전체 점수 | `output.excel` |
+| AI-bundle | `out/ai_bundle/` findings · criteria_proposal · methodology.json · summary.md (읽기 전용) | `output.ai_bundle` |
+| 근거 패키지 | 상위 finding + 모든 제안, 집계값만(원소 단위 값 없음) | `output.evidence_pack`, `evidence_top_n` |
+| 스냅샷 | 집계할 때마다 결과 테이블을 `out/snapshots/<시각>/`에 복사, 최근 N개 유지. 중요도 표에 직전 스냅샷 순위(`rank_prev`) | `work.snapshots_keep` |
+| 분석 기간 | 가장 최근 tray 기준 `window_days` 이내 주차만 집계·조회(주 단위). 0/null이면 전체 | `work.window_days` |
+| 보존 | 기간 밖으로 나간 주차는 월 요약(`.state/longterm/<yyyy-mm>.parquet`: 등급×항목 효과·등급 비율·마지널 비율의 합산값)으로 바꾸고 tray 결과를 지웁니다. 지운 tray는 다시 조회하지 않습니다 | `work.retention.after_window` (monthly_summary / delete), `summary_keep_years` |
+| 용량 | 목표 초과 시 경고. 상한의 90%에 닿으면 재판정 캐시 → 이전 스냅샷(1개 남김) → 근거 패키지 순으로 자동 정리. 그래도 넘치면 새 tray 처리를 일시정지하고, 가장 오래된 주차 전환은 **사용자 확인**(저장소 화면 ‘요약 전환’) 후에만 합니다 | `work.storage_target_gb`, `storage_max_gb` |
+| 증분 | `work.mode: incremental`: 커밋된 tray는 건너뛰고 새 tray만 S2 처리 후 S3~S8 재집계. 히스토그램 경계(항목 목록·구간 수·k)가 바뀌었으면 실행을 거부하고 full 실행을 안내합니다. 이미 병합한 주에 늦게 들어온 tray도 그 주 통계에 합칩니다 | `work.mode` |
+
+```bash
+python -m egg_eval_tool aggregate --config job.yaml                  # S3~S8 + 내보내기 (재판정 캐시가 없을 때만 표본 tray 재조회)
+python -m egg_eval_tool aggregate --config job.yaml --only-s3        # S3~S6만 (데이터 조회 없음)
+python -m egg_eval_tool aggregate --config job.yaml --no-replay-build
+```
+실행 화면의 "다시 집계"는 같은 일을 별도 프로세스로 돌립니다(화면은 멈추지 않음).
+
+## 13. 알려진 제한
+
+- 재판정은 표본 tray에서 계산합니다. 표본이 작으면 드문 등급의 변화는 잡음이 큽니다(`sample_trays`를 늘리면 캐시 용량이 비례해 커집니다).
+- 불합격 뒤 측정을 멈추는 단계에서는 기준을 완화했을 때 그 뒤 결과를 알 수 없어 통과로 셉니다(`released_uncertain`로 따로 표시).
+- 3개 이상 항목을 동시에 움직이는 탐색은 아직 없습니다(1~2개).
 - `data_margin_edge`(데이터 기반 마지널 경계)는 비워 둡니다.
-- `unit_assoc`는 tray별 파일로 남습니다(주 단위 파티션·보존 정책은 M4).
 - 화면은 밝은 테마만 지원합니다.
 
 ## 워커 운영 (S2)

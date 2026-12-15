@@ -1,4 +1,4 @@
-"""Pipeline stages S0-S2 (spec section 8). S3-S8 are milestone M2+ (UI uses fixtures)."""
+"""Pipeline stages S0-S2 (spec section 8). S3-S8 live in aggregate / propose / validate."""
 from __future__ import annotations
 
 import hashlib
@@ -65,6 +65,11 @@ class S0Validate:
         if not units:
             raise ValueError("source adapter returned no units for this job")
         units = sorted(units, key=lambda u: (u.unit_time or "", u.unit_id))
+        from .retention import filter_units
+
+        units, window = filter_units(units, job.config, ctx.store)   # rolling window, retired trays
+        if not units:
+            raise ValueError("no units inside the analysis window")
         load_codes = sorted({c.check_code for c in predictors} | {c.check_code for c in gates},
                             key=lambda code: next(c.check_order for c in checks if c.check_code == code))
         ctx.shared.update({"checks": checks, "predictors": predictors, "gates": gates,
@@ -73,7 +78,7 @@ class S0Validate:
             "n_checks": len(checks), "n_predictors": len(predictors), "n_gates": len(gates),
             "n_units": len(units), "good_grade": job.policy.good_grade(), "label_mode": job.policy.label_mode(),
             "composite_excluded": [c.check_code for c in checks if c.is_composite],
-            "units": [u.to_dict() for u in units],
+            "units": [u.to_dict() for u in units], "window": window,
         })
         return StageResult(self.name, True, {"units": len(units), "predictors": len(predictors)})
 
@@ -123,6 +128,9 @@ class S1Coverage:
             "checks": [c.to_dict() for c in predictors], "bins": n_bins, "k": k_sigma,
             "good": job.policy.good_grade()}, sort_keys=True, default=str).encode()).hexdigest()[:16]
         prev = store.read_global("s1_profile")
+        if prev and prev.get("signature") != signature and cfg["work"].get("mode") == "incremental":
+            raise RuntimeError("check list / bins / k changed since the frozen histogram edges: incremental mode "
+                               "refuses; run once with work.mode: full")
         if prev and prev.get("signature") == signature:
             ctx.shared["s1"] = prev
             return StageResult(self.name, True, {"reused": True, "bin_edges_version": prev["bin_edges_version"]})

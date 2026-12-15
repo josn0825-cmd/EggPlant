@@ -64,7 +64,10 @@ class ResultSource:
 
     # ---------------------------------------------------------- S2 (real) views
     def s2_units(self) -> list[str]:
-        return self.store.list_done(S2)
+        """Committed trays inside the analysis window (S0's unit list)."""
+        done = set(self.store.list_done(S2))
+        units = (self.store.read_global("s0_resolved", {}) or {}).get("units", [])
+        return [u["unit_id"] for u in units if u["unit_id"] in done] or sorted(done)
 
     def distribution(self, grade: str, check: str) -> dict | None:
         ids = self.s2_units()
