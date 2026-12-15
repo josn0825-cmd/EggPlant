@@ -309,7 +309,7 @@ const EV = (() => {
       el.innerHTML = kind === "f"
         ? `<div class="ev-h"><h3></h3><span class="tags"></span>${COPY_BTN}</div><div class="stats">${"<div class=\"stat\"><div class=\"k\"></div><div class=\"v\"></div></div>".repeat(4)}</div>
            <div class="ev-2"><div><div class="ev-t">분포</div><canvas class="cv" data-tip=""></canvas>${legend([{ label: "정상", color: TH.teal, line: true }, { label: "등급", color: TH.coral, line: true }, { label: "마지널", color: TH.amberHi, term: "마지널" }])}</div>
-           <div><div class="ev-t">${term("주별 효과")}</div><canvas class="cv" data-tip=""></canvas></div></div>`
+           <div><div class="ev-t">${term("기간별 효과")}</div><canvas class="cv" data-tip=""></canvas></div></div>`
         : `<div class="ev-h"><h3></h3><span class="tags"></span>${COPY_BTN}</div><div class="verdict"><i></i><span></span></div><canvas class="cv big" data-tip=""></canvas><div class="tbl"></div>`;
       el._kind = kind; el._h3 = el.querySelector("h3"); el._tags = el.querySelector(".tags");
       el._k = [...el.querySelectorAll(".stat .k")]; el._v = [...el.querySelectorAll(".stat .v")];
@@ -362,6 +362,7 @@ const EV = (() => {
     function paint(cv, n, j) {
       cv._job = n + ":" + j;
       const [W, H] = sizeCanvas(cv);
+      if (!W || !H) { cv._W = cv._H = 0; return; }  // not laid out (view switching): skip, measured again next time
       const k = keyOf(n, j, cv), hit = IMG.get(k);
       if (hit) { cv._ctx.drawImage(hit.img, 0, 0); cv._geo = hit.geo; S.hits++; queue.delete(cv); return; }
       S.miss++; cv._geo = null;
@@ -370,6 +371,7 @@ const EV = (() => {
       if (!fast) kickRaf();
     }
     function render(job) {
+      if (!(job.W > 0 && job.H > 0)) return null;
       const it = items[job.n], off = document.createElement("canvas");
       off.width = Math.round(job.W * dpr); off.height = Math.round(job.H * dpr);
       const ctx = off.getContext("2d"); ctx.scale(dpr, dpr);

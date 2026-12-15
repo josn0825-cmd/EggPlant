@@ -191,14 +191,11 @@
         saveSets(sets); return json({ sets });
       }
       if (path === "/api/control" || path === "/api/fixtures") return json({ error: DEMO_MSG }, 400);
-      if (path === "/api/config") return json({ ok: false, message: DEMO_MSG });
+      if (path === "/api/config" || path === "/api/config_form") return json({ ok: false, message: DEMO_MSG });
       if (path === "/api/evidence") return json({ error: DEMO_MSG }, 400);
     }
     return json({ error: "not found" }, 404);
   };
 
-  document.addEventListener("DOMContentLoaded", () => {
-    const h = document.querySelector(".top .sp");
-    if (h) h.insertAdjacentHTML("afterend", `<span class="tag demo" title="${DEMO_MSG}">데모 · 합성 데이터</span>`);
-  });
+  window.DEMO_MODE = DEMO_MSG;  // the header source chip says "demo"
 })();

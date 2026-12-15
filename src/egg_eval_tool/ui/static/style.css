@@ -151,7 +151,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 /* ---------- lists & tables ---------- */
 .list { display: flex; flex-direction: column; }
 .row {
-  display: grid; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 9px; cursor: pointer; position: relative;
+  display: grid; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 9px; cursor: default; position: relative;
 }
 .row:hover { background: var(--hover); }
 .row .fill { position: absolute; inset: 5px auto 5px 0; border-radius: 7px; z-index: 0;
@@ -405,3 +405,68 @@ tr.tgt-row td:first-child .nm { color: var(--hi); }
 .wev { margin-top: 12px; max-height: 150px; }
 .wev .tag { margin: 0 6px; }
 @media (max-width: 1100px) { .wgov { grid-template-columns: 1fr 1fr; } .memb { grid-column: span 2; } }
+
+/* ---- clarity pass ---- */
+.pill.hide { display: none; }
+.navsec { display: flex; align-items: center; gap: 7px; }
+.navsec b { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; font-size: 10.5px; background: var(--side-hover); color: var(--side-ink-2, var(--ink-2)); }
+/* clickable rows: chevron + hover */
+.row.click { cursor: pointer; padding-right: 26px; }
+.row.click::after, tr.click td:last-child::after { content: "›"; position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--ink-3); font-size: 17px; opacity: .55; transition: opacity .12s, transform .12s; }
+.row.click:hover::after, tr.click:hover td:last-child::after { opacity: 1; transform: translate(3px, -50%); color: var(--hi-ink); }
+tr.click td:last-child { position: relative; padding-right: 26px; }
+/* KPI links */
+a.card.kpi.link { color: inherit; text-decoration: none; display: block; transition: border-color .12s, transform .12s; }
+a.card.kpi.link:hover { border-color: var(--hi); transform: translateY(-1px); }
+.kpi .k .go { margin-left: auto; color: var(--ink-3); font-size: 16px; line-height: 1; }
+a.card.kpi.link:hover .go { color: var(--hi-ink); }
+.card > h3 .seg.mini { margin-left: 12px; }
+.card > h3 a.lnk { font-size: 12.5px; text-decoration: none; }
+.maphint { font-size: 11.5px; margin-top: 4px; }
+/* grade picker */
+.gpick { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.gsearch { position: relative; flex: none; }
+.gsearch svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: var(--ink-3); }
+.gsearch input { height: 36px; width: 210px; padding: 0 12px 0 32px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font: inherit; font-size: 13px; color: var(--ink); }
+.gsearch input:focus { outline: none; border-color: var(--hi); }
+.gpick .chips { flex: 1; flex-wrap: wrap; overflow: visible; padding: 0; align-items: center; }
+.gpick .more { font-size: 11.5px; margin-left: 4px; }
+/* diverging effect bar */
+.div2 { display: grid; grid-template-columns: 1fr 2px 1fr 52px; align-items: center; gap: 0; width: 100%; height: 14px; }
+.div2 > span { position: relative; height: 10px; }
+.div2 > i { height: 16px; background: var(--line-2); }
+.div2 .neg b { position: absolute; right: 0; top: 0; bottom: 0; background: var(--lo); border-radius: 4px 0 0 4px; opacity: .85; }
+.div2 .pos b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--hi); border-radius: 0 4px 4px 0; opacity: .85; }
+.div2 em { font: 600 12.5px var(--mono); font-style: normal; text-align: right; }
+.div2h { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; width: calc(100% - 52px); }
+.div2h > span:first-child { text-align: left; } .div2h > span:last-child { text-align: right; }
+/* proposals */
+.chg { display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.chg .arr { color: var(--ink-3); } .chg b { color: var(--hi-ink); font-weight: 600; }
+.chg .tag { font-family: var(--sans); }
+tr.grp td { background: var(--panel-2); font-size: 12.5px; padding-top: 10px; padding-bottom: 8px; }
+.u { color: var(--ink-3); font-size: 11px; }
+.btn.ghost { background: transparent; }
+/* compact stats (drawer) */
+.stats.compact { gap: 8px; margin: 12px 0 14px; }
+.stats.compact .stat { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 7px 12px; border-radius: 9px; }
+.stats.compact .stat .k { font-size: 11.5px; white-space: nowrap; }
+.stats.compact .stat .v { font: 600 14px var(--mono); margin: 0; }
+/* run log */
+.log .lk { display: inline-block; min-width: 74px; margin-right: 8px; font-family: var(--sans); font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
+.log .lk.err { color: var(--lo); } .log .lk.warn { color: var(--s4-ink); } .log .lk.mem { color: var(--s3, #6a3fa0); } .log .lk.done { color: var(--hi-ink); }
+.logn { font-size: 12px; margin-top: 8px; }
+/* config */
+.cfgform .fgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin-bottom: 18px; }
+.fld { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--ink-2); font-weight: 600; }
+.fld small { margin-left: 6px; font-weight: 500; color: var(--ink-3); }
+.fld input, .trow input, .trow select { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); font: inherit; font-size: 13px; color: var(--ink); min-width: 0; }
+.fld input:focus, .trow input:focus { outline: none; border-color: var(--hi); }
+.tgth { display: flex; align-items: baseline; gap: 10px; margin: 6px 0 8px; font-size: 13px; } .tgth .dim { font-size: 11.5px; }
+.trow { display: grid; grid-template-columns: 1fr 78px 120px 26px; gap: 8px; margin-bottom: 6px; }
+.trow .x { border: 0; background: none; color: var(--ink-3); font-size: 16px; cursor: pointer; border-radius: 6px; }
+.trow .x:hover { background: var(--line); color: var(--ink); }
+.cfgform .note { font-size: 11.5px; margin-top: 10px; }
+details.adv { margin-top: 16px; } details.adv summary { cursor: pointer; display: flex; gap: 10px; align-items: baseline; font-size: 13.5px; }
+details.adv[open] summary { margin-bottom: 12px; }
+.noclip .scroll { max-height: none; }

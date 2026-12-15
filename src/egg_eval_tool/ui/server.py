@@ -134,7 +134,7 @@ class App:
         st = self.store.read_status()
         return {"status": st, "control": self.store.get_control(), "worker_alive": self.running(),
                 "auto_resumes": len(self.restarts),
-                "log": self.store.tail_log(30), "version": __version__, "job_id": self.job.job_id,
+                "log": self.store.tail_log(300), "version": __version__, "job_id": self.job.job_id,
                 "fixture": self.src.fixture_info(), "s2_units": len(self.src.s2_units()),
                 "s1": {k: v for k, v in (self.store.read_global("s1_profile") or {}).items()
                        if k in ("bin_edges_version", "stage_mode", "unit_peak_gb", "sample_units")}}
@@ -176,6 +176,45 @@ class App:
         self.reload()
         return {"ok": True, "checks": n, "units": units, "backup": backup.name}
 
+    # ---- form view of the most-changed settings (YAML stays the source of truth) ----
+    FORM_KEYS = [("data", "date_from"), ("data", "date_to"), ("work", "max_workers"), ("work", "memory_budget_gb"),
+                 ("work", "supervisor", "db_max_concurrent")]
+
+    def config_form(self) -> dict:
+        cfg = self.job.config
+        out = {}
+        for path in self.FORM_KEYS:
+            v = cfg
+            for k in path:
+                v = (v or {}).get(k) if isinstance(v, dict) else None
+            if v is None and path[-1] == "db_max_concurrent":
+                v = 0
+            out[".".join(path)] = v
+        out["targets"] = [{k: t.get(k) for k in ("group_grade", "type", "value")} for t in cfg.get("targets") or []]
+        return out
+
+    def save_config_form(self, values: dict) -> dict:
+        raw = yaml.safe_load(self.config_text()) or {}
+        for key, v in values.items():
+            if key == "targets":
+                raw["targets"] = [{"group_grade": str(t["group_grade"]), "type": t["type"], "value": float(t["value"])}
+                                  for t in v if t.get("group_grade") and t.get("value") not in (None, "")]
+                continue
+            path = key.split(".")
+            if tuple(path) not in self.FORM_KEYS:
+                continue
+            node = raw
+            for k in path[:-1]:
+                nxt = node.get(k)
+                if not isinstance(nxt, dict):
+                    nxt = node[k] = {}
+                node = nxt
+            if v in ("", None):
+                node.pop(path[-1], None)
+            else:
+                node[path[-1]] = v
+        return self.save_config(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
+
     def table(self, name: str, q: dict) -> dict:
         df, source = self.src.table(name)
         for col in ("group_grade", "check_code", "case_type", "scenario_id", "proposal_id", "grade_code"):
@@ -200,7 +239,8 @@ class App:
         cnt = ff.groupby("group_grade")["n_first_fail"].sum().rename("n_first_fail").reset_index()
         per = per.merge(cnt, on="group_grade", how="left")
         return {"source": source, "grades": grades, "per_grade": df_records(per),
-                "targets": self.job.config.get("targets") or [], "good_grade": self.job.policy.good_grade()}
+                "targets": self.job.config.get("targets") or [], "good_grade": self.job.policy.good_grade(),
+                "gate_grade": {c.check_code: c.grade_code for c in self.job.checks() if c.is_gate and c.grade_code}}
 
     def sweetspot(self, body: dict) -> dict:
         trade, source = self.src.table("tradeoff")
@@ -364,7 +404,7 @@ def make_handler(app: App):
                 if u.path == "/api/storage":
                     return self._json(app.storage())
                 if u.path == "/api/config":
-                    return self._json({"path": str(app.config_path), "text": app.config_text()})
+                    return self._json({"path": str(app.config_path), "text": app.config_text(), "form": app.config_form()})
                 if u.path == "/api/overview":
                     return self._json(app.overview())
                 if u.path.startswith("/api/table/"):
@@ -392,6 +432,8 @@ def make_handler(app: App):
                 body = self._body()
                 if u.path == "/api/control":
                     return self._json(app.control(body.get("command", "")))
+                if u.path == "/api/config_form":
+                    return self._json(app.save_config_form(self._body().get("values") or {}))
                 if u.path == "/api/config":
                     return self._json(app.save_config(body.get("text", "")))
                 if u.path == "/api/target_sets":
