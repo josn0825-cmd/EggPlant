@@ -77,6 +77,19 @@ def test_save_and_status_via_app(job_dir):
     assert [e["name"] for e in p["envs"]] == ["A", "B"]
     import json
     json.dumps(p, allow_nan=False)  # preview must be valid JSON (no NaN)
+    def xl(*frames):
+        b = io.BytesIO()
+        with pd.ExcelWriter(b) as w:
+            for i, f in enumerate(frames):
+                f.to_excel(w, f"S{i + 1}", index=False)
+        return {"excel_b64": base64.b64encode(b.getvalue()).decode()}
+    good = pd.DataFrame({"등급": ["g0010", "g0011"], "아이템": ["check_0016", "check_0017"], "상한": [15.0, "abc"]})
+    ok = app.criteria_save(xl(good, good.head(1)))                     # unreadable row skipped, not fatal
+    assert ok["ok"] and [(i["rows"], i["skipped"]) for i in ok["imported"]] == [(1, 1), (1, 0)]
+    nocol = app.criteria_save(xl(good, pd.DataFrame({"등급": ["g1"], "아이템": ["c"], "비고": [1]})))
+    assert not nocol["ok"] and "S2" in nocol["message"] and "하한 또는 상한" in nocol["message"]
+    onesheet = app.criteria_save(xl(good))
+    assert not onesheet["ok"] and "두 번째 시트" in onesheet["message"]
     one = app.criteria_parse({"envs": [{"name": "환경1", "text": "등급\t아이템\t상한\ng0010\tcheck_0016\t15\n"},
                                        {"name": "환경2", "text": ""}]})
     assert one["envs"][1]["errors"] == [] and one["envs"][1]["rows"] == 0      # empty env 2 = not used

@@ -69,13 +69,17 @@ def _header_map(cells: list) -> dict[str, int] | None:
     return m if {"grade", "item"} <= m.keys() else None
 
 
-def normalize_rows(rows: list[list]) -> dict:
-    """Rows of cells (first row may be a header) -> {table, errors, warnings}."""
+def normalize_rows(rows: list[list], lenient: bool = False) -> dict:
+    """Rows of cells (first row may be a header) -> {table, errors, warnings, header, columns, skipped}.
+
+    ``lenient``: rows that cannot be read are skipped and counted instead of failing the table."""
     rows = [list(r) for r in rows if any(str(c).strip() for c in r if c is not None)]
     errors, warnings = [], []
     if not rows:
-        return {"table": pd.DataFrame(columns=COLUMNS), "errors": ["표가 비어 있습니다"], "warnings": []}
+        return {"table": pd.DataFrame(columns=COLUMNS), "errors": ["표가 비어 있습니다"], "warnings": [],
+                "header": False, "columns": [], "skipped": []}
     hm = _header_map(rows[0])
+    header = hm is not None
     start = 1
     if hm is None:  # no header: grade, item, lower, upper, unit in this order
         hm, start = {k: i for i, k in enumerate(COLUMNS)}, 0
@@ -107,13 +111,26 @@ def normalize_rows(rows: list[list]) -> dict:
             continue
         unit = str(get("unit") or "").strip() or None
         out.append({"grade": g, "item": it, "lower": lo, "upper": hi, "unit": unit, "row": n})
-    df = pd.DataFrame(out, columns=COLUMNS + ["row"])
+    skipped = []
+    if lenient:
+        skipped, errors = errors, []
     s_seen = pd.Series(seen, dtype=object)
     items = sorted(s_seen[s_seen.duplicated(keep=False)].unique()) if len(s_seen) else []
     if items:
         errors.append(f"같은 환경에 같은 아이템이 두 번 이상 있습니다: {', '.join(items[:8])}"
                       + (f" 외 {len(items) - 8}개" if len(items) > 8 else ""))
-    return {"table": df, "errors": errors, "warnings": warnings}
+    df = pd.DataFrame(out, columns=COLUMNS + ["row"])
+    return {"table": df, "errors": errors, "warnings": warnings, "header": header,
+            "columns": [k for k in COLUMNS if k in hm], "skipped": skipped}
+
+
+def check_columns(res: dict) -> str | None:
+    """A sheet needs a header row naming grade, item and at least one limit column."""
+    if not res.get("header"):
+        return "머리글 행(등급 · 아이템 · 하한/상한)을 찾지 못했습니다"
+    if not ({"lower", "upper"} & set(res.get("columns") or [])):
+        return "하한 또는 상한 열이 없습니다"
+    return None
 
 
 def parse_text(text: str) -> dict:
@@ -136,7 +153,7 @@ def read_excel_sheets(data: bytes, max_sheets: int = 2) -> list[tuple[str, dict]
     out = []
     for name, df in list(book.items())[:max_sheets]:
         rows = df.where(pd.notna(df), None).values.tolist()
-        out.append((str(name), normalize_rows(rows)))
+        out.append((str(name), normalize_rows(rows, lenient=True)))
     if not out:
         raise ContractError("엑셀에 시트가 없습니다")
     return out
