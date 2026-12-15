@@ -48,6 +48,7 @@
     })));
     delete t.cols;
   });
+  const scenInfo = () => (D.tables.tradeoff.source === "result" ? ((D.status.results || {}).scenarios) : (D.status.fixture || {}).scenarios) || {};
   function search(body) {
     const trade = D.tables.tradeoff.rows;
     const scenarios = [...new Set(trade.map((r) => r.scenario_id))].sort();
@@ -63,7 +64,8 @@
     });
     const P = [...pts.values()].sort((a, b) => a.t1 - b.t1 || (a.t2 ?? 0) - (b.t2 ?? 0));
     const colList = [...cols].sort();
-    const base = 0;
+    const SINFO = scenInfo()[sid] || {}, B = SINFO.base;   // real grids are centred on the current limits
+    const base = !B ? 0 : P.reduce((a, p, i) => { const d = (q) => (q.t1 - B.t1) ** 2 + (dims === 2 ? (q.t2 - B.t2) ** 2 : 0); return d(p) < d(P[a]) ? i : a; }, 0);
     const hold = body.hold === undefined ? { tolerance: 0.001 } : body.hold;
     const SER = body.side_effect_rel ?? 0.001;
     const GOOD = D.overview.good_grade, SKIP = new Set(GOOD ? [GOOD] : []);
@@ -147,7 +149,7 @@
       objective: OBJ, source: D.tables.tradeoff.source, scenario_id: sid, dims, feasible: idxOk.length > 0, targets: tg, hold, side_effect_rel: SER, region, bbox, best,
       violation_sum: viol[bestI], conflicts, impact, curves: rows.filter((r) => fset.has(r.grade_code + "|" + r.metric)),
       checks: [rows[0].check_1, rows[0].check_2].filter((c) => typeof c === "string" && c),
-      scenarios, scenario_info: (D.status.fixture || {}).scenarios || {} });
+      scenarios, scenario_info: scenInfo() });
   }
 
   const realFetch = window.fetch.bind(window);
@@ -166,6 +168,7 @@
     if (method === "GET") {
       if (path === "/api/status") return json(D.status);
       if (path === "/api/storage") return json(D.storage);
+      if (path === "/api/replay_candidates") return json({ available: false, candidates: [] });   // demo: no replay cache
       if (path === "/api/config") return json(D.config);
       if (path === "/api/overview") return json(D.overview);
       if (path.startsWith("/api/table/")) return table(path.split("/").pop(), q);
@@ -183,8 +186,8 @@
         return json({ source: D.tables.meta_assoc.source, meta: m || null, dist: null, trend: [] });
       }
     } else {
-      if (path === "/api/aggregate" || path === "/api/export_excel") return json({ ok: false, message: DEMO_MSG });
-      if (path === "/api/sweetspot") return search(body);
+      if (["/api/aggregate", "/api/export_excel", "/api/storage/cleanup", "/api/storage/retire"].includes(path)) return json({ ok: false, message: DEMO_MSG });
+      if (path === "/api/sweetspot") return body.checks ? json({ error: "데모에서는 항목 조합을 새로 계산하지 않습니다" }, 400) : search(body);
       if (path === "/api/criteria/parse") {
         if (body.excel_b64) return json({ envs: [], error: "데모에서는 엑셀 불러오기를 읽지 않습니다 · 로컬 도구에서 동작합니다. ‘표 붙여넣기’로 확인해 보세요" });
         return json({ envs: parseEnvs(body).map(({ _rows, ...e }) => e) });

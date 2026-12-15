@@ -92,16 +92,18 @@ def test_ui_api_smoke_and_evidence_has_no_element_values(ran):
             assert b"egg_eval_tool" in r.read()
         st = _get(base + "/api/status")
         assert st["status"]["state"] == "completed"
-        for name in ("meta_assoc", "case_table", "importance", "first_fail_share", "criteria_proposal", "validation"):
+        for name in ("meta_assoc", "case_table", "importance", "first_fail_share", "criteria_proposal", "validation",
+                     "grade_impact", "sweet_spot", "tradeoff"):
             j = _get(f"{base}/api/table/{name}?limit=5")
-            real = name in ("meta_assoc", "case_table", "importance", "first_fail_share")   # computed by S3-S6 (M2)
-            assert j["source"] == ("result" if real else "fixture") and set(SCHEMAS[name]) <= set(j["columns"])
+            assert j["source"] == "result" and set(SCHEMAS[name]) <= set(j["columns"]), name   # S3-S8 all real
         det = _get(f"{base}/api/detail?grade={truth['signal']['grade']}&check={truth['signal']['check']}")
         assert det["dist"]["counts"] and det["trend"]
-        ss = _post(base + "/api/sweetspot", {"scenario_id": "S3_two_checks",
-                                             "targets": [{"group_grade": "g0010", "type": "ratio", "value": 0.01},
-                                                         {"group_grade": "g0020", "type": "count", "value": 20}]})
-        assert ss["dims"] == 2 and ss["feasible"]
+        ss = _post(base + "/api/sweetspot", {"targets": [{"group_grade": "g0010", "type": "ratio", "value": 0.01}]})
+        assert ss["source"] == "result" and ss["scenarios"] and ss["scenario_info"][ss["scenario_id"]]["checks"]
+        cands = _get(base + "/api/replay_candidates")["candidates"]
+        live = _post(base + "/api/sweetspot", {"checks": [cands[0]["check_code"], cands[1]["check_code"]],
+                                               "targets": []})
+        assert live["dims"] == 2 and live["feasible"]      # nothing targeted: holding everything is feasible
         ev = _post(base + "/api/evidence", {"top_n": 3})
         out = d / "out" / "evidence"
         assert (out / "manifest.json").exists() and ev["findings"]

@@ -1,6 +1,5 @@
-"""Excel report for people (spec 10.1). Built only from real result tables; sheets whose
-tables are not computed yet (S7/S8 = M3/M4) are listed in README as pending, never filled
-with sample values."""
+"""Excel report for people (spec 10.1). Built only from real result tables; a sheet whose
+table has not been computed yet is listed in README as pending, never filled with sample values."""
 from __future__ import annotations
 
 import json
@@ -12,7 +11,63 @@ import pandas as pd
 from ..config import Job
 from ..state.store import read_json
 
-SHEETS_PENDING = ["합격기준_제안", "리스크", "등급간영향", "스윗스팟"]
+S7_SHEETS = ["합격기준_제안", "리스크", "등급간영향", "스윗스팟"]
+DECISION = {"adopt": "채택 권장", "propose": "제안", "review": "검토 필요", "keep": "유지"}
+
+
+def _read(res: Path, name: str) -> pd.DataFrame | None:
+    p = res / f"{name}.parquet"
+    return pd.read_parquet(p) if p.exists() else None
+
+
+def _limits(lo, hi) -> str:
+    f = lambda x: f"{x:.6g}"  # noqa: E731
+    if pd.notna(lo) and pd.notna(hi):
+        return f"{f(lo)} ~ {f(hi)}"
+    if pd.notna(lo):
+        return f"≥ {f(lo)}"
+    if pd.notna(hi):
+        return f"≤ {f(hi)}"
+    return "–"
+
+
+def s7_sheets(res: Path) -> dict[str, pd.DataFrame]:
+    out = {}
+    props, impact, sweet = _read(res, "criteria_proposal"), _read(res, "grade_impact"), _read(res, "sweet_spot")
+    val = _read(res, "validation")
+    if props is not None and len(props):
+        p = props.copy()
+        p["현행"] = [_limits(a, b) for a, b in zip(p["cur_lower"], p["cur_upper"])]
+        p["제안"] = [_limits(a, b) for a, b in zip(p["prop_lower"], p["prop_upper"])]
+        p["판정"] = p["decision"].map(DECISION).fillna(p["decision"])
+        if val is not None and len(val):
+            v = val.groupby("check_code").agg(검증_통과구간=("decision", lambda s: f"{int((s == 'pass').sum())}/{len(s)}"),
+                                              검증_검출_최소=("recall", "min"), 검증_검출_최대=("recall", "max"))
+            p = p.join(v, on="check_code")
+        cols = {"group_grade": "등급", "check_code": "평가항목", "현행": "현행 기준", "제안": "제안 기준",
+                "change": "변경", "auc": "AUC", "recall": "검출", "false_alarm": "과검", "target": "목표",
+                "good_cur": "양품률 현행", "good_new": "양품률 제안", "side_effects": "부작용 등급 수", "판정": "판정",
+                "검증_통과구간": "검증 통과 구간", "검증_검출_최소": "검증 검출 최소", "검증_검출_최대": "검증 검출 최대"}
+        p["change"] = p.get("change", pd.Series(dtype=str)).map({"loosen": "완화", "tighten": "조임", "none": "유지"})
+        out["합격기준_제안"] = _fmt(p, cols)
+        r = p.assign(released=p.get("released_uncertain"), loss=p.get("good_loss"))
+        out["리스크"] = _fmt(r, {"group_grade": "등급", "check_code": "평가항목", "제안": "제안 기준", "change": "변경",
+                                "released": "측정 없이 통과로 바뀌는 비율", "loss": "양품 → 불량 비율",
+                                "false_alarm": "과검", "side_effects": "부작용 등급 수", "판정": "판정"})
+    if impact is not None and len(impact):
+        i = impact.copy()
+        i["이중 효과"] = i["side_effect"].map({True: "⚠ 상승", False: ""})
+        out["등급간영향"] = _fmt(i.sort_values(["proposal_id", "side_effect", "delta"], ascending=[True, False, False]), {
+            "proposal_id": "시나리오", "changed_checks_json": "기준점", "grade_code": "등급", "metric": "지표",
+            "cur_value": "현행", "new_value": "변경 후", "delta": "증감", "target_type": "목표 종류",
+            "target_value": "목표", "status": "상태", "이중 효과": "이중 효과"})
+    if sweet is not None and len(sweet):
+        s = sweet.copy()
+        s["실현 가능"] = s["feasible"].map({True: "가능", False: "불가"})
+        out["스윗스팟"] = _fmt(s, {"scenario_id": "시나리오", "checks_json": "조정 항목", "실현 가능": "실현 가능",
+                                 "region_json": "가능 영역", "best_point_json": "대표점", "violation_sum": "초과 합",
+                                 "conflict_pairs_json": "충돌 목표 쌍", "targets_json": "목표"})
+    return out
 
 
 def _fmt(df: pd.DataFrame, cols: dict[str, str]) -> pd.DataFrame:
@@ -29,6 +84,7 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
     cases = pd.read_parquet(res / "case_table.parquet")
     ffs = pd.read_parquet(res / "first_fail_share.parquet") if (res / "first_fail_share.parquet").exists() else pd.DataFrame()
     good = job.policy.good_grade()
+    extra = s7_sheets(res)
 
     path = Path(path) if path else job.out_dir / f"report_{time.strftime('%Y%m%d_%H%M')}.xlsx"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -38,13 +94,15 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
                  "n_units_present": "tray 수", "tau2": "τ²", "i2": "I²", "margin_sigma": "마지널 σ",
                  "coverage": "도달률", "known_grades": "판정 등급"}
     readme = pd.DataFrame({"항목": [
-        "생성", "집계 tray", "등급 × 평가항목 쌍", "경로", "안정성 블록", "방법", "점수", "미포함 시트"],
+        "생성", "집계 tray", "등급 × 평가항목 쌍", "경로", "안정성 블록", "방법", "점수", "기준 제안(S7)",
+        "검증(S8)", "순위 일치도", "미포함 시트"],
         "내용": [
         time.strftime("%Y-%m-%d %H:%M", time.localtime(info.get("generated", time.time()))),
         info.get("units"), info.get("pairs"), json.dumps(info.get("paths", {}), ensure_ascii=False),
         info.get("stability_blocks"), info.get("method", ""),
         "score A = |δ축소| × π (lfsr < 기준, π ≥ 기준) · score C = 마지널 비율 상승(로그, 축소) × π · A와 C는 별도 랭킹",
-        ", ".join(SHEETS_PENDING) + " — 기준 재판정(M3)·검증(M4) 이후 추가"]})
+        _s7_note(info), _s8_note(info), _rank_note(info),
+        ", ".join(x for x in S7_SHEETS if x not in extra) or "없음"]})
     by_grade = meta[meta["group_grade"] != good].groupby("group_grade").agg(
         평가쌍=("check_code", "count"), 유의=("score", lambda s: int((s > 0).sum())),
         최고점수=("score", "max")).reset_index().rename(columns={"group_grade": "등급"})
@@ -77,6 +135,9 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
                                      "share": "기여율", "trend_slope": "주별 추세"}),
         "전체 점수": _fmt(meta.sort_values("score", ascending=False), pair_cols),
     }
+    for k in S7_SHEETS:   # spec 10.1 order: proposals and risk after the CASE sheets
+        if k in extra:
+            sheets[k] = extra[k]
     with pd.ExcelWriter(path, engine="openpyxl") as w:
         for name, df in sheets.items():
             safe = name.replace("/", "·")[:31]
@@ -87,3 +148,28 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
                 width = max(len(str(col[0].value or "")), *(len(str(c.value)) for c in col[1:60] if c.value is not None), 6)
                 ws.column_dimensions[col[0].column_letter].width = min(width + 2, 60)
     return path
+
+
+def _s7_note(info: dict) -> str:
+    s = info.get("s7")
+    if not s:
+        return "아직 없음"
+    return (f"후보 {s.get('candidates')}개 · 제안 {s.get('proposals')}건 · 재판정 tray {s.get('replay_trays')}개 "
+            f"(원소 {s.get('replay_elements')}개, 판정 재현율 {s.get('replay_fidelity', float('nan')):.4f})")
+
+
+def _s8_note(info: dict) -> str:
+    s = info.get("s8")
+    if not s:
+        return "아직 없음"
+    return f"구간 {s.get('groups', 0)}개(앞 70% 발견 · 뒤 30% 검증) · 채택 권장 {s.get('adopt', 0)}건"
+
+
+def _rank_note(info: dict) -> str:
+    r = (info.get("s8") or {}).get("rank_agreement") or {}
+    if not r:
+        return "아직 없음"
+    if r.get("skipped"):
+        return f"건너뜀: {r['skipped']}"
+    return (f"상위 {r.get('top')} 겹침 {r.get('overlap', 0):.0%} · Spearman {r.get('spearman', float('nan')):.3f} "
+            f"(발견 {r.get('discovery_weeks')}주 / 검증 {r.get('validation_weeks')}주)")

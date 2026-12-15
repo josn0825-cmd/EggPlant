@@ -16,6 +16,8 @@ Planted signals
   * early_stop stage: after the first failure in that stage the element is not
     measured further (nulls).
   * a rare grade with very few elements.
+  * a cascade pair: some elements fail an upstream gate and a later gate of another grade
+    (measured after the failure), so loosening the upstream limit moves them downstream.
 """
 from __future__ import annotations
 
@@ -152,8 +154,20 @@ def build_catalog(spec: SynthSpec, rng: np.random.Generator) -> tuple[list[Check
     high_gate = gate_after(TWO_SIDED_HIGH, TWO_SIDED_CHECK, used)
     used.add(high_gate)
     low_gate = gate_after(TWO_SIDED_LOW, TWO_SIDED_CHECK, used)
+    # cascade pair (full-scan stage, so the downstream gate is still measured after a failure)
+    special = {signal_gate, high_gate, low_gate}
+    late = [c for c in checks if c.is_gate and c.stage_code == "stage_b" and c.check_code not in special
+            and c.grade_code not in (rare_grade, SIGNAL_GRADE, TWO_SIDED_HIGH, TWO_SIDED_LOW)]
+    cascade = None
+    for up in late:
+        down = next((d for d in late if d.check_order > up.check_order and d.grade_code != up.grade_code), None)
+        if down is not None:
+            cascade = {"up": up.check_code, "down": down.check_code, "up_grade": up.grade_code,
+                       "down_grade": down.grade_code}
+            break
     truth = {
         "good_grade": GOOD,
+        "cascade": cascade,
         "signal": {"grade": SIGNAL_GRADE, "check": SIGNAL_CHECK, "direction": "low", "gate": signal_gate},
         "two_sided": {"check": TWO_SIDED_CHECK, "high_grade": TWO_SIDED_HIGH, "low_grade": TWO_SIDED_LOW,
                       "high_gate": high_gate, "low_gate": low_gate},
@@ -238,6 +252,17 @@ def generate_tray(tray_no: int, spec: SynthSpec, checks: list[CheckMeta], truth:
     elif rare.upper is not None:
         data[rare.check_code] = np.minimum(data[rare.check_code], rare.upper - 0.01)
     push_fail(rare.check_code, rng.random(n) < 0.0008, 0.5)
+
+    if truth.get("cascade"):   # separate stream: the other planted signals stay as they were
+        r2 = np.random.default_rng(10_000 + tray_no * 7 + spec.seed)
+        both = r2.random(n) < 0.01
+        for code, k in ((truth["cascade"]["up"], 0.4), (truth["cascade"]["down"], 1.0)):
+            c, d = by_code[code], truth["dist"][code]
+            unit = d["sd"] if d["kind"] != "lognormal" else 0.5
+            if c.direction == "above" and c.lower is not None:
+                data[code] = np.where(both, c.lower - abs(r2.normal(k, 0.2, n)) * unit, data[code])
+            elif c.upper is not None:
+                data[code] = np.where(both, c.upper + abs(r2.normal(k, 0.2, n)) * unit, data[code])
 
     # grading: first failing gate check in check order (competing structure)
     gates = [c for c in checks if c.is_gate]

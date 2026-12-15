@@ -34,7 +34,7 @@ function setSource(s) {
   $("#src").innerHTML = !s ? (demo ? `<span class="tag demo" title="${esc(demo)}">데모</span>` : "")
     : s === "result" ? (demo ? `<span class="tag demo" title="합성 데이터로 실제 집계(S3~S6)까지 돌린 결과<br>${esc(demo)}">데모 · 집계 결과</span>`
       : `<span class="tag real" title="실제 데이터로 계산한 결과">실제 결과${when ? " · " + when : ""}</span>`)
-    : `<span class="tag fx" title="집계 단계(M2+) 전이라 미리 만든 샘플 결과를 보여 줍니다${demo ? "<br>" + esc(demo) : ""}">${demo ? "데모 · " : ""}샘플 결과</span>`;
+    : `<span class="tag fx" title="집계가 끝나기 전이라 미리 만든 샘플 결과를 보여 줍니다${demo ? "<br>" + esc(demo) : ""}">${demo ? "데모 · " : ""}샘플 결과</span>`;
 }
 function view(html) { $("#view").innerHTML = html; }
 
@@ -106,7 +106,7 @@ async function refreshHeader() {
     p.className = "pill " + s + (["completed", "idle"].includes(s) && !STATUS.worker_alive ? " hide" : "");
     p.lastElementChild.textContent = (STATE[s] || s) + (st.units_total ? ` · ${st.units_done}/${st.units_total}` : "");
     $("#foot").textContent = `job ${STATUS.job_id}`;
-    $("#ver").textContent = `v${STATUS.version} · M2`;
+    $("#ver").textContent = `v${STATUS.version} · M4`;
   } catch (e) { /* server restarting */ }
 }
 
@@ -287,6 +287,9 @@ const EVT = {
   supervisor_start: ["워커 시작", "info"], supervisor_worker_exit: ["워커 종료", "warn"], supervisor_unit_retry: ["재시도", "warn"],
   supervisor_unit_failed: ["실패 처리", "err"], supervisor_crash_shrink: ["워커 축소", "warn"], supervisor_hang_kill: ["멈춤 감지", "err"],
   supervisor_mem_kill: ["메모리 정지", "err"], supervisor_mem_shrink: ["메모리 축소", "mem"], supervisor_mem_grow: ["워커 확대", "mem"],
+  replay_build_start: ["재판정 캐시 생성", "info"], replay_tray: ["재판정 tray", "done"], replay_build_done: ["재판정 캐시 완료", "info"],
+  week_retired: ["주차 요약 전환", "info"], longterm_pruned: ["장기 요약 삭제", "info"], storage_cleanup: ["저장소 정리", "warn"],
+  storage_warning: ["저장 용량 경고", "warn"], storage_blocked: ["저장 한도 · 일시정지", "err"],
 };
 const LOGFILTERS = { main: ["주요", (k) => k !== "done"], err: ["오류", (k) => k === "err"], warn: ["워커 · 메모리", (k) => ["warn", "mem", "err"].includes(k)], all: ["전체", () => true] };
 function logCard(log) {
@@ -299,6 +302,20 @@ function logCard(log) {
     `<button data-lf="${k}" class="${k === LOGF ? "on" : ""}">${n}</button>`).join("")}</div></h3>
     <div class="log">${shown.map(({ l, lab, kind }) => `<div><b>${new Date(l.ts * 1000).toLocaleTimeString()}</b><span class="lk ${kind}">${lab}</span>${det(l)}</div>`).join("") || `<div class="dim">해당 로그 없음</div>`}</div>
     ${LOGF === "main" && nDone ? `<div class="dim logn">tray 완료 ${nTray}건${nDone > nTray ? ` 외 ${nDone - nTray}건` : ""}은 접어 두었습니다 · ‘전체’에서 보기</div>` : ""}</div></div>`;
+}
+
+const POST = ["S3_aggregate", "S7_proposal", "S8_validation", "exports", "snapshot", "retention", "storage", "done", "post_partial"];
+function postLine(s, st) {
+  const R = st.results, P = s.post || {};
+  const errs = Object.entries({ ...(s.aggregate && s.aggregate.error ? { S3_aggregate: s.aggregate } : {}), ...P }).filter(([, v]) => v && v.error);
+  if (!R && !errs.length) return "";
+  const when = R ? new Date(R.generated * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  const s7 = R && R.s7, s8 = R && R.s8, ra = s8 && s8.rank_agreement;
+  const NAME = { S3_aggregate: "집계", S7_proposal: "기준 제안", S8_validation: "검증", exports: "내보내기", snapshot: "스냅샷", retention: "보존 정리", storage: "용량 점검" };
+  return `<div class="aggline">${R ? `집계 ${when} · tray ${R.units} · 등급×항목 ${(R.pairs || 0).toLocaleString()}쌍 · 유의 ${R.scored}` : ""}
+    ${s7 ? ` · 제안 ${s7.proposals}건 · <span class="term"${tip(`표본 tray ${s7.replay_trays}개 · 원소 ${(s7.replay_elements || 0).toLocaleString()}개<br>현행 기준으로 다시 판정했을 때 실제 등급과 같은 비율 ${fmt((s7.replay_fidelity || 0) * 100, 2)}%`)}>재판정 ${s7.replay_trays} tray</span>` : ""}
+    ${s8 ? ` · 채택 권장 ${s8.adopt || 0}건` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
+    ${errs.map(([k, v]) => `<div class="bad-t">${NAME[k] || k} 실패 · ${esc(v.error)}</div>`).join("")}</div>`;
 }
 
 /* live worker pool (run view) */
@@ -424,22 +441,23 @@ const V = {
               ${etaStat(s, st)}
             </div></div></div></div>`);
       $("#run-rest").innerHTML = (`<div class="grid"><div class="card s12"><h3>단계<span class="sp"></span>
-            ${s.units_done ? `<button class="btn sm" id="reagg" title="쌓인 tray 통계로 S3~S6 집계만 다시 돌립니다 (데이터 조회 없음)">다시 집계</button>` : ""}
+            ${s.units_done ? `<button class="btn sm" id="reagg" ${st.post_running || st.worker_alive ? "disabled" : ""} title="쌓인 tray 통계로 S3~S8을 다시 돌립니다. 재판정 캐시가 없을 때만 표본 tray를 다시 조회합니다">${st.post_running ? "집계 중…" : "다시 집계"}</button>` : ""}
             ${st.results ? `<button class="btn sm" id="xlsx" title="집계 결과를 엑셀 보고서로 저장">엑셀 보고서</button>` : ""}</h3><div class="steps">
           ${step("S0", "검증", !!stg.S0_validate, ph === "S0_validate")}
           ${step("S1", "프로파일", !!stg.S1_coverage, ph === "S1_coverage")}
-          ${step("S2", "tray 통계", ["S2_done", "S3_aggregate", "S3_done"].includes(ph), ph === "S2_unit_association")}
-          ${step("S3–S6", "집계 · 점수 · 분류", ph === "S3_done" || (!!st.results && ph !== "S3_aggregate"), ph === "S3_aggregate")}
-          ${step("S7–S8", "기준 재판정 · 검증 (M3+)", false, false)}
-        </div>${s.aggregate && s.aggregate.error ? `<div class="aggline"><span class="bad-t">집계 실패 · ${esc(s.aggregate.error)}</span></div>`
-          : st.results ? `<div class="aggline">집계 ${new Date(st.results.generated * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · ${fmt(st.results.seconds, 1)}초 · tray ${st.results.units} · 등급×항목 ${(st.results.pairs || 0).toLocaleString()}쌍 · 유의 ${st.results.scored}</div>` : ""}</div></div>
+          ${step("S2", "tray 통계", POST.includes(ph) || ph === "S2_done", ph === "S2_unit_association")}
+          ${step("S3–S6", "집계 · 점수 · 분류", (!!st.results && ph !== "S3_aggregate") || POST.indexOf(ph) > 0, ph === "S3_aggregate")}
+          ${step("S7", "기준 재판정 · 제안", !!(st.results && st.results.s7) && ph !== "S7_proposal", ph === "S7_proposal")}
+          ${step("S8", "검증 · 내보내기", !!(st.results && st.results.s8) && !["S8_validation", "exports"].includes(ph), ["S8_validation", "exports", "snapshot", "retention", "storage"].includes(ph))}
+        </div>${postLine(s, st)}</div></div>
+        ${s.storage_blocked ? `<div class="grid"><div class="card s12 warnbar">저장 한도에 닿아 새 tray 처리를 멈췄습니다. <a href="#storage">저장소</a>에서 정리한 뒤 ‘재개’를 누르세요.</div></div>` : ""}
         ${workersCard(s, st)}
         ${logCard(st.log || [])}`);
       $$("#logf button").forEach((b) => b.onclick = () => { LOGF = b.dataset.lf; draw().catch(() => {}); });
       const ra = $("#reagg"); if (ra) ra.onclick = async () => {
         ra.disabled = true; ra.textContent = "집계 중…";
         const r = await api.post("/api/aggregate").catch((e) => ({ ok: false, message: e.message }));
-        notify(r.ok ? `집계 완료 · ${fmt(r.seconds, 1)}초 · 유의 ${r.scored}` : r.message, !r.ok); draw().catch(() => {});
+        notify(r.ok ? "다시 집계를 시작했습니다 · 단계 표시로 진행을 확인하세요" : r.message, !r.ok); draw().catch(() => {});
       };
       const xb = $("#xlsx"); if (xb) xb.onclick = async () => {
         xb.disabled = true;
@@ -535,10 +553,15 @@ const V = {
   },
 
   async proposals(param) {
+    const DEC = { adopt: ["채택 권장", "c3"], propose: ["제안", "c2"], review: ["검토", "cw"], keep: ["유지", ""] };
+    const decTag = (r) => { const d = DEC[r.decision]; if (!d) return `<span class="dim">${esc(r.decision || "")}</span>`;
+      const extra = r.validation_pass_share != null ? `<br>검증 통과 ${fmt(r.validation_pass_share * 100, 0)}% 구간` : "";
+      const se = r.side_effects ? `<br>다른 등급 상승 ${r.side_effects}개` : "";
+      return `<span class="tag ${d[1]} term"${tip(`${d[0]}${extra}${se}`)}>${d[0]}</span>`; };
     const [p, v] = await Promise.all([api.get(`/api/table/criteria_proposal?limit=500`), api.get(`/api/table/validation?limit=100000`)]);
     setSource(p.source);
     if (!STATUS) STATUS = await api.get("/api/status").catch(() => null);
-    const scen = (STATUS && STATUS.fixture && STATUS.fixture.scenarios) || {};
+    const scen = (p.source === "result" ? STATUS && STATUS.results && STATUS.results.scenarios : STATUS && STATUS.fixture && STATUS.fixture.scenarios) || {};
     const scenOf = (c) => Object.keys(scen).find((k) => (scen[k].checks || []).length === 1 && scen[k].checks[0] === c) || Object.keys(scen).find((k) => (scen[k].checks || []).includes(c));
     const rec = {}; v.rows.forEach((r) => { (rec[r.group_grade + "|" + r.check_code] = rec[r.group_grade + "|" + r.check_code] || []).push(r.recall); });
     const SORTS = { grade: ["등급순", (a, b) => a.group_grade.localeCompare(b.group_grade) || b.recall - a.recall], recall: ["검출 높은 순", (a, b) => b.recall - a.recall],
@@ -553,10 +576,10 @@ const V = {
       const cl = r.cur_lower, cu = r.cur_upper, pl = r.prop_lower, pu = r.prop_upper;
       const tight = (pl != null && (cl == null || pl > cl)) || (pu != null && (cu == null || pu < cu));
       const loose = (cl != null && (pl == null || pl < cl)) || (cu != null && (pu == null || pu > cu));
-      const kind = tight && !loose ? "조임" : loose && !tight ? "완화" : "변경";
+      const kind = tight && !loose ? "조임" : loose && !tight ? "완화" : tight && loose ? "변경" : "유지";
       const d = parts.map((x) => (x > 0 ? "+" : "−") + fmt(Math.abs(x), 2)).join(" / ");
       return `<span class="chg"><span class="dim">${lim(cl, cu)}</span><span class="arr">→</span><b>${lim(pl, pu)}</b>
-        <span class="tag ${kind === "조임" ? "cw" : kind === "완화" ? "c3" : "c2"} term"${gtip(kind)}>${kind}${d ? " " + d : ""}</span></span>`;
+        <span class="tag ${kind === "조임" ? "cw" : kind === "완화" ? "c3" : kind === "유지" ? "" : "c2"} term"${gtip(kind)}>${kind}${d ? " " + d : ""}</span></span>`;
     };
     view(`<div class="bar"><div class="seg">${Object.entries(SORTS).map(([k, [n]]) => `<button data-sort="${k}" class="${k === sort ? "on" : ""}">${n}</button>`).join("")}</div></div>
       <div class="card noclip">${table([
@@ -566,6 +589,7 @@ const V = {
       { h: term("AUC"), n: 1, html: (r) => fmt(r.auc, 2) }, { h: term("검출"), n: 1, html: (r) => pct(r.recall) }, { h: term("과검"), n: 1, html: (r) => pct(r.false_alarm) },
       { h: term("검증 10구간"), n: 1, html: (r) => { const a = rec[r.group_grade + "|" + r.check_code] || []; return a.length ? `<span class="dim">${pct(Math.min(...a))} – ${pct(Math.max(...a))}</span>` : "–"; } },
       { h: "목표", n: 1, html: (r) => `<span class="mono">${tgtFmt(r.target)}</span>` },
+      { h: term("판정", "제안 판정"), html: (r) => decTag(r) },
       { h: "", html: (r) => { const k = scenOf(r.check_code); return k ? `<button class="btn sm ghost" data-ss="${esc(k)}" title="이 평가항목 기준을 바꾸는 시나리오를 스윗스팟에서 열기">스윗스팟 ›</button>` : ""; } }],
       rows, { click: true, group: sort === "grade" ? (r) => r.group_grade : null, groupHtml: (k) => `<span class="nm">${esc(k)}</span><span class="dim"> · 제안 ${rows.filter((x) => x.group_grade === k).length}</span>` })}</div>`);
     $$("[data-sort]").forEach((b) => b.onclick = () => { location.hash = "#proposals/" + b.dataset.sort; });
@@ -575,7 +599,9 @@ const V = {
 
   async sweetspot(param) {
     const o = await api.get("/api/overview");
-    const first = await api.post("/api/sweetspot", { scenario_id: param || null, targets: o.targets });
+    const scBody = (x) => x && x.startsWith("C_") ? { checks: x.slice(2).split("+") } : { scenario_id: x || null };
+    const first = await api.post("/api/sweetspot", { ...scBody(param), targets: o.targets });
+    const cand = first.source === "result" ? await api.get("/api/replay_candidates").catch(() => ({ candidates: [] })) : { candidates: [] };
     setSource(first.source);
     const sid = first.scenario_id, info = first.scenario_info || {};
     const gi = new Map((first.grade_info || []).map((x) => [x.grade_code, x]));
@@ -586,7 +612,10 @@ const V = {
     const unitOf = (g) => g === "good_loss" ? "ratio" : st.unit.get(g) || "ratio";
     const unitVal = (t, v) => v == null ? "–" : t === "ratio" ? fmt(v * 100, 3) + "%" : fmt(v, 2) + "개";
     const relTxt = (v) => (v > 0 ? "+" : "") + (Math.abs(v) >= 1e8 ? "신규" : fmt(v * 100, Math.abs(v) < 0.01 ? 2 : 1) + "%");
-    view(`<div class="bar"><div class="seg">${first.scenarios.map((s) => `<button data-s="${esc(s)}" class="${s === sid ? "on" : ""}">${esc(((info[s] && info[s].checks) || [s]).map((c) => c.replace("check_", "")).join(" + "))}</button>`).join("")}</div></div>
+    const copt = (cand.candidates || []).map((c) => `<option value="${esc(c.check_code)}">${esc(c.check_code)}${c.grade ? " · " + esc(c.grade) : ""}</option>`).join("");
+    view(`<div class="bar"><div class="seg">${first.scenarios.map((s) => `<button data-s="${esc(s)}" class="${s === sid ? "on" : ""}">${esc(((info[s] && info[s].checks) || [s]).map((c) => c.replace("check_", "")).join(" + "))}</button>`).join("")}</div>
+      ${copt ? `<span class="sspick"><span class="term"${tip("재판정 캐시에 있는 평가항목 1~2개를 골라 기준선을 함께 움직여 봅니다. 몇 초 안에 다시 계산됩니다")}>항목 조합</span>
+        <select id="pk1">${copt}</select>+<select id="pk2"><option value="">없음</option>${copt}</select><button class="btn sm" id="pkgo">보기</button></span>` : ""}</div>
       <div class="grid">
         <div class="card s4 cond"><h3>프리셋 <small id="pcount"></small></h3>
           <div class="plist" id="plist"></div>
@@ -658,7 +687,7 @@ const V = {
     };
     $("#q").oninput = (e) => { st.q = e.target.value.trim(); drawTable(); };
     const run = async () => {
-      const r = st.r = await api.post("/api/sweetspot", { scenario_id: sid, targets: collect(), hold: { tolerance: (+$("#tol").value || 0) / 100 }, objective: st.obj });
+      const r = st.r = await api.post("/api/sweetspot", { ...scBody(sid), targets: collect(), hold: { tolerance: (+$("#tol").value || 0) / 100 }, objective: st.obj });
       const region = r.dims === 1 ? r.region.map(([a, b]) => `${fmt(a, 2)}–${fmt(b, 2)}`).join(", ") : r.bbox ? `${fmt(r.bbox.t1[0], 1)}–${fmt(r.bbox.t1[1], 1)} × ${fmt(r.bbox.t2[0], 1)}–${fmt(r.bbox.t2[1], 1)}` : "";
       const nm = (p) => `${p.group_grade}${p.hold ? "(유지)" : ""}`;
       const conf = r.conflicts.slice(0, 3).map((p) => `${nm(p[0])} ↔ ${nm(p[1])}`).join(", ") + (r.conflicts.length > 3 ? ` 외 ${r.conflicts.length - 3}쌍` : "");
@@ -729,6 +758,12 @@ const V = {
     presets();
     $("#go").onclick = go;
     $$("[data-s]").forEach((b) => b.onclick = () => { location.hash = "#sweetspot/" + b.dataset.s; });
+    const pk = $("#pkgo"); if (pk) {
+      const now = (info[sid] && info[sid].checks) || [];
+      if (now[0]) $("#pk1").value = now[0];
+      if (now[1]) $("#pk2").value = now[1];
+      pk.onclick = () => { const a = $("#pk1").value, b = $("#pk2").value; location.hash = "#sweetspot/C_" + [a, b].filter((x, i) => x && (i === 0 || x !== a)).join("+"); };
+    }
     await loadSets().catch(() => {});
     await run();
   },
@@ -748,14 +783,34 @@ const V = {
   async storage() {
     setSource("");
     const s = await api.get("/api/storage"), GB = 1e9, tot = s.total / GB, used = fmtBytes(s.total).split(" ");
-    const names = { state_units: "tray 결과", state_other: "상태 · 로그", results: "결과 테이블", fixtures: "샘플 결과", evidence: "근거 패키지" };
-    const parts = Object.entries(s.parts).map(([k, v]) => ({ k: names[k] || k, v })), pmax = Math.max(...parts.map((p) => p.v), 1);
+    const names = { unit_trays: "tray 결과", stats_weekly: "주 단위 통계", replay: "재판정 캐시", longterm: "장기 월 요약", results: "결과 테이블",
+      snapshots: "결과 스냅샷", evidence: "근거 패키지", fixtures: "샘플 결과", ai_bundle: "AI 묶음", reports: "엑셀 보고서", state_other: "상태 · 로그" };
+    const parts = Object.entries(s.parts).filter(([, v]) => v > 0).map(([k, v]) => ({ k: names[k] || k, v })).sort((x, y) => y.v - x.v), pmax = Math.max(...parts.map((p) => p.v), 1);
+    const LV = { ok: ["정상", "ok-t"], over_target: ["목표 초과 · 정리 후보를 확인하세요", "warn-t"], near_max: ["상한 근접 · 자동 정리 대상", "bad-t"], over_max: ["상한 초과", "bad-t"] };
+    const lv = LV[s.level] || LV.ok;
     view(`<div class="grid">
       <div class="card kpi s4"><div class="glow" style="background:var(--accent)"></div><div class="k"><i style="background:var(--accent)"></i>사용량</div><div class="v">${used[0]}<small>${used[1]} · 목표의 ${fmt(tot / s.target_gb * 100, tot / s.target_gb < 0.1 ? 2 : 0)}%</small></div>
         <div class="meter" style="margin-top:14px"><div style="width:${Math.min(100, tot / s.max_gb * 100)}%"></div><span style="left:${s.target_gb / s.max_gb * 100}%"></span></div>
-        <div class="bar" style="margin:10px 0 0;justify-content:space-between"><span class="mono dim">목표 ${s.target_gb} GB</span><span class="mono dim">상한 ${s.max_gb} GB</span></div></div>
+        <div class="bar" style="margin:10px 0 0;justify-content:space-between"><span class="mono dim">목표 ${s.target_gb} GB</span><span class="mono dim">상한 ${s.max_gb} GB</span></div>
+        <div class="${lv[1]}" style="margin-top:8px;font-size:12.5px">${lv[0]}${s.blocked ? " · 새 tray 처리 멈춤" : ""}</div></div>
       <div class="card kpi s4"><div class="k"><i style="background:var(--s3)"></i>디스크 여유</div><div class="v">${fmt(s.disk_free / GB, 0)}<small>GB</small></div></div>
-      <div class="card s12">${list(parts, [{ w: "1fr", html: (p) => p.k }, { w: "120px", r: 1, cls: "num", html: (p) => fmtBytes(p.v) }], { head: false, fill: (p) => p.v / pmax })}</div></div>`);
+      <div class="card kpi s4"><div class="k"><i style="background:var(--s2)"></i>${term("분석 기간", "보존 기간")}</div><div class="v">${s.window_days ? s.window_days : "전체"}<small>${s.window_days ? "일" : ""}</small></div>
+        <div class="dim" style="font-size:12px;margin-top:8px">지난 주차는 ${s.after_window === "delete" ? "삭제" : "월 요약으로 전환"} · 전환한 tray ${s.retired}</div></div>
+      <div class="card s7">${list(parts, [{ w: "1fr", html: (p) => p.k }, { w: "120px", r: 1, cls: "num", html: (p) => fmtBytes(p.v) }], { head: false, fill: (p) => p.v / pmax })}</div>
+      <div class="card s5"><h3>정리</h3>
+        ${(s.candidates || []).map((c) => `<div class="cleanrow"><div><b>${esc(c.label)}</b><div class="dim">${esc(c.note)}</div></div><span class="mono">${fmtBytes(c.bytes)}</span><button class="btn sm" data-clean="${esc(c.key)}">지우기</button></div>`).join("") || `<div class="dim" style="font-size:12.5px">지울 수 있는 항목이 없습니다</div>`}
+        ${s.oldest_weeks && s.oldest_weeks.length ? `<div class="cleanrow"><div><b>가장 오래된 주차 ${esc(s.oldest_weeks[0])}</b><div class="dim">분석 데이터 · ${s.after_window === "delete" ? "삭제" : "월 요약으로 전환 후 tray 결과 삭제"}</div></div><span></span>
+          <button class="btn sm" id="retire" title="확인 후에만 실행됩니다">요약 전환</button></div>` : ""}</div></div>`);
+    $$("[data-clean]").forEach((b) => b.onclick = async () => {
+      if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = "정말 지우기?"; return; }
+      const r = await api.post("/api/storage/cleanup", { keys: [b.dataset.clean] }).catch((e) => ({ ok: false, message: e.message }));
+      notify(r.ok ? "정리했습니다" : r.message, !r.ok); route();
+    });
+    const rt = $("#retire"); if (rt) rt.onclick = async () => {
+      if (!rt.dataset.armed) { rt.dataset.armed = 1; rt.textContent = `${s.oldest_weeks[0]} 전환 확인`; return; }
+      const r = await api.post("/api/storage/retire", { n: 1 }).catch((e) => ({ ok: false, message: e.message }));
+      notify(r.ok ? `전환함 · ${(r.weeks || []).join(", ")}` : r.message, !r.ok); route();
+    };
   },
 
   async config() {
@@ -778,7 +833,7 @@ const V = {
         <div class="bar" style="margin:16px 0 0"><button class="btn pri" id="fsave">검증 후 저장</button><span id="fmsg"></span></div>
         <div class="dim note">폼으로 저장하면 YAML이 다시 쓰여 주석은 남지 않습니다. 저장 전 이전 파일은 .bak 으로 보관됩니다.</div></div>
       <div class="card s5"><h3>${real ? "" : `<span class="sp"></span>`}${real ? "" : `<button class="btn" id="fx" title="실제 결과가 나오기 전 화면 확인용 샘플 결과를 현재 설정으로 다시 만듭니다">샘플 결과 다시 만들기</button>`}</h3>
-        <div class="dim" style="font-size:12.5px;line-height:1.6">${real ? "실제 결과가 있어 샘플 결과는 쓰이지 않습니다." : "집계 단계(M2+) 전까지 화면은 샘플 결과로 표시됩니다."}</div><span id="msg"></span></div></div>
+        <div class="dim" style="font-size:12.5px;line-height:1.6">${real ? "실제 결과가 있어 샘플 결과는 쓰이지 않습니다." : "집계가 끝나기 전까지 화면은 샘플 결과로 표시됩니다."}</div><span id="msg"></span></div></div>
       <details class="card adv"><summary><b>고급 · YAML 직접 편집</b><span class="dim">모든 설정</span></summary>
         <textarea class="cfg" id="cfg" spellcheck="false">${esc(c.text)}</textarea>
         <div class="bar" style="margin:14px 0 0"><button class="btn pri" id="save">검증 후 저장</button><span id="ymsg"></span></div></details>`);

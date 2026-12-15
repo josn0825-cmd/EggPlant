@@ -38,7 +38,9 @@ DEFAULTS: dict[str, Any] = {
             "top_n_critical": 50,
             "mash": False,
         },
-        "replay": {"sample_trays": 40, "max_candidate_checks": 100},
+        "replay": {"sample_trays": 40, "max_candidate_checks": 100, "cluster_top_k": 30, "scenarios_top": 12,
+                   "scenarios_2d": 3, "proposal_objective": "min_change"},
+        "validation": {"groups": 10, "discovery_share": 0.7, "pass_share": 0.8, "rank_top": 50, "rank_check": True},
         "sweetspot": {"hold_tolerance": 0.001, "side_effect_rel": 0.001, "objective": "max_good"},
         "rare_grade": {"min_n_unit": 30, "min_units_meta": 20, "min_n_total": 30},
         "cluster": {"enabled": True},
@@ -49,7 +51,8 @@ DEFAULTS: dict[str, Any] = {
         "max_workers": 8,
         "memory_budget_gb": 24,
         "threads_per_worker": 1,
-        "aggregate_after_s2": True,    # run S3-S6 right after every tray is committed
+        "aggregate_after_s2": True,    # run S3-S8 right after every tray is committed
+        "propose_after_aggregate": True,  # S7 (builds the replay cache: re-queries the sample trays)
         "auto_resume": True,           # UI restarts a run that died abnormally (resumes from committed units)
         "auto_resume_max_per_hour": 5,
         "supervisor": {},  # see orchestrator.supervisor.SUP_DEFAULTS (memory governor, respawn, hang guard)

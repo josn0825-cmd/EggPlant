@@ -1,4 +1,4 @@
-"""Command line: ``python -m egg_eval_tool {run,ui,validate,synth,fixtures}``."""
+"""Command line: ``python -m egg_eval_tool {run,ui,validate,synth,fixtures,aggregate,export-excel}``."""
 from __future__ import annotations
 
 import argparse
@@ -64,12 +64,34 @@ def _cmd_ui(a) -> int:
 
 
 def _cmd_aggregate(a) -> int:
+    import time as _t
+
     from .config import load_job
     from .pipeline.aggregate import run_aggregate
+    from .state.store import FileStateStore
 
-    info = run_aggregate(load_job(a.config))
-    print(json.dumps({k: v for k, v in info.items() if k != "method"}, ensure_ascii=False, default=str, indent=1))
-    return 0
+    job = load_job(a.config)
+    if a.only_s3:
+        info = run_aggregate(job)
+        print(json.dumps({k: v for k, v in info.items() if k != "method"}, ensure_ascii=False, default=str, indent=1))
+        return 0
+    from .pipeline.post import run_post
+
+    store = FileStateStore(job.state_dir)
+    st = store.read_status() or {}
+
+    def phase(name):
+        st["phase"] = name
+        st["post_started"] = st.get("post_started") or _t.time()
+        store.write_status(st)
+
+    post = run_post(job, phase=phase, build_replay=not a.no_replay_build)
+    st.update(phase="done" if not any("error" in v for v in post.values() if isinstance(v, dict)) else "post_partial",
+              aggregate=post.get("S3_aggregate", {}), post={k: v for k, v in post.items() if k != "S3_aggregate"})
+    st.pop("post_started", None)
+    store.write_status(st)
+    print(json.dumps(post, ensure_ascii=False, default=str, indent=1))
+    return 0 if st["phase"] == "done" else 1
 
 
 def _cmd_excel(a) -> int:
@@ -113,8 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--out", default=None, help="default: <output.dir>/fixtures")
     f.set_defaults(func=_cmd_fixtures)
 
-    g = sub.add_parser("aggregate", help="run S3-S6 on committed tray statistics (no data access)")
+    g = sub.add_parser("aggregate", help="run S3-S8 + exports on committed tray statistics "
+                                         "(S7 re-queries only the replay sample when its cache is missing)")
     g.add_argument("--config", required=True)
+    g.add_argument("--only-s3", action="store_true", help="S3-S6 only (no data access at all)")
+    g.add_argument("--no-replay-build", action="store_true", help="use the existing replay cache as is")
     g.set_defaults(func=_cmd_aggregate)
 
     x = sub.add_parser("export-excel", help="write the Excel report from aggregated results")

@@ -137,22 +137,40 @@ class App:
                 "results": read_json(self.job.out_dir / "results" / "results_info.json", None),
                 "log": self.store.tail_log(300), "version": __version__, "job_id": self.job.job_id,
                 "fixture": self.src.fixture_info(), "s2_units": len(self.src.s2_units()),
+                "post_running": self.post_running(),
                 "s1": {k: v for k, v in (self.store.read_global("s1_profile") or {}).items()
                        if k in ("bin_edges_version", "stage_mode", "unit_peak_gb", "sample_units")}}
 
     def storage(self) -> dict:
-        w = self.job.config["work"]
-        parts = {
-            "state_units": dir_size(self.job.state_dir / "units"),
-            "state_other": dir_size(self.job.state_dir) - dir_size(self.job.state_dir / "units"),
-            "results": dir_size(self.job.out_dir / "results"),
-            "fixtures": dir_size(self.job.out_dir / "fixtures"),
-            "evidence": dir_size(self.job.out_dir / "evidence"),
-        }
-        total = sum(parts.values())
+        from ..pipeline.retention import cleanup_candidates, oldest_weeks, storage_usage, retired
+
+        u = storage_usage(self.job)
         free = shutil.disk_usage(self.job.state_dir if self.job.state_dir.exists() else Path.cwd()).free
-        return {"parts": parts, "total": total, "target_gb": w["storage_target_gb"], "max_gb": w["storage_max_gb"],
-                "disk_free": free}
+        w = self.job.config["work"]
+        return {**u, "target_gb": w["storage_target_gb"], "max_gb": w["storage_max_gb"], "disk_free": free,
+                "candidates": cleanup_candidates(self.job), "oldest_weeks": oldest_weeks(self.job, 4),
+                "retired": len(retired(self.store)), "window_days": w.get("window_days"),
+                "after_window": w["retention"].get("after_window"),
+                "blocked": bool((self.store.read_status() or {}).get("storage_blocked"))}
+
+    def storage_cleanup(self, body: dict) -> dict:
+        from ..pipeline.retention import cleanup
+
+        return {"ok": True, "done": cleanup(self.job, list(body.get("keys") or [])), **self.storage()}
+
+    def storage_retire(self, body: dict) -> dict:
+        """User-confirmed: summarise and remove the oldest week(s) (spec 9.3 step 3)."""
+        from ..pipeline.retention import oldest_weeks, retire_weeks
+
+        if self.running():
+            return {"ok": False, "message": "실행 중에는 정리할 수 없습니다. 일시정지 후 다시 시도하세요"}
+        weeks = body.get("weeks") or oldest_weeks(self.job, int(body.get("n", 1)))
+        r = retire_weeks(self.job, weeks)
+        st = self.store.read_status() or {}
+        if st.get("storage_blocked"):
+            st["storage_blocked"] = False
+            self.store.write_status(st)
+        return {"ok": True, **r, **self.storage()}
 
     def config_text(self) -> str:
         return self.config_path.read_text(encoding="utf-8")
@@ -177,18 +195,25 @@ class App:
         self.reload()
         return {"ok": True, "checks": n, "units": units, "backup": backup.name}
 
-    def aggregate(self) -> dict:
-        """Rerun S3-S6 on committed statistics (in this process; seconds to minutes)."""
-        from ..pipeline.aggregate import run_aggregate
+    def post_running(self) -> bool:
+        return getattr(self, "post_proc", None) is not None and self.post_proc.poll() is None
 
-        if self.running():
-            return {"ok": False, "message": "실행 중에는 집계를 다시 돌릴 수 없습니다"}
-        try:
-            info = run_aggregate(self.job)
-        except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
-        self.src = ResultSource(self.job)
-        return {"ok": True, **{k: info[k] for k in ("seconds", "units", "pairs", "scored", "paths")}}
+    def aggregate(self) -> dict:
+        """Rerun S3-S8 + exports in a separate process (the UI never blocks on long work)."""
+        with self.lock:
+            if self.running():
+                return {"ok": False, "message": "실행 중에는 집계를 다시 돌릴 수 없습니다"}
+            if self.post_running():
+                return {"ok": False, "message": "이미 집계 중입니다"}
+            env = dict(os.environ)
+            src_root = str(Path(__file__).resolve().parents[2])
+            env["PYTHONPATH"] = src_root + os.pathsep + env.get("PYTHONPATH", "")
+            self.job.state_dir.mkdir(parents=True, exist_ok=True)
+            log = open(self.job.state_dir / "worker_stdout.log", "a", encoding="utf-8")
+            self.post_proc = subprocess.Popen([sys.executable, "-m", "egg_eval_tool", "aggregate", "--config",
+                                               str(self.config_path)], stdout=log, stderr=subprocess.STDOUT,
+                                              env=env, cwd=str(self.config_path.parent))
+            return {"ok": True, "started": True, "pid": self.post_proc.pid}
 
     def export_excel(self) -> dict:
         from ..export.excel import export_excel
@@ -377,9 +402,77 @@ class App:
                 "targets": self.job.config.get("targets") or [], "good_grade": self.job.policy.good_grade(),
                 "gate_grade": {c.check_code: c.grade_code for c in self.job.checks() if c.is_gate and c.grade_code}}
 
+    def scenario_info(self, source: str) -> dict:
+        if source == "result":
+            info = read_json(self.job.out_dir / "results" / "results_info.json", {}) or {}
+            sc = dict(info.get("scenarios") or {})
+        else:
+            sc = dict(self.src.fixture_info().get("scenarios", {}))
+        sc.update(getattr(self, "_live_info", {}))
+        return sc
+
+    def replay_candidates(self) -> dict:
+        from ..methods.replay import ReplayCache
+        from ..pipeline.replay import replay_dir
+
+        man = read_json(replay_dir(self.job) / "_manifest.json", None)
+        if not man:
+            return {"available": False, "candidates": []}
+        grade = {g["check_code"]: g.get("grade_code") for g in man.get("gates", [])}
+        return {"available": bool(man.get("complete")), "trays": len(man.get("units", [])),
+                "candidates": [{"check_code": c, "grade": grade.get(c)} for c in man.get("candidates", [])]}
+
+    def _live(self, codes: list[str]):
+        """1-2 cached checks moved together, computed from the replay cache on request."""
+        from ..methods.replay import ReplayCache
+        from ..pipeline.propose import live_scenario
+        from ..pipeline.replay import replay_dir
+
+        sid = "C_" + "+".join(codes)
+        if sid in getattr(self, "_live_trade", {}):
+            return sid
+        man_p = replay_dir(self.job) / "_manifest.json"
+        if not man_p.exists():
+            raise ValueError("재판정 캐시가 없습니다. 실행(또는 다시 집계)으로 기준 제안을 먼저 만드세요")
+        sig = read_json(man_p, {}).get("signature")
+        if getattr(self, "_rc_sig", None) != sig:
+            self._rc = ReplayCache(replay_dir(self.job))
+            self._rc_sig = sig
+            self._live_trade, self._live_info = {}, {}
+        meta, _ = self.src.table("meta_assoc")
+        trade, info = live_scenario(self.job, self._rc, meta, codes)
+        if len(self._live_trade) >= 8:   # keep memory bounded
+            k = next(iter(self._live_trade))
+            self._live_trade.pop(k)
+            self._live_info.pop(k, None)
+        self._live_trade[sid] = trade
+        self._live_info.update(info)
+        return sid
+
     def sweetspot(self, body: dict) -> dict:
         trade, source = self.src.table("tradeoff")
+        if body.get("checks"):
+            codes = [str(c) for c in body["checks"]][:2]
+            body = {**body, "scenario_id": self._live(codes)}
+        live = getattr(self, "_live_trade", {})
+        if body.get("scenario_id") in live:
+            trade = pd.concat([trade[trade["scenario_id"] == "__none__"], live[body["scenario_id"]]], ignore_index=True)
+        if not len(trade):
+            raise ValueError("기준 제안 결과가 없습니다")
         sid = body.get("scenario_id") or sorted(trade["scenario_id"].unique())[0]
+        if not body.get("baseline"):   # real grids are centred on the current limits
+            inf = self.scenario_info(source).get(sid) or {}
+            if inf.get("base"):
+                body = {**body, "baseline": inf["base"]}
+            elif inf.get("bounds"):
+                by = {c.check_code: c for c in self.job.checks()}
+                base = {}
+                for k, (code, b) in enumerate(zip(inf["checks"], inf["bounds"])):
+                    c = by.get(code)
+                    v = getattr(c, b, None) if c else None
+                    if v is not None:
+                        base[f"t{k + 1}"] = float(v)
+                body = {**body, "baseline": base or None}
         targets = [{"group_grade": t["group_grade"], "type": t["type"], "value": float(t["value"])}
                    for t in body.get("targets", []) if t.get("value") not in (None, "")]
         ss_cfg = self.job.config["analysis"].get("sweetspot", {})
@@ -400,8 +493,8 @@ class App:
                 "violation_sum": res.violation_sum, "conflicts": res.conflict_pairs,
                 "impact": df_records(res.impact), "curves": df_records(curves),
                 "checks": [c for c in (sub["check_1"].iloc[0], sub["check_2"].iloc[0]) if isinstance(c, str)],
-                "scenarios": sorted(trade["scenario_id"].unique()),
-                "scenario_info": self.src.fixture_info().get("scenarios", {})}
+                "scenarios": list(dict.fromkeys(list(self.scenario_info(source)) + sorted(self.src.table("tradeoff")[0]["scenario_id"].unique()))),
+                "scenario_info": self.scenario_info(source)}
 
     # ---- saved target sets (named presets for the sweet-spot screen) ----
     def _sets_path(self) -> Path:
@@ -552,6 +645,8 @@ def make_handler(app: App):
                     return self._json(app.status())
                 if u.path == "/api/storage":
                     return self._json(app.storage())
+                if u.path == "/api/replay_candidates":
+                    return self._json(app.replay_candidates())
                 if u.path == "/api/config":
                     return self._json({"path": str(app.config_path), "text": app.config_text(), "form": app.config_form()})
                 if u.path == "/api/overview":
@@ -591,6 +686,10 @@ def make_handler(app: App):
                     return self._json(app.save_target_set(body))
                 if u.path == "/api/aggregate":
                     return self._json(app.aggregate())
+                if u.path == "/api/storage/cleanup":
+                    return self._json(app.storage_cleanup(body))
+                if u.path == "/api/storage/retire":
+                    return self._json(app.storage_retire(body))
                 if u.path == "/api/export_excel":
                     return self._json(app.export_excel())
                 if u.path == "/api/criteria/parse":

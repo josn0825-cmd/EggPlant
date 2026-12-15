@@ -5,5 +5,5 @@ always provided by adapter classes registered through the job config
 (``adapter_class: "package.module:ClassName"``); this package never imports them.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.4.0"
 INTERFACE_VERSION = "1.0"
