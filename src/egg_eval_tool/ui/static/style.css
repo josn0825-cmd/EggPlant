@@ -518,3 +518,12 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .sspick select { height: 30px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel); color: var(--ink); font: 12px var(--mono); max-width: 170px; }
 .cleanrow { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .cleanrow .dim { font-size: 11.5px; margin-top: 2px; } .warn-t { color: var(--s4-ink, #a15c00); }
+.ph { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 14px 0 8px; }
+.ph .pt { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; } .ph .ps { font-size: 12.5px; margin-top: 3px; }
+.ph .pc { font-size: 13px; color: var(--ink-2); white-space: nowrap; } .ph .pc b { font-size: 18px; color: var(--ink); }
+.pchart { position: relative; } .pplot { position: relative; } .pchart svg { display: block; width: 100%; height: 96px; }
+.pdot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--hi); box-shadow: 0 0 0 3px var(--panel); }
+.paxis { display: flex; justify-content: space-between; font-size: 11.5px; margin-top: 4px; }
+.pleg { display: inline-flex; align-items: center; gap: 6px; } .pleg i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-left: 6px; }
+.kv.kv5 { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 12px; }
+@media (max-width: 900px) { .kv.kv5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
