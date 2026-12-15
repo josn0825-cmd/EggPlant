@@ -161,6 +161,16 @@ def build_job(cfg: dict, base_dir: Path) -> Job:
         criteria = FileCriteriaAdapter(str(p if p.is_absolute() else (base_dir / p).resolve()))
     else:
         raise ConfigError(f"criteria.mode must be adapter|file, got {mode!r}")
+    env_tables = crit_cfg.get("env_tables") or []
+    if env_tables:
+        from .adapters.env_criteria import EnvCriteriaOverlay
+
+        tables = []
+        for i, t in enumerate(env_tables):
+            p = Path(t["path"])
+            tables.append({"id": t.get("id") or f"E{i + 1}", "name": t.get("name") or f"환경{i + 1}",
+                           "path": str(p if p.is_absolute() else (base_dir / p).resolve())})
+        criteria = EnvCriteriaOverlay(criteria, tables)
 
     pol_cfg = cfg.get("policy") or {}
     if pol_cfg.get("adapter_class"):

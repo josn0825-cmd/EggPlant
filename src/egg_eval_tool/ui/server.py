@@ -199,6 +199,108 @@ class App:
             return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
         return {"ok": True, "path": str(p), "name": p.name}
 
+    # ---- current criteria per evaluation environment (Excel: 2 sheets, or pasted cells) ----
+    def _env_parse(self, body: dict) -> list[dict]:
+        from ..adapters import env_criteria as ec
+
+        if body.get("excel_b64"):
+            import base64
+
+            sheets = ec.read_excel_sheets(base64.b64decode(body["excel_b64"]))
+            parsed = [(name, res) for name, res in sheets]
+            if len(parsed) < 2:
+                parsed.append(("환경2", {"table": None, "errors": ["엑셀에 두 번째 시트가 없습니다"], "warnings": []}))
+        else:
+            parsed = [((e.get("name") or f"환경{i + 1}").strip(), ec.parse_text(e.get("text", "")))
+                      for i, e in enumerate((body.get("envs") or [])[:2])]
+        # an empty paste box means "this environment is not used" (not an error); env 2 needs env 1
+        parsed = [(n, ({"table": None, "errors": [], "warnings": []} if r["table"] is not None and not len(r["table"])
+                       and r["errors"] == ["표가 비어 있습니다"] else r)) for n, r in parsed]
+        if len(parsed) == 2 and parsed[0][1]["table"] is None and not parsed[0][1]["errors"] \
+                and parsed[1][1]["table"] is not None and len(parsed[1][1]["table"]):
+            parsed[0] = (parsed[0][0], {"table": None, "errors": ["환경1 표가 비어 있습니다 (환경2만 넣을 수 없습니다)"], "warnings": []})
+        names = body.get("names") or []
+        parsed = [((names[i].strip() if i < len(names) and names[i] and names[i].strip() else n), r) for i, (n, r) in enumerate(parsed)]
+        out = []
+        for i, (name, res) in enumerate(parsed):
+            df = res["table"]
+            empty = df is None or not len(df)
+            out.append({"id": f"E{i + 1}", "name": name, "errors": res["errors"], "warnings": res["warnings"],
+                        **(ec.summary(df) if not empty else {"rows": 0, "grades": 0, "items": 0}),
+                        "preview": [] if empty else [{k: (None if isinstance(v, float) and v != v else v) for k, v in r.items()}
+                                                     for r in df.head(8).drop(columns=["row"]).astype(object).to_dict("records")],
+                        "_df": df})
+        return out
+
+    def criteria_status(self) -> dict:
+        from ..adapters import env_criteria as ec
+
+        crit = self.job.config.get("criteria") or {}
+        envs = []
+        for i, t in enumerate(crit.get("env_tables") or []):
+            p = Path(t["path"])
+            p = p if p.is_absolute() else (self.config_path.parent / p)
+            info = {"id": t.get("id") or f"E{i + 1}", "name": t.get("name") or f"환경{i + 1}", "path": t["path"],
+                    "saved_at": t.get("saved_at"), "source": t.get("source")}
+            try:
+                df = ec.read_table(p)
+                info.update(ec.summary(df))
+                info["grade_list"] = sorted(df["grade"].astype(str).unique().tolist())[:40]
+            except Exception as e:  # noqa: BLE001
+                info["error"] = str(e)
+            envs.append(info)
+        try:
+            checks = self.job.checks()
+            gate = sum(1 for c in checks if c.is_gate)
+            merged = {"checks": len(checks), "gate": gate, "ok": True}
+        except Exception as e:  # noqa: BLE001
+            merged = {"ok": False, "error": str(e)}
+        return {"envs": envs, "merged": merged, "good_grade": self.job.policy.good_grade()}
+
+    def criteria_parse(self, body: dict) -> dict:
+        try:
+            envs = self._env_parse(body)
+        except Exception as exc:  # noqa: BLE001
+            return {"envs": [], "error": f"{type(exc).__name__}: {exc}"}
+        for e in envs:
+            e.pop("_df", None)
+        return {"envs": envs}
+
+    def criteria_save(self, body: dict) -> dict:
+        from ..adapters import env_criteria as ec
+
+        try:
+            envs = self._env_parse(body)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
+        bad = [f"{e['name']}: {msg}" for e in envs for msg in e["errors"]]
+        if bad:
+            return {"ok": False, "message": " / ".join(bad[:6])}
+        envs = [e for e in envs if e["rows"]]
+        if not envs:
+            return {"ok": False, "message": "저장할 기준이 없습니다"}
+        cdir = self.config_path.parent / "criteria"
+        now = int(time.time())
+        tables = []
+        for e in envs:
+            path = cdir / f"{e['id'].lower()}_{ec.table_sha(e['_df'])}.csv"  # new name per content: old tables stay intact
+            ec.write_table(e["_df"], path)
+            tables.append({"id": e["id"], "name": e["name"], "path": f"criteria/{path.name}",
+                           "sha256": ec.table_sha(e["_df"]), "saved_at": now,
+                           "source": "excel" if body.get("excel_b64") else "paste"})
+        raw = yaml.safe_load(self.config_text()) or {}
+        raw.setdefault("criteria", {})["env_tables"] = tables
+        res = self.save_config(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
+        if not res.get("ok"):
+            return res
+        return {"ok": True, **self.criteria_status()}
+
+    def criteria_clear(self) -> dict:
+        raw = yaml.safe_load(self.config_text()) or {}
+        (raw.get("criteria") or {}).pop("env_tables", None)
+        res = self.save_config(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
+        return {"ok": bool(res.get("ok")), "message": res.get("message"), **self.criteria_status()}
+
     # ---- form view of the most-changed settings (YAML stays the source of truth) ----
     FORM_KEYS = [("data", "date_from"), ("data", "date_to"), ("work", "max_workers"), ("work", "memory_budget_gb"),
                  ("work", "supervisor", "db_max_concurrent")]
@@ -453,6 +555,8 @@ def make_handler(app: App):
                     return self._send(200, app.evidence_bundle(), "application/octet-stream")
                 if u.path == "/api/target_sets":
                     return self._json(app.target_sets())
+                if u.path == "/api/criteria":
+                    return self._json(app.criteria_status())
                 if u.path == "/api/evidence_keys":
                     return self._json(app.evidence_keys())
                 if u.path == "/api/evidence_items":
@@ -466,19 +570,25 @@ def make_handler(app: App):
         def do_POST(self):  # noqa: N802
             u = urlparse(self.path)
             try:
-                body = self._body()
+                body = self._body()  # read once: the request stream cannot be read again
                 if u.path == "/api/control":
                     return self._json(app.control(body.get("command", "")))
                 if u.path == "/api/config_form":
-                    return self._json(app.save_config_form(self._body().get("values") or {}))
+                    return self._json(app.save_config_form(body.get("values") or {}))
                 if u.path == "/api/config":
                     return self._json(app.save_config(body.get("text", "")))
                 if u.path == "/api/target_sets":
-                    return self._json(app.save_target_set(self._body()))
+                    return self._json(app.save_target_set(body))
                 if u.path == "/api/aggregate":
                     return self._json(app.aggregate())
                 if u.path == "/api/export_excel":
                     return self._json(app.export_excel())
+                if u.path == "/api/criteria/parse":
+                    return self._json(app.criteria_parse(body))
+                if u.path == "/api/criteria/save":
+                    return self._json(app.criteria_save(body))
+                if u.path == "/api/criteria/clear":
+                    return self._json(app.criteria_clear())
                 if u.path == "/api/sweetspot":
                     return self._json(app.sweetspot(body))
                 if u.path == "/api/evidence":
