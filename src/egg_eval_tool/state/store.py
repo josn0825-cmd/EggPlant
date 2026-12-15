@@ -74,6 +74,9 @@ def dir_checksum(directory: Path) -> str:
 _VERIFIED: dict[str, tuple] = {}
 
 
+_LISTED: dict = {}
+
+
 def verified(directory: Path, marker: dict | None) -> bool:
     """Checksum check with a per-process memo keyed by file names, sizes and mtimes, so
     repeated scans (UI polling, aggregation) do not re-hash every tray directory."""
@@ -169,10 +172,27 @@ class FileStateStore:
             shutil.rmtree(d, ignore_errors=True)
         self.log("unit_marked_incomplete", unit=unit_id, stage=stage)
 
+    LIST_TTL = 30.0
+
     def list_done(self, stage: str) -> list[str]:
+        """Verified committed units. Re-scanned only when the stage folder changes (a commit or a
+        removal renames a folder in it) or after ``LIST_TTL`` seconds."""
         base = self.root / "units" / _safe(stage)
         if not base.exists():
             return []
+        try:
+            mt = base.stat().st_mtime_ns
+        except OSError:
+            mt = None
+        key = str(base)
+        hit = _LISTED.get(key)
+        if hit and hit[0] == mt and time.time() - hit[1] < self.LIST_TTL:
+            return list(hit[2])
+        out = self._scan_done(base)
+        _LISTED[key] = (mt, time.time(), out)
+        return list(out)
+
+    def _scan_done(self, base: Path) -> list[str]:
         out = []
         for d in sorted(base.iterdir()):
             if d.name.startswith("."):
@@ -269,7 +289,18 @@ class FileStateStore:
         p = self.root / "log.jsonl"
         if not p.exists():
             return []
-        lines = p.read_text(encoding="utf-8").splitlines()[-n:]
+        size, chunk = p.stat().st_size, max(4096, n * 600)
+        with open(p, "rb") as f:   # read only the end of the file, growing the window if needed
+            while True:
+                f.seek(max(0, size - chunk))
+                data = f.read()
+                if size <= chunk or data.count(b"\n") > n:
+                    break
+                chunk *= 2
+        lines = data.decode("utf-8", errors="replace").splitlines()
+        if size > chunk:
+            lines = lines[1:]      # first line may be cut
+        lines = lines[-n:]
         out = []
         for ln in lines:
             try:

@@ -122,10 +122,38 @@ class Job:
         blob = json.dumps(self.config, sort_keys=True, default=str).encode()
         return hashlib.sha256(blob).hexdigest()[:16]
 
+    CHECKS_TTL = 600.0   # seconds; a catalog that lives in a database is not re-read on every screen
+
     def checks(self) -> list[CheckMeta]:
+        """Check catalog (sorted). Cached per config + criteria-table files for ``CHECKS_TTL``:
+        the UI asks often, and a database-backed catalog would otherwise be queried each time."""
+        import time as _t
+
+        key = (self.config_hash(), self._criteria_files_sig())
+        hit = getattr(self, "_checks_cache", None)
+        if hit and hit[0] == key and _t.time() - hit[1] < self.CHECKS_TTL:
+            return list(hit[2])
         checks = self.criteria.list_checks()
         validate_checks(checks)
-        return sorted(checks, key=lambda c: c.check_order)
+        out = sorted(checks, key=lambda c: c.check_order)
+        self._checks_cache = (key, _t.time(), out)
+        return list(out)
+
+    def _criteria_files_sig(self) -> tuple:
+        sig = []
+        crit = self.config.get("criteria") or {}
+        paths = [t.get("path") for t in crit.get("env_tables") or []]
+        paths += [v for k, v in (crit.get("params") or {}).items() if isinstance(v, str) and k.endswith("path")]
+        for p in paths:
+            if not p:
+                continue
+            q = Path(p) if Path(p).is_absolute() else self.base_dir / p
+            try:
+                st = q.stat()
+                sig.append((str(q), st.st_size, st.st_mtime_ns))
+            except OSError:
+                sig.append((str(q), None, None))
+        return tuple(sig)
 
 
 def load_config_dict(path: str | Path) -> tuple[dict, Path]:

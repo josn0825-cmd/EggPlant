@@ -344,14 +344,14 @@ const EVT = {
   supervisor_mem_kill: ["메모리 정지", "err"], supervisor_mem_shrink: ["메모리 축소", "mem"], supervisor_mem_grow: ["워커 확대", "mem"],
   replay_build_start: ["재판정 캐시 생성", "info"], replay_tray: ["재판정 tray", "done"], replay_build_done: ["재판정 캐시 완료", "info"],
   week_retired: ["주차 요약 전환", "info"], longterm_pruned: ["장기 요약 삭제", "info"], storage_cleanup: ["저장소 정리", "warn"],
-  storage_warning: ["저장 용량 경고", "warn"], storage_blocked: ["저장 한도 · 일시정지", "err"],
+  storage_warning: ["저장 용량 경고", "warn"], ui_slow: ["화면 응답 느림", "warn"], storage_blocked: ["저장 한도 · 일시정지", "err"],
 };
 const LOGFILTERS = { main: ["주요", (k) => k !== "done"], err: ["오류", (k) => k === "err"], warn: ["워커 · 메모리", (k) => ["warn", "mem", "err"].includes(k)], all: ["전체", () => true] };
 function logCard(log) {
   const rows = log.slice().reverse().map((l) => { const [lab, kind] = EVT[l.event] || [l.event, "info"]; return { l, lab, kind }; });
   const f = LOGFILTERS[LOGF] || LOGFILTERS.main, shown = rows.filter((r) => f[1](r.kind));
   const nDone = rows.filter((r) => r.kind === "done").length, nTray = rows.filter((r) => r.l.event === "unit_committed").length;
-  const det = (l) => [l.unit, l.week, l.stage, l.msg, l.error, l.attempt ? `${l.attempt}회째` : "", l.units && l.week ? `tray ${l.units}` : "",
+  const det = (l) => [l.unit, l.week, l.stage, l.msg, l.error, l.event === "ui_slow" ? `${l.path} ${l.seconds}초` : "", l.attempt ? `${l.attempt}회째` : "", l.units && l.week ? `tray ${l.units}` : "",
     l.scored != null ? `유의 ${l.scored}` : ""].filter(Boolean).map(esc).join(" · ");
   return `<div class="grid"><div class="card s12"><h3>로그<span class="sp"></span><div class="seg mini" id="logf">${Object.entries(LOGFILTERS).map(([k, [n]]) =>
     `<button data-lf="${k}" class="${k === LOGF ? "on" : ""}">${n}</button>`).join("")}</div></h3>
