@@ -10,7 +10,7 @@ const api = {
     const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j;
   },
 };
-const TITLES = { overview: "대시보드", run: "실행", ranking: "중요도 랭킹", grade: "등급별 분석", cases: "CASE 분류", firstfail: "판정 기여",
+const TITLES = { overview: "대시보드", run: "실행", ranking: "중요 항목", grade: "등급별 분석", cases: "항목 분류", firstfail: "불합격 원인",
   proposals: "기준 제안", sweetspot: "스윗스팟", evidence: "근거 패키지", storage: "저장소", config: "설정" };
 const STATE = { running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패", idle: "대기" };
 const CASE = { case1: ["판정항목", "c1"], case2: ["타 등급 판정", "c2"], case3: ["신규 후보", "c3"], case1_weak: ["재검토", "cw"] };
@@ -28,7 +28,12 @@ function notify(msg, err = true) {
 }
 function setSource(s) {
   SRC = s;
-  $("#src").innerHTML = s === "result" ? `<span class="tag real">실제 결과</span>` : s ? `<span class="tag fx" title="M2/M3 연산 전 고정 결과">Fixture</span>` : "";
+  const demo = window.DEMO_MODE;
+  const fin = STATUS && STATUS.status && STATUS.status.finished;
+  const when = fin ? new Date(fin * 1000).toLocaleDateString("ko-KR", { month: "short", day: "numeric" }) : "";
+  $("#src").innerHTML = !s ? (demo ? `<span class="tag demo" title="${esc(demo)}">데모</span>` : "")
+    : s === "result" ? `<span class="tag real" title="실제 데이터로 계산한 결과">실제 결과${when ? " · " + when : ""}</span>`
+    : `<span class="tag fx" title="집계 단계(M2+) 전이라 미리 만든 샘플 결과를 보여 줍니다${demo ? "<br>" + esc(demo) : ""}">${demo ? "데모 · " : ""}샘플 결과</span>`;
 }
 function view(html) { $("#view").innerHTML = html; }
 
@@ -43,12 +48,37 @@ function list(rows, cols, opts = {}) {
     return `<div class="row" data-i="${i}" style="grid-template-columns:${tpl}">${f ? `<span class="fill" style="width:${(f * 100).toFixed(1)}%;background:${col}"></span>` : ""}${cols.map((c) => `<span class="${c.cls || ""}">${c.html(r, i)}</span>`).join("")}</div>`;
   }).join("")}</div>`;
 }
-function bindList(root, rows, fn) { $$(".row[data-i]", root).forEach((el) => el.addEventListener("click", () => fn(rows[+el.dataset.i]))); }
+function bindList(root, rows, fn) { $$(".row[data-i]", root).forEach((el) => { el.classList.add("click"); el.addEventListener("click", () => fn(rows[+el.dataset.i])); }); }
 let SS_KEEP = null; // sweet-spot conditions survive scenario switches
+
+/* grade picker for 100-200 grades: search box + the busiest grades as chips */
+function gradePicker(items, cur, href, opts = {}) {
+  // items: [{g, n}] sorted by importance (desc)
+  const TOP = opts.top || 8;
+  const top = items.slice(0, TOP);
+  if (cur && !top.some((x) => x.g === cur)) { const x = items.find((y) => y.g === cur); if (x) top.push(x); }
+  const id = "gp" + Math.random().toString(36).slice(2, 7);
+  return `<div class="gpick"><div class="gsearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input list="${id}" placeholder="등급 검색 · ${items.length}개" data-gp autocomplete="off"><datalist id="${id}">${items.map((x) => `<option value="${esc(x.g)}">${esc(opts.label ? opts.label(x) : "")}</option>`).join("")}</datalist></div>
+    <div class="chips">${top.map((x) => `<button class="chip ${x.g === cur ? "on" : ""}" data-g="${esc(x.g)}">${esc(x.g)}<em>${esc(opts.count ? opts.count(x) : x.n)}</em></button>`).join("")}
+      ${items.length > top.length ? `<span class="dim more">상위 ${TOP}개 · 나머지는 검색</span>` : ""}</div></div>`;
+}
+function bindGradePicker(root, items, href) {
+  $$(".gpick .chip", root).forEach((b) => b.onclick = () => { location.hash = href(b.dataset.g); });
+  const inp = $(".gpick [data-gp]", root);
+  if (inp) inp.onchange = () => { const g = inp.value.trim(); if (items.some((x) => x.g === g)) location.hash = href(g); else if (g) notify(`없는 등급: ${g}`); };
+}
+const fmtBytes = (b) => b >= 1e9 ? fmt(b / 1e9, 2) + " GB" : b >= 1e6 ? fmt(b / 1e6, 1) + " MB" : b >= 1e3 ? fmt(b / 1e3, 0) + " KB" : (b || 0) + " B";
+const tgtFmt = (t) => { const m = /^(ratio|count)\s*<=\s*([\d.eE+-]+)$/.exec(String(t || "").trim()); if (!m) return t ? esc(t) : "–";
+  return m[1] === "ratio" ? `≤ ${fmt(+m[2] * 100, 3)} <span class="u">[%]</span>` : `≤ ${fmt(+m[2], 2)} <span class="u">[ea]</span>`; };
 function table(cols, rows, opts = {}) {
   if (!rows.length) return `<div class="empty">없음</div>`;
-  return `<div class="scroll"><table><thead><tr>${cols.map((c) => `<th class="${c.n ? "n" : ""}">${c.h}</th>`).join("")}</tr></thead><tbody>${rows.map((r, i) =>
-    `<tr class="${opts.click ? "click" : ""} ${opts.rowClass ? opts.rowClass(r) : ""}" data-i="${i}">${cols.map((c) => `<td class="${c.n ? "n" : ""}">${c.html(r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  let last = null;
+  return `<div class="scroll"><table><thead><tr>${cols.map((c) => `<th class="${c.n ? "n" : ""}">${c.h}</th>`).join("")}</tr></thead><tbody>${rows.map((r, i) => {
+    let g = "";
+    if (opts.group) { const k = opts.group(r); if (k !== last) { last = k; g = `<tr class="grp"><td colspan="${cols.length}">${opts.groupHtml ? opts.groupHtml(k, r) : esc(k)}</td></tr>`; } }
+    return g + `<tr class="${opts.click ? "click" : ""} ${opts.rowClass ? opts.rowClass(r) : ""}" data-i="${i}">${cols.map((c) => `<td class="${c.n ? "n" : ""}">${c.html(r)}</td>`).join("")}</tr>`;
+  }).join("")}</tbody></table></div>`;
 }
 function bindTable(root, rows, fn) { $$("tr[data-i]", root).forEach((el) => el.addEventListener("click", () => fn(rows[+el.dataset.i]))); }
 const pct = (v) => fmt(v * 100, 1) + "%";
@@ -72,7 +102,7 @@ async function refreshHeader() {
     const st = STATUS.status || {};
     const s = STATUS.worker_alive ? (st.state || "running") : (st.state || "idle");
     const p = $("#state");
-    p.className = "pill " + s;
+    p.className = "pill " + s + (["completed", "idle"].includes(s) && !STATUS.worker_alive ? " hide" : "");
     p.lastElementChild.textContent = (STATE[s] || s) + (st.units_total ? ` · ${st.units_done}/${st.units_total}` : "");
     $("#foot").textContent = `job ${STATUS.job_id}`;
     $("#ver").textContent = `v${STATUS.version} · M1`;
@@ -93,13 +123,47 @@ async function openDetail(grade, check) {
     const st = [["효과 δ", m.theta_shrunk], ["score A", m.score], ["lfsr", m.lfsr], ["안정성 π", m.pi_stability],
       ["n", m.n_total], ["n_eff", m.n_eff_total], ["τ²", m.tau2], ["마지널 σ", m.margin_sigma]];
     $("#drawer-body").innerHTML = `<h2>${esc(grade)} <em>×</em> ${esc(check)}</h2>
-      <div class="bar">${caseTag(c && c.case_type)} ${m.theta_shrunk != null ? dirTag(m.theta_shrunk) : ""} <span class="tag ${d.source === "result" ? "real" : "fx"}">${d.source === "result" ? "실제 결과" : "Fixture"}</span></div>
-      <div class="stats">${st.map(([k, v]) => `<div class="stat"><div class="k">${term(k)}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div>
+      <div class="bar">${caseTag(c && c.case_type)} ${m.theta_shrunk != null ? dirTag(m.theta_shrunk) : ""}</div>
+      <div class="stats compact">${st.map(([k, v]) => `<div class="stat"><div class="k">${term(k)}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div>
       <div class="card" style="margin-bottom:14px"><h3>분포</h3><div id="d-hist"></div></div>
-      <div class="card"><h3>tray별 효과</h3><div id="d-trend"></div></div>`;
+      <div class="card"><h3>${term("기간별 효과")}</h3><div id="d-trend"></div></div>`;
     histCompare($("#d-hist"), d.dist);
     trendChart($("#d-trend"), d.trend);
   } catch (e) { $("#drawer-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+/* run view: time and log */
+const dur = (sec) => sec == null ? "–" : sec < 90 ? `${fmt(sec, 0)}초` : sec < 5400 ? `${fmt(sec / 60, 0)}분` : `${fmt(sec / 3600, 1)}시간`;
+function etaStat(s, st) {
+  const state = st.worker_alive ? (s.state || "running") : (s.state || "idle");
+  let k = "남은 시간", v = "–";
+  if (state === "completed") { k = "소요 시간"; v = dur(s.elapsed_seconds); }
+  else if (state === "paused") { k = "남은 시간"; v = s.eta_seconds ? dur(s.eta_seconds) + " · 일시정지" : "일시정지"; }
+  else if (["running", "stopping"].includes(state)) v = s.eta_seconds ? "약 " + dur(s.eta_seconds) : "계산 중";
+  else if (state === "stopped" || state === "partial") { k = "진행"; v = `${s.units_done ?? 0} / ${s.units_total ?? "–"} 에서 멈춤`; }
+  else if (state === "failed") { k = "상태"; v = "실패 · 로그 확인"; }
+  else v = "시작 전";
+  return `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+}
+let LOGF = "main";
+const EVT = {
+  job_start: ["실행 시작", "info"], job_end: ["실행 종료", "info"], job_failed: ["실행 실패", "err"], job_auto_resume: ["자동 재개", "warn"],
+  stage_done: ["단계 완료", "info"], unit_committed: ["tray 완료", "done"], unit_failed: ["tray 실패", "err"],
+  s1_sample: ["S1 표본", "done"], cleanup_incomplete: ["미완료 정리", "warn"], unit_marked_incomplete: ["재계산 표시", "warn"], config_changed: ["설정 변경", "info"],
+  supervisor_start: ["워커 시작", "info"], supervisor_worker_exit: ["워커 종료", "warn"], supervisor_unit_retry: ["재시도", "warn"],
+  supervisor_unit_failed: ["실패 처리", "err"], supervisor_crash_shrink: ["워커 축소", "warn"], supervisor_hang_kill: ["멈춤 감지", "err"],
+  supervisor_mem_kill: ["메모리 정지", "err"], supervisor_mem_shrink: ["메모리 축소", "mem"], supervisor_mem_grow: ["워커 확대", "mem"],
+};
+const LOGFILTERS = { main: ["주요", (k) => k !== "done"], err: ["오류", (k) => k === "err"], warn: ["워커 · 메모리", (k) => ["warn", "mem", "err"].includes(k)], all: ["전체", () => true] };
+function logCard(log) {
+  const rows = log.slice().reverse().map((l) => { const [lab, kind] = EVT[l.event] || [l.event, "info"]; return { l, lab, kind }; });
+  const f = LOGFILTERS[LOGF] || LOGFILTERS.main, shown = rows.filter((r) => f[1](r.kind));
+  const nDone = rows.filter((r) => r.kind === "done").length, nTray = rows.filter((r) => r.l.event === "unit_committed").length;
+  const det = (l) => [l.unit, l.stage, l.msg, l.error, l.attempt ? `${l.attempt}회째` : ""].filter(Boolean).map(esc).join(" · ");
+  return `<div class="grid"><div class="card s12"><h3>로그<span class="sp"></span><div class="seg mini" id="logf">${Object.entries(LOGFILTERS).map(([k, [n]]) =>
+    `<button data-lf="${k}" class="${k === LOGF ? "on" : ""}">${n}</button>`).join("")}</div></h3>
+    <div class="log">${shown.map(({ l, lab, kind }) => `<div><b>${new Date(l.ts * 1000).toLocaleTimeString()}</b><span class="lk ${kind}">${lab}</span>${det(l)}</div>`).join("") || `<div class="dim">해당 로그 없음</div>`}</div>
+    ${LOGF === "main" && nDone ? `<div class="dim logn">tray 완료 ${nTray}건${nDone > nTray ? ` 외 ${nDone - nTray}건` : ""}은 접어 두었습니다 · ‘전체’에서 보기</div>` : ""}</div></div>`;
 }
 
 /* live worker pool (run view) */
@@ -151,41 +215,52 @@ const V = {
     const case3 = cases.rows.filter((r) => r.case_type === "case3").sort((a, b) => b.score - a.score);
     const perGrade = o.per_grade.filter((g) => g.n_first_fail).sort((a, b) => b.n_first_fail - a.n_first_fail);
     const nsig = meta.rows.length;
-    const kpi = (k, v, sub, color, m) => `<div class="card kpi s3"><div class="glow" style="background:${color}"></div><div class="k"><i style="background:${color}"></i>${k}</div><div class="v">${v}${sub ? `<small>${sub}</small>` : ""}</div>${m != null ? `<div class="m"><div style="width:${(m * 100).toFixed(1)}%"></div></div>` : ""}</div>`;
+    const kpi = (k, v, sub, color, m, href) => `<a class="card kpi s3 link" href="${href}"><div class="glow" style="background:${color}"></div><div class="k"><i style="background:${color}"></i>${k}<span class="go">›</span></div><div class="v">${v}${sub ? `<small>${sub}</small>` : ""}</div>${m != null ? `<div class="m"><div style="width:${(m * 100).toFixed(1)}%"></div></div>` : ""}</a>`;
     view(`<div class="grid">
-        ${kpi("처리 tray", s.units_done ?? 0, "/ " + (s.units_total ?? "–"), "var(--accent)", s.units_total ? s.units_done / s.units_total : 0)}
-        ${kpi("분석 등급", o.grades.length, "", "var(--s3)")}
-        ${kpi(term("유의 신호"), nsig, "쌍", "var(--s4)")}
-        ${kpi(term("신규 후보"), case3.length, "CASE3", "var(--lo)")}
+        ${kpi("처리 tray", s.units_done ?? 0, "/ " + (s.units_total ?? "–"), "var(--accent)", s.units_total ? s.units_done / s.units_total : 0, "#run")}
+        ${kpi("분석 등급", o.grades.length, "", "var(--s3)", null, "#grade")}
+        ${kpi(term("유의 신호"), nsig, "쌍", "var(--s4)", null, "#ranking")}
+        ${kpi(term("신규 후보"), case3.length, "항목", "var(--lo)", null, "#cases/case3")}
       </div>
       <div class="grid">
-        <div class="card s8"><h3>신호 맵<span class="sp"></span><span class="legend" style="margin:0"><span><i style="background:${C.tealRamp[5]}"></i>등급군 높음</span><span><i style="background:${C.coralRamp[5]}"></i>등급군 낮음</span></span></h3><div id="map"></div></div>
+        <div class="card s8"><h3>신호 맵<small id="mapn"></small><span class="sp"></span><span class="legend" style="margin:0"><span><i style="background:${C.tealRamp[5]}"></i>등급군 높음</span><span><i style="background:${C.coralRamp[5]}"></i>등급군 낮음</span></span><div class="seg mini" id="mapmode"><button data-mm="top" class="on">상위</button><button data-mm="all">전체</button></div></h3><div id="map"></div><div class="maphint dim">칸에 마우스를 올리면 등급 × 평가항목 · 점수, 누르면 상세</div></div>
         <div class="card s4"><h3>등급별 불합격<span class="sp"></span><small>${perGrade.reduce((a, r) => a + r.n_first_fail, 0).toLocaleString()}</small></h3><div id="grades"></div></div>
       </div>
       <div class="grid">
-        <div class="card s6"><h3>중요 항목 Top 10</h3><div id="top"></div></div>
-        <div class="card s6"><h3>신규 기준 후보</h3><div id="new"></div></div>
+        <div class="card s6"><h3>중요 항목 Top 10<span class="sp"></span><a class="lnk" href="#ranking">전체 보기 ›</a></h3><div id="top"></div></div>
+        <div class="card s6"><h3>신규 기준 후보<span class="sp"></span><a class="lnk" href="#cases/case3">전체 보기 ›</a></h3><div id="new"></div></div>
       </div>`);
     // signal map
-    const topChecks = imp.rows.filter((r) => r.importance_volume > 0).slice(0, 18).map((r) => r.check_code);
-    case3.forEach((r) => { if (!topChecks.includes(r.check_code)) topChecks.push(r.check_code); });
-    const cells = meta.rows.filter((r) => topChecks.includes(r.check_code)).map((r) => ({ g: r.group_grade, c: r.check_code, score: r.score, dir: r.theta_shrunk, case: (CASE[cmap.get(r.group_grade + "|" + r.check_code)] || [""])[0] }));
-    const grades = perGrade.map((g) => g.group_grade).filter((g) => cells.some((c) => c.g === g));
-    signalMap($("#map"), cells, grades, topChecks, openDetail);
+    const allChecks = imp.rows.filter((r) => r.importance_volume > 0).map((r) => r.check_code);
+    case3.forEach((r) => { if (!allChecks.includes(r.check_code)) allChecks.push(r.check_code); });
+    const drawMap = (mode) => {
+      const nC = mode === "all" ? 60 : 18, nG = mode === "all" ? 200 : 12;
+      const checks = allChecks.slice(0, nC);
+      case3.forEach((r) => { if (!checks.includes(r.check_code)) checks.push(r.check_code); });
+      const cells = meta.rows.filter((r) => checks.includes(r.check_code)).map((r) => ({ g: r.group_grade, c: r.check_code, score: r.score, dir: r.theta_shrunk, case: (CASE[cmap.get(r.group_grade + "|" + r.check_code)] || [""])[0] }));
+      const gAll = perGrade.map((g) => g.group_grade).filter((g) => cells.some((c) => c.g === g));
+      const grades = gAll.slice(0, nG);
+      signalMap($("#map"), cells.filter((c) => grades.includes(c.g)), grades, checks, openDetail);
+      $("#mapn").textContent = `등급 ${grades.length} × 항목 ${checks.length}` + (mode === "top" ? ` (전체 ${gAll.length} × ${allChecks.length})` : "");
+    };
+    drawMap("top");
+    $$("#mapmode button").forEach((b) => b.onclick = () => { $$("#mapmode button").forEach((x) => x.classList.toggle("on", x === b)); drawMap(b.dataset.mm); });
     const gmax = Math.max(...perGrade.map((r) => r.n_first_fail), 1);
     const gRows = perGrade.slice(0, 11);
-    $("#grades").innerHTML = list(gRows, [{ w: "70px", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="dim">신호 ${r.n_sig}</span>` },
+    $("#grades").innerHTML = list(gRows, [{ w: "70px", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="dim">${term("유의 항목")} ${r.n_sig}</span>` },
       { w: "70px", r: 1, cls: "num", html: (r) => r.n_first_fail.toLocaleString() }], { head: false, fill: (r) => r.n_first_fail / gmax, color: () => "var(--s3-bg)" });
     bindList($("#grades"), gRows, (r) => { location.hash = "#grade/" + r.group_grade; });
     const top = imp.rows.filter((r) => r.importance_volume > 0).slice(0, 10), tmax = Math.max(...top.map((r) => r.importance_volume), 1e-9);
-    $("#top").innerHTML = list(top, [{ w: "28px", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "1fr", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
-      { w: "70px", html: (r) => `<span class="dim mono">${esc(r.best_grade)}</span>` }, { w: "90px", html: (r) => caseTag(r.case_type) }, { w: "64px", r: 1, cls: "num", html: (r) => fmt(r.importance_volume, 3) }],
-    { head: false, fill: (r) => r.importance_volume / tmax });
+    const oneCase = new Set(top.map((r) => r.case_type)).size <= 1;
+    $("#top").innerHTML = list(top, [{ w: "28px", h: "#", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+      { w: "78px", h: "최강 등급", html: (r) => `<span class="dim mono">${esc(r.best_grade)}</span>` }, ...(oneCase ? [] : [{ w: "90px", h: "분류", html: (r) => caseTag(r.case_type) }]),
+      { w: "70px", h: term("점수", "물량 기준"), r: 1, cls: "num", html: (r) => fmt(r.importance_volume, 3) }],
+    { fill: (r) => r.importance_volume / tmax });
     bindList($("#top"), top, (r) => openDetail(r.best_grade, r.check_code));
     const nw = case3.slice(0, 10), nmax = Math.max(...nw.map((r) => r.score), 1e-9);
-    $("#new").innerHTML = list(nw, [{ w: "70px", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
-      { w: "70px", html: (r) => r.two_sided_dir === "low" ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>` }, { w: "64px", r: 1, cls: "num", html: (r) => fmt(r.score, 3) }],
-    { head: false, fill: (r) => r.score / nmax, color: (r) => r.two_sided_dir === "low" ? "var(--lo-bg)" : "var(--hi-bg)" });
+    $("#new").innerHTML = list(nw, [{ w: "70px", h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+      { w: "70px", h: "방향", html: (r) => dirTag(r.two_sided_dir === "low" ? -1 : 1) }, { w: "64px", h: term("score A"), r: 1, cls: "num", html: (r) => fmt(r.score, 3) }],
+    { fill: (r) => r.score / nmax, color: (r) => r.two_sided_dir === "low" ? "var(--lo-bg)" : "var(--hi-bg)" });
     bindList($("#new"), nw, (r) => openDetail(r.group_grade, r.check_code));
   },
 
@@ -209,7 +284,7 @@ const V = {
             <div class="kv">
               <div class="stat"><div class="k">${term("워커")}</div><div class="v">${s.governor ? `${s.governor.busy}<small class="dim"> / ${s.governor.target}</small>` : s.workers ?? "–"}</div></div>
               <div class="stat"><div class="k">tray당</div><div class="v">${s.avg_unit_seconds ? fmt(s.avg_unit_seconds, 1) + "s" : "–"}</div></div>
-              <div class="stat"><div class="k">남은 시간</div><div class="v">${s.eta_seconds ? fmt(s.eta_seconds / 60, 0) + "분" : "–"}</div></div>
+              ${etaStat(s, st)}
             </div></div></div></div>
         <div class="grid"><div class="card s12"><h3>단계</h3><div class="steps">
           ${step("S0", "검증", !!stg.S0_validate, ph === "S0_validate")}
@@ -218,8 +293,8 @@ const V = {
           ${step("S3–S8", "집계 · 기준 (M2+)", false, false)}
         </div></div></div>
         ${workersCard(s, st)}
-        <div class="grid"><div class="card s12"><h3>로그</h3><div class="log">${(st.log || []).slice().reverse().map((l) =>
-          `<div><b>${new Date(l.ts * 1000).toLocaleTimeString()}</b>${esc(l.event)} ${esc(l.unit || l.stage || "")} ${esc(l.error || "")}</div>`).join("")}</div></div></div>`);
+        ${logCard(st.log || [])}`);
+      $$("#logf button").forEach((b) => b.onclick = () => { LOGF = b.dataset.lf; draw().catch(() => {}); });
       $$("button[data-cmd]").forEach((b) => b.addEventListener("click", async () => {
         b.disabled = true;
         try { await api.post("/api/control", { command: b.dataset.cmd }); } catch (e) { notify(e.message); }
@@ -237,7 +312,7 @@ const V = {
     const rows = t.rows.filter((r) => r[key] > 0), max = Math.max(...rows.map((r) => r[key]), 1e-9);
     view(`<div class="bar"><div class="seg"><button data-m="volume" class="${mode === "volume" ? "on" : ""}">${term("물량 기준")}</button><button data-m="critical" class="${mode === "critical" ? "on" : ""}">${term("강한 신호")}</button></div></div>
       <div class="card">${list(rows, [{ w: "36px", h: "#", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
-        { w: "90px", h: "최강 등급", html: (r) => `<span class="mono dim">${esc(r.best_grade)}</span>` }, { w: "110px", h: "CASE", html: (r) => caseTag(r.case_type) },
+        { w: "90px", h: "최강 등급", html: (r) => `<span class="mono dim">${esc(r.best_grade)}</span>` }, { w: "110px", h: "분류", html: (r) => caseTag(r.case_type) },
         { w: "90px", h: mode === "volume" ? "강한 신호" : "물량", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r[mode === "volume" ? "importance_critical" : "importance_volume"], 3)}</span>` },
         { w: "90px", h: mode === "volume" ? "물량" : "강한 신호", r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
     $$("[data-m]").forEach((b) => b.onclick = () => { location.hash = "#ranking/" + b.dataset.m; });
@@ -254,23 +329,25 @@ const V = {
     const cmap = Object.fromEntries(cs.rows.map((r) => [r.check_code, r.case_type]));
     const rows = t.rows.filter((r) => r[key] > 0), max = Math.max(...rows.map((r) => r[key]), 1e-9);
     const grades = o.per_grade.slice().sort((a, b) => (b.n_first_fail || 0) - (a.n_first_fail || 0));
-    const div = (th) => { const w = Math.min(Math.abs(th), 1) * 50; return `<span class="div"><span>${th < 0 ? `<b style="right:0;width:${w * 2}%;background:var(--lo)"></b>` : ""}</span><span>${th >= 0 ? `<b style="left:0;width:${w * 2}%;background:var(--hi)"></b>` : ""}</span></span>`; };
-    view(`<div class="chips" style="margin-bottom:14px">${grades.map((x) => `<button class="chip ${x.group_grade === g ? "on" : ""}" data-g="${esc(x.group_grade)}">${esc(x.group_grade)}<em>${x.n_sig}</em></button>`).join("")}</div>
+    const thMax = Math.max(...rows.map((r) => Math.abs(r.theta_shrunk || 0)), 1e-9);
+    const div = (th) => { const w = Math.min(Math.abs(th) / thMax, 1) * 100; return `<span class="div2"><span class="neg">${th < 0 ? `<b style="width:${w}%"></b>` : ""}</span><i></i><span class="pos">${th >= 0 ? `<b style="width:${w}%"></b>` : ""}</span><em class="${th < 0 ? "bad-t" : "ok-t"}">${fmt(th, 2)}</em></span>`; };
+    const gItems = grades.map((x) => ({ g: x.group_grade, n: x.n_sig, ff: x.n_first_fail || 0 }));
+    view(`${gradePicker(gItems, g, null, { label: (x) => `유의 항목 ${x.n} · 불합격 ${x.ff.toLocaleString()}` })}
       <div class="bar"><div class="seg"><button data-m="A" class="${mode === "A" ? "on" : ""}">${term("설명력 A")}</button><button data-m="C" class="${mode === "C" ? "on" : ""}">${term("마지널 위험 C")}</button></div></div>
       <div class="card">${list(rows, [{ w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
-        { w: "130px", h: "방향 · 효과", html: (r) => div(r.theta_shrunk) }, { w: "60px", h: term("δ"), r: 1, cls: "num", html: (r) => fmt(r.theta_shrunk, 2) },
-        { w: "100px", h: "CASE", html: (r) => caseTag(cmap[r.check_code]) }, { w: "56px", h: term("π"), r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.pi_stability, 2)}</span>` },
+        { w: "260px", h: `<span class="div2h"><span>낮음 ▼</span>${term("효과 δ")}<span>높음 ▲</span></span>`, html: (r) => div(r.theta_shrunk) },
+        { w: "100px", h: "분류", html: (r) => caseTag(cmap[r.check_code]) }, { w: "56px", h: term("π"), r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.pi_stability, 2)}</span>` },
         { w: "80px", h: term(mode === "A" ? "score A" : "score C"), r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
-    $$(".chip").forEach((b) => b.onclick = () => { location.hash = `#grade/${b.dataset.g}?m=${mode}`; });
+    bindGradePicker($("#view"), gItems, (x) => `#grade/${x}?m=${mode}`);
     $$("[data-m]").forEach((b) => b.onclick = () => { location.hash = `#grade/${g}?m=${b.dataset.m}`; });
     bindList($("#view"), rows, (r) => openDetail(g, r.check_code));
-    const on = $(".chip.on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
   },
 
   async cases(param) {
     const tab = param || "case3";
-    const t = await api.get(`/api/table/case_table?limit=100000`);
+    const [t, ov] = await Promise.all([api.get(`/api/table/case_table?limit=100000`), api.get("/api/overview")]);
     setSource(t.source);
+    const gate = ov.gate_grade || {};
     const cnt = {}; t.rows.forEach((r) => { cnt[r.case_type] = (cnt[r.case_type] || 0) + 1; });
     const opp = t.rows.filter((r) => r.opposite_across_grades && r.case_type !== "case1_weak");
     const rows = (tab === "opposite" ? opp : t.rows.filter((r) => r.case_type === tab)).sort((a, b) => (b.score || 0) - (a.score || 0));
@@ -278,7 +355,9 @@ const V = {
     const tabs = [["case3", "신규 후보"], ["case2", "타 등급 판정"], ["case1", "판정항목"], ["case1_weak", "재검토"], ["opposite", "등급 간 반대"]];
     view(`<div class="bar"><div class="seg">${tabs.map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${term(n)}<b>${k === "opposite" ? opp.length : cnt[k] || 0}</b></button>`).join("")}</div></div>
       <div class="card">${list(rows, [{ w: "80px", h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
-        { w: "100px", h: "CASE", html: (r) => caseTag(r.case_type) }, { w: "80px", h: "방향", html: (r) => r.two_sided_dir === "low" ? `<span class="tag cw">낮음 ▼</span>` : `<span class="tag c3">높음 ▲</span>` },
+        ...(tab === "opposite" ? [{ w: "100px", h: "분류", html: (r) => caseTag(r.case_type) }] : []),
+        ...(tab === "case2" ? [{ w: "90px", h: `<span class="term"${gtip("판정 등급")}>판정 등급</span>`, html: (r) => `<span class="mono">${esc(gate[r.check_code] || "–")}</span>` }] : []),
+        { w: "80px", h: "방향", html: (r) => dirTag(r.two_sided_dir === "low" ? -1 : 1) },
         { w: "80px", h: term("score A"), r: 1, cls: "num", html: (r) => fmt(r.score, 3) }, { w: "80px", h: term("score C"), r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.score_C, 2)}</span>` }],
       { fill: (r) => (r.score || 0) / max, color: (r) => r.two_sided_dir === "low" ? "var(--lo-bg)" : "var(--hi-bg)" })}</div>`);
     $$("[data-t]").forEach((b) => b.onclick = () => { location.hash = "#cases/" + b.dataset.t; });
@@ -292,27 +371,51 @@ const V = {
     const grades = Object.keys(tot).sort((a, b) => tot[b] - tot[a]);
     const g = param || grades[0];
     const rows = t.rows.filter((r) => r.group_grade === g).sort((a, b) => b.share - a.share);
-    view(`<div class="chips" style="margin-bottom:14px">${grades.map((x) => `<button class="chip ${x === g ? "on" : ""}" data-g="${esc(x)}">${esc(x)}<em>${tot[x].toLocaleString()}</em></button>`).join("")}</div>
+    const gItems = grades.map((x) => ({ g: x, n: tot[x] }));
+    view(`${gradePicker(gItems, g, null, { count: (x) => x.n.toLocaleString(), label: (x) => `불합격 ${x.n.toLocaleString()}` })}
       <div class="card"><h3>${esc(g)}<span class="sp"></span><small>판정항목 ${rows.length} · 불합격 ${tot[g].toLocaleString()}</small></h3>
       ${list(rows, [{ w: "minmax(120px,1fr)", h: "판정항목", html: (r) => `<span class="nm">${esc(r.gate_check_code)}</span>` }, { w: "90px", h: "건수", r: 1, cls: "num", html: (r) => `<span class="dim">${r.n_first_fail.toLocaleString()}</span>` },
         { w: "80px", h: term("기여율"), r: 1, cls: "num", html: (r) => pct(r.share) }], { fill: (r) => r.share, color: () => "var(--s3-bg)" })}</div>`);
-    $$(".chip").forEach((b) => b.onclick = () => { location.hash = "#firstfail/" + b.dataset.g; });
-    const on = $(".chip.on"); if (on) on.scrollIntoView({ inline: "center", block: "nearest" });
+    bindGradePicker($("#view"), gItems, (x) => "#firstfail/" + x);
   },
 
-  async proposals() {
+  async proposals(param) {
     const [p, v] = await Promise.all([api.get(`/api/table/criteria_proposal?limit=500`), api.get(`/api/table/validation?limit=100000`)]);
     setSource(p.source);
+    if (!STATUS) STATUS = await api.get("/api/status").catch(() => null);
+    const scen = (STATUS && STATUS.fixture && STATUS.fixture.scenarios) || {};
+    const scenOf = (c) => Object.keys(scen).find((k) => (scen[k].checks || []).length === 1 && scen[k].checks[0] === c) || Object.keys(scen).find((k) => (scen[k].checks || []).includes(c));
     const rec = {}; v.rows.forEach((r) => { (rec[r.group_grade + "|" + r.check_code] = rec[r.group_grade + "|" + r.check_code] || []).push(r.recall); });
-    const lim = (r, which) => { const lo = which === "cur" ? r.cur_lower : r.prop_lower, hi = which === "cur" ? r.cur_upper : r.prop_upper;
-      return lo != null && hi != null ? `${fmt(lo, 2)} – ${fmt(hi, 2)}` : lo != null ? `≥ ${fmt(lo, 2)}` : hi != null ? `≤ ${fmt(hi, 2)}` : "–"; };
-    view(`<div class="card">${table([
-      { h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
-      { h: "현행", n: 1, html: (r) => `<span class="dim">${lim(r, "cur")}</span>` }, { h: "제안", n: 1, html: (r) => `<span class="ok-t">${lim(r, "prop")}</span>` },
+    const SORTS = { grade: ["등급순", (a, b) => a.group_grade.localeCompare(b.group_grade) || b.recall - a.recall], recall: ["검출 높은 순", (a, b) => b.recall - a.recall],
+      fa: ["과검 낮은 순", (a, b) => a.false_alarm - b.false_alarm], auc: ["AUC 높은 순", (a, b) => b.auc - a.auc] };
+    const sort = SORTS[param] ? param : "grade";
+    const rows = p.rows.slice().sort(SORTS[sort][1]);
+    const lim = (lo, hi) => lo != null && hi != null ? `${fmt(lo, 2)} – ${fmt(hi, 2)}` : lo != null ? `≥ ${fmt(lo, 2)}` : hi != null ? `≤ ${fmt(hi, 2)}` : "–";
+    const change = (r) => {
+      const parts = [];
+      if (r.prop_lower != null && r.cur_lower != null && r.prop_lower !== r.cur_lower) parts.push(r.prop_lower - r.cur_lower);
+      if (r.prop_upper != null && r.cur_upper != null && r.prop_upper !== r.cur_upper) parts.push(r.prop_upper - r.cur_upper);
+      const cl = r.cur_lower, cu = r.cur_upper, pl = r.prop_lower, pu = r.prop_upper;
+      const tight = (pl != null && (cl == null || pl > cl)) || (pu != null && (cu == null || pu < cu));
+      const loose = (cl != null && (pl == null || pl < cl)) || (cu != null && (pu == null || pu > cu));
+      const kind = tight && !loose ? "조임" : loose && !tight ? "완화" : "변경";
+      const d = parts.map((x) => (x > 0 ? "+" : "−") + fmt(Math.abs(x), 2)).join(" / ");
+      return `<span class="chg"><span class="dim">${lim(cl, cu)}</span><span class="arr">→</span><b>${lim(pl, pu)}</b>
+        <span class="tag ${kind === "조임" ? "cw" : kind === "완화" ? "c3" : "c2"} term"${gtip(kind)}>${kind}${d ? " " + d : ""}</span></span>`;
+    };
+    view(`<div class="bar"><div class="seg">${Object.entries(SORTS).map(([k, [n]]) => `<button data-sort="${k}" class="${k === sort ? "on" : ""}">${n}</button>`).join("")}</div></div>
+      <div class="card noclip">${table([
+      ...(sort === "grade" ? [] : [{ h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }]),
+      { h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+      { h: "현행 → 제안", html: (r) => change(r) },
       { h: term("AUC"), n: 1, html: (r) => fmt(r.auc, 2) }, { h: term("검출"), n: 1, html: (r) => pct(r.recall) }, { h: term("과검"), n: 1, html: (r) => pct(r.false_alarm) },
       { h: term("검증 10구간"), n: 1, html: (r) => { const a = rec[r.group_grade + "|" + r.check_code] || []; return a.length ? `<span class="dim">${pct(Math.min(...a))} – ${pct(Math.max(...a))}</span>` : "–"; } },
-      { h: "목표", html: (r) => `<span class="mono dim">${esc(r.target || "")}</span>` }], p.rows, { click: true })}</div>`);
-    bindTable($("#view"), p.rows, (r) => openDetail(r.group_grade, r.check_code));
+      { h: "목표", n: 1, html: (r) => `<span class="mono">${tgtFmt(r.target)}</span>` },
+      { h: "", html: (r) => { const k = scenOf(r.check_code); return k ? `<button class="btn sm ghost" data-ss="${esc(k)}" title="이 평가항목 기준을 바꾸는 시나리오를 스윗스팟에서 열기">스윗스팟 ›</button>` : ""; } }],
+      rows, { click: true, group: sort === "grade" ? (r) => r.group_grade : null, groupHtml: (k) => `<span class="nm">${esc(k)}</span><span class="dim"> · 제안 ${rows.filter((x) => x.group_grade === k).length}</span>` })}</div>`);
+    $$("[data-sort]").forEach((b) => b.onclick = () => { location.hash = "#proposals/" + b.dataset.sort; });
+    $$("[data-ss]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); location.hash = "#sweetspot/" + b.dataset.ss; });
+    bindTable($("#view"), rows, (r) => openDetail(r.group_grade, r.check_code));
   },
 
   async sweetspot(param) {
@@ -489,27 +592,54 @@ const V = {
 
   async storage() {
     setSource("");
-    const s = await api.get("/api/storage"), GB = 1e9, tot = s.total / GB;
-    const names = { state_units: "tray 결과", state_other: "상태 · 로그", results: "결과 테이블", fixtures: "Fixture", evidence: "근거 패키지" };
+    const s = await api.get("/api/storage"), GB = 1e9, tot = s.total / GB, used = fmtBytes(s.total).split(" ");
+    const names = { state_units: "tray 결과", state_other: "상태 · 로그", results: "결과 테이블", fixtures: "샘플 결과", evidence: "근거 패키지" };
     const parts = Object.entries(s.parts).map(([k, v]) => ({ k: names[k] || k, v })), pmax = Math.max(...parts.map((p) => p.v), 1);
     view(`<div class="grid">
-      <div class="card kpi s4"><div class="glow" style="background:var(--accent)"></div><div class="k"><i style="background:var(--accent)"></i>사용량</div><div class="v">${fmt(tot, 3)}<small>GB</small></div>
+      <div class="card kpi s4"><div class="glow" style="background:var(--accent)"></div><div class="k"><i style="background:var(--accent)"></i>사용량</div><div class="v">${used[0]}<small>${used[1]} · 목표의 ${fmt(tot / s.target_gb * 100, tot / s.target_gb < 0.1 ? 2 : 0)}%</small></div>
         <div class="meter" style="margin-top:14px"><div style="width:${Math.min(100, tot / s.max_gb * 100)}%"></div><span style="left:${s.target_gb / s.max_gb * 100}%"></span></div>
         <div class="bar" style="margin:10px 0 0;justify-content:space-between"><span class="mono dim">목표 ${s.target_gb} GB</span><span class="mono dim">상한 ${s.max_gb} GB</span></div></div>
       <div class="card kpi s4"><div class="k"><i style="background:var(--s3)"></i>디스크 여유</div><div class="v">${fmt(s.disk_free / GB, 0)}<small>GB</small></div></div>
-      <div class="card s12">${list(parts, [{ w: "1fr", html: (p) => p.k }, { w: "120px", r: 1, cls: "num", html: (p) => fmt(p.v / 1e6, 2) + " MB" }], { head: false, fill: (p) => p.v / pmax })}</div></div>`);
+      <div class="card s12">${list(parts, [{ w: "1fr", html: (p) => p.k }, { w: "120px", r: 1, cls: "num", html: (p) => fmtBytes(p.v) }], { head: false, fill: (p) => p.v / pmax })}</div></div>`);
   },
 
   async config() {
     setSource("");
-    const c = await api.get("/api/config");
-    view(`<div class="card"><h3><span class="mono dim">${esc(c.path)}</span></h3><textarea class="cfg" id="cfg" spellcheck="false">${esc(c.text)}</textarea>
-      <div class="bar" style="margin:14px 0 0"><button class="btn pri" id="save">검증 후 저장</button><button class="btn" id="fx">Fixture 갱신</button><span id="msg"></span></div></div>`);
-    $("#save").onclick = async () => {
-      const r = await api.post("/api/config", { text: $("#cfg").value }).catch((e) => ({ ok: false, message: e.message }));
-      $("#msg").innerHTML = r.ok ? `<span class="ok-t">저장됨 · check ${r.checks} · tray ${r.units}</span>` : `<span class="bad-t">${esc(r.message)}</span>`;
+    const [c, ov] = await Promise.all([api.get("/api/config"), api.get("/api/overview").catch(() => ({}))]);
+    const f = c.form || {}, real = ov.source === "result";
+    const fld = (k, label, type, hint, attrs = "") => `<label class="fld"><span>${label}${hint ? `<small>${hint}</small>` : ""}</span><input data-k="${k}" type="${type}" value="${f[k] ?? ""}" ${attrs}></label>`;
+    const tRow = (t) => `<div class="trow"><input list="cfg-grades" data-t="g" value="${esc(t.group_grade || "")}" placeholder="등급"><select data-t="type"><option value="ratio" ${t.type !== "count" ? "selected" : ""}>[%]</option><option value="count" ${t.type === "count" ? "selected" : ""}>[ea]</option></select>
+      <input data-t="v" type="number" step="any" min="0" value="${t.value == null ? "" : t.type === "count" ? t.value : +(t.value * 100).toPrecision(6)}" placeholder="상한"><button class="x" title="빼기">×</button></div>`;
+    view(`<div class="grid"><div class="card s7 cfgform"><h3>자주 바꾸는 설정<span class="sp"></span><span class="dim mono" style="font-weight:500">${esc(c.path)}</span></h3>
+        <div class="fgrid">
+          ${fld("data.date_from", "분석 시작일", "date", "")}${fld("data.date_to", "분석 종료일", "date", "비우면 끝까지")}
+          ${fld("work.max_workers", "최대 워커", "number", "CPU 수 이하", 'min="1" max="64"')}${fld("work.memory_budget_gb", "메모리 한도 (GB)", "number", "", 'min="1" step="0.5"')}
+          ${fld("work.supervisor.db_max_concurrent", "DB 동시 조회 상한", "number", "0 = 제한 없음", 'min="0"')}
+        </div>
+        <div class="tgth"><b>등급 목표 상한</b><span class="dim">스윗스팟 ‘기본’ 프리셋에 쓰임</span></div>
+        <datalist id="cfg-grades">${(ov.grades || []).map((g) => `<option value="${esc(g)}">`).join("")}</datalist>
+        <div id="trows">${(f.targets || []).map(tRow).join("")}</div>
+        <button class="lnk" id="tadd">＋ 목표 추가</button>
+        <div class="bar" style="margin:16px 0 0"><button class="btn pri" id="fsave">검증 후 저장</button><span id="fmsg"></span></div>
+        <div class="dim note">폼으로 저장하면 YAML이 다시 쓰여 주석은 남지 않습니다. 저장 전 이전 파일은 .bak 으로 보관됩니다.</div></div>
+      <div class="card s5"><h3>${real ? "" : `<span class="sp"></span>`}${real ? "" : `<button class="btn" id="fx" title="실제 결과가 나오기 전 화면 확인용 샘플 결과를 현재 설정으로 다시 만듭니다">샘플 결과 다시 만들기</button>`}</h3>
+        <div class="dim" style="font-size:12.5px;line-height:1.6">${real ? "실제 결과가 있어 샘플 결과는 쓰이지 않습니다." : "집계 단계(M2+) 전까지 화면은 샘플 결과로 표시됩니다."}</div><span id="msg"></span></div></div>
+      <details class="card adv"><summary><b>고급 · YAML 직접 편집</b><span class="dim">모든 설정</span></summary>
+        <textarea class="cfg" id="cfg" spellcheck="false">${esc(c.text)}</textarea>
+        <div class="bar" style="margin:14px 0 0"><button class="btn pri" id="save">검증 후 저장</button><span id="ymsg"></span></div></details>`);
+    const bindRows = () => $$("#trows .x").forEach((b) => b.onclick = () => b.parentElement.remove());
+    bindRows();
+    $("#tadd").onclick = () => { $("#trows").insertAdjacentHTML("beforeend", tRow({ type: "ratio" })); bindRows(); };
+    const res = (el, r) => { $(el).innerHTML = r.ok ? `<span class="ok-t">저장됨 · check ${r.checks} · tray ${r.units}</span>` : `<span class="bad-t">${esc(r.message)}</span>`; };
+    $("#fsave").onclick = async () => {
+      const values = {};
+      $$(".cfgform [data-k]").forEach((i) => { values[i.dataset.k] = i.value === "" ? null : i.type === "number" ? +i.value : i.value; });
+      values.targets = $$("#trows .trow").map((r) => { const t = r.querySelector("[data-t=type]").value, v = r.querySelector("[data-t=v]").value;
+        return { group_grade: r.querySelector("[data-t=g]").value.trim(), type: t, value: v === "" ? null : t === "ratio" ? +v / 100 : +v }; }).filter((t) => t.group_grade && t.value != null);
+      res("#fmsg", await api.post("/api/config_form", { values }).catch((e) => ({ ok: false, message: e.message })));
     };
-    $("#fx").onclick = async () => { try { await api.post("/api/fixtures"); $("#msg").innerHTML = `<span class="ok-t">갱신됨</span>`; } catch (e) { notify(e.message); } };
+    $("#save").onclick = async () => res("#ymsg", await api.post("/api/config", { text: $("#cfg").value }).catch((e) => ({ ok: false, message: e.message })));
+    const fx = $("#fx"); if (fx) fx.onclick = async () => { try { await api.post("/api/fixtures"); $("#msg").innerHTML = `<span class="ok-t">다시 만들었습니다</span>`; } catch (e) { notify(e.message); } };
   },
 };
 
