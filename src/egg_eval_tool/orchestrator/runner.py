@@ -112,6 +112,12 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
     base_dir = str(job.base_dir)
     fault_after = int(os.environ.get("EGG_EVAL_FAULT_AFTER_UNITS", "0") or 0)
     times, loads, completed_now = [], [], 0
+    from .progress import Progress
+
+    prog = Progress(len(units), done_before, n_workers,
+                    replay_trays=min(int(cfg["analysis"]["replay"].get("sample_trays", 40)), len(units))
+                    if cfg["work"].get("propose_after_aggregate", True) else 0)
+    status["progress"] = prog.snapshot(state="running")
     queue = list(pending)
 
     def handle(result: dict):
@@ -125,12 +131,14 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
             status["units_failed"] += 1
             status.setdefault("errors", []).append({"unit": result["unit_id"], "error": result["error"]})
             status["errors"] = status["errors"][-20:]
+        if result["status"] == "done":
+            prog.add(result.get("seconds"), result.get("load_seconds"))
+        busy = (status.get("governor") or {}).get("busy") or status.get("workers") or n_workers
+        status["progress"] = prog.snapshot(busy=busy, state=store.get_control())
         if times:
             status["avg_unit_seconds"] = sum(times) / len(times)
             status["avg_load_seconds"] = sum(loads) / len(loads)
-            remaining = status["units_total"] - status["units_done"]
-            active = max(int(status.get("workers") or n_workers), 1)
-            status["eta_seconds"] = remaining * status["avg_unit_seconds"] / active
+            status["eta_seconds"] = status["progress"]["eta_seconds"]
         status["last_unit"] = result["unit_id"]
         if completed_now and completed_now % 10 == 0:   # storage budget while trays keep arriving
             b = enforce_budget(job, len(queue))
@@ -165,6 +173,7 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
             store.write_status(status)
             handle(process_unit(cfg, base_dir, u.to_dict(), payload))
 
+    status["progress"] = prog.snapshot(state="finished")
     store.write_manifest({"job_id": job.job_id, "bin_edges_version": version})
     all_done = all(s2_unit_status(store, u.unit_id, version) is Status.DONE for u in units)
     status["current"] = []

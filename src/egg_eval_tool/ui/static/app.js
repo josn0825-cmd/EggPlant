@@ -268,6 +268,61 @@ function critModal(card) {
 
 /* run view: time and log */
 const dur = (sec) => sec == null ? "–" : sec < 90 ? `${fmt(sec, 0)}초` : sec < 5400 ? `${fmt(sec / 60, 0)}분` : `${fmt(sec / 3600, 1)}시간`;
+const clock = (t) => { const d = new Date(t * 1000), n = new Date(), same = d.toDateString() === n.toDateString();
+  const tm = d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  return same ? `오늘 ${tm}` : `${d.getMonth() + 1}/${d.getDate()} ${tm}`; };
+const hm = (sec) => sec == null ? "–" : sec < 60 ? `${fmt(sec, 0)}초` : sec < 3600 ? `${Math.round(sec / 60)}분` :
+  `${Math.floor(sec / 3600)}시간 ${Math.round((sec % 3600) / 60)}분`;
+function progressBlock(s, st) {
+  const P = s.progress, now = Date.now() / 1000;
+  const alive = st.worker_alive, state = s.state || "idle";
+  const done = s.units_done ?? 0, total = s.units_total ?? 0;
+  let head, sub = "";
+  if (!P || !total) { head = state === "completed" ? `소요 ${hm(s.elapsed_seconds)}` : "시작 전"; }
+  else if (state === "completed" || P.state === "finished") {
+    head = `소요 ${hm(s.elapsed_seconds)}`;
+    sub = P.rate_overall_per_min ? `평균 ${fmt(P.rate_overall_per_min, 1)} tray/분` : "";
+  } else {
+    const left = P.finish_at ? Math.max(P.finish_at - now, 0) : P.eta_seconds;
+    const paused = state === "paused" || P.state === "pause";
+    head = left == null ? "남은 시간 계산 중" : `남은 시간 약 ${hm(left)}`;
+    sub = paused ? "일시정지 중 · 재개하면 다시 계산" : P.finish_at ? `S2 완료 예정 ${clock(now + left)}` : "";
+    if (!alive && !paused) sub = "실행 중이 아님";
+  }
+  const post = P && P.post_eta_seconds && P.state !== "finished" ? `<span class="term"${tip("S2 다음 집계 · 기준 제안(표본 tray 재조회) · 검증 · 내보내기의 대략적인 시간")}>이후 집계·제안 약 ${hm(P.post_eta_seconds)}</span>` : "";
+  const busy = s.governor ? s.governor.busy : P ? P.busy : s.workers;
+  const tgt = s.governor ? s.governor.target : s.workers;
+  const rate = P && (P.rate_recent_per_min || P.rate_overall_per_min);
+  const stat = (k, v, t) => `<div class="stat"><div class="k">${t ? term(k, t) : k}</div><div class="v">${v}</div></div>`;
+  return `<div class="ph"><div><div class="pt">${head}</div><div class="ps dim">${sub}${sub && post ? " · " : ""}${post}</div></div>
+      <div class="pc mono"><b>${done.toLocaleString()}</b> / ${total.toLocaleString()} tray</div></div>
+    ${progressChart(P, total, now)}
+    <div class="kv kv5">
+      ${stat("처리 속도", rate ? `${fmt(rate, rate < 10 ? 1 : 0)}<small> tray/분</small>` : "–", "처리 속도")}
+      ${stat("워커", busy != null ? `${busy}<small class="dim"> / ${tgt ?? "–"}</small>` : "–", "워커")}
+      ${stat("tray당 조회", P && P.per_tray_load_s != null ? `${fmt(P.per_tray_load_s, 1)}<small>초</small>` : "–", "tray당 조회")}
+      ${stat("tray당 계산", P && P.per_tray_compute_s != null ? `${fmt(P.per_tray_compute_s, 1)}<small>초</small>` : "–")}
+      ${stat("경과", P ? hm(((P.state === "finished" ? P.updated : now) - P.started)) : "–")}
+    </div>`;
+}
+function progressChart(P, total, now) {
+  if (!P || !P.history || !total) return "";
+  const H = P.history, t0 = H[0][0], live = P.state !== "finished";
+  const tNow = live ? now : P.updated, tEnd = Math.max(live && P.finish_at ? P.finish_at : tNow, tNow, t0 + 60);
+  const W = 600, h = 96, X = (t) => ((t - t0) / (tEnd - t0)) * W, Y = (d) => h - 4 - (d / total) * (h - 10);
+  const pts = H.map(([t, d]) => [X(t), Y(d)]).concat([[X(tNow), Y(P.done)]]);
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("");
+  const area = `${line}L${X(tNow).toFixed(1)},${h}L0,${h}Z`;
+  const proj = live && P.finish_at ? `<path d="M${X(tNow).toFixed(1)},${Y(P.done).toFixed(1)}L${X(P.finish_at).toFixed(1)},${Y(total).toFixed(1)}" stroke="${C.teal}" stroke-width="2" stroke-dasharray="5 5" fill="none" vector-effect="non-scaling-stroke"/>` : "";
+  const rate = H.filter((x) => x[2] > 0), rmax = Math.max(...rate.map((x) => x[2]), 1e-9);
+  const rl = rate.length > 1 ? `<path d="${rate.map((x, i) => `${i ? "L" : "M"}${X(x[0]).toFixed(1)},${(h - 4 - (x[2] / rmax) * (h * 0.38)).toFixed(1)}`).join("")}" stroke="${C.amber}" stroke-width="1.5" fill="none" opacity=".8" vector-effect="non-scaling-stroke"/>` : "";
+  return `<div class="pchart"><div class="pplot"><svg viewBox="0 0 ${W} ${h}" preserveAspectRatio="none">
+      <line x1="0" x2="${W}" y1="${Y(total)}" y2="${Y(total)}" stroke="${C.empty}" stroke-dasharray="2 4" vector-effect="non-scaling-stroke"/>
+      <path d="${area}" fill="${C.teal}" opacity=".12"/>${rl}
+      <path d="${line}" stroke="${C.teal}" stroke-width="2.5" fill="none" vector-effect="non-scaling-stroke"/>${proj}</svg>
+    <div class="pdot" style="left:${(X(tNow) / W * 100).toFixed(2)}%;top:${(Y(P.done) / h * 100).toFixed(2)}%"></div></div>
+    <div class="paxis dim"><span>${clock(t0)} 시작</span>${rl ? `<span class="pleg"><i style="background:${C.teal}"></i>완료 누적 <i style="background:${C.amber}"></i>처리 속도</span>` : ""}<span>${live && P.finish_at ? "완료 예정 " + clock(P.finish_at) : clock(tEnd)}</span></div></div>`;
+}
 function etaStat(s, st) {
   const state = st.worker_alive ? (s.state || "running") : (s.state || "idle");
   let k = "남은 시간", v = "–";
@@ -435,10 +490,7 @@ const V = {
               <button class="btn" data-cmd="resume">재개</button>
               <button class="btn" data-cmd="stop" ${st.worker_alive ? "" : "disabled"}>중지</button>
             </div>
-            <div class="kv">
-              <div class="stat"><div class="k">${term("워커")}</div><div class="v">${s.governor ? `${s.governor.busy}<small class="dim"> / ${s.governor.target}</small>` : s.workers ?? "–"}</div></div>
-              <div class="stat"><div class="k">tray당</div><div class="v">${s.avg_unit_seconds ? fmt(s.avg_unit_seconds, 1) + "s" : "–"}</div></div>
-              ${etaStat(s, st)}
+            ${progressBlock(s, st)}
             </div></div></div></div>`);
       $("#run-rest").innerHTML = (`<div class="grid"><div class="card s12"><h3>단계<span class="sp"></span>
             ${s.units_done ? `<button class="btn sm" id="reagg" ${st.post_running || st.worker_alive ? "disabled" : ""} title="쌓인 tray 통계로 S3~S8을 다시 돌립니다. 재판정 캐시가 없을 때만 표본 tray를 다시 조회합니다">${st.post_running ? "집계 중…" : "다시 집계"}</button>` : ""}

@@ -166,7 +166,12 @@
       return new Response(u.buffer, { headers: { "Content-Type": "application/octet-stream" } });
     }
     if (method === "GET") {
-      if (path === "/api/status") return json(D.status);
+      if (path === "/api/status") {   // demo: keep the frozen running snapshot "now"
+        const st = JSON.parse(JSON.stringify(D.status)), P = st.status && st.status.progress;
+        if (P) { const d = Date.now() / 1000 - P.updated; ["started", "updated", "finish_at"].forEach((k) => { if (P[k]) P[k] += d; });
+          P.history.forEach((h) => { h[0] += d; }); }
+        return json(st);
+      }
       if (path === "/api/storage") return json(D.storage);
       if (path === "/api/replay_candidates") return json({ available: false, candidates: [] });   // demo: no replay cache
       if (path === "/api/config") return json(D.config);

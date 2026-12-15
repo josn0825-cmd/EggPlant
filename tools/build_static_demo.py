@@ -71,7 +71,7 @@ def collect(profile: str) -> dict:
             pairs.add((r["group_grade"], r["check_code"]))
         details = {f"{g}|{c}": app.detail(g, c) for g, c in sorted(pairs)}
         status = app.status()
-        status["worker_alive"] = False
+        status["worker_alive"] = True   # demo: frozen "running" snapshot (controls answer with the demo notice)
         status["status"].update(_demo_workers(time.time()))  # illustrative live-pool snapshot (demo only)
         storage = app.storage()
         storage["disk_free"] = 200e9
@@ -97,7 +97,21 @@ def _demo_workers(now: float) -> dict:
           (-420, "worker_exit", "W6 종료 (exit -9) · 2초 후 재시작"), (-420, "unit_retry", "tray_0398 대기열로 (시도 1 중단)"),
           (-180, "mem_shrink", "메모리 91% · 목표 7"), (-120, "mem_shrink", "메모리 90% · 목표 6"),
           (-14, "worker_exit", "W6 종료 (exit -9) · 4초 후 재시작")]
-    return {"workers": 6, "workers_live": live, "governor": {
+    # running S2 snapshot: 412 / 1000 trays, about 2.9 trays a minute over the last hours
+    import math
+    started, done, hist = now - 2.4 * 3600, 0, []
+    for k in range(0, 49):
+        t = started + k * 180
+        r = 2.9 + 0.5 * math.sin(k / 6) - (0.6 if 30 <= k < 34 else 0)
+        hist.append([round(t, 1), int(done), round(r if k else 0, 3), 6 if k < 30 else 5])
+        done += r * 3 * (412 / 422)
+    rate = 2.9
+    progress = {"total": 1000, "done": 412, "done_at_start": 0, "started": started, "rate_recent_per_min": rate,
+                "rate_overall_per_min": 412 / (2.4 * 60), "per_tray_load_s": 41.6, "per_tray_compute_s": 4.8,
+                "per_tray_s": 46.4, "busy": 5, "eta_seconds": 588 / rate * 60, "finish_at": now + 588 / rate * 60,
+                "post_eta_seconds": 40 * 41.6 / 5 + 30, "state": "run", "updated": now, "history": hist}
+    return {"workers": 6, "workers_live": live, "progress": progress, "state": "running", "units_done": 412,
+            "units_total": 1000, "phase": "S2_unit_association", "governor": {
         "target": 6, "max": 8, "cpu": 8, "busy": 5, "mem_total_gb": 31.7, "mem_avail_gb": 4.4, "mem_used": 0.861,
         "est_unit_gb": 1.91, "admission": "mem_pause", "queue": 588, "db_limit": 4, "db_in_use": 1,
         "thresholds": {"mem_pause": 0.85, "mem_shrink": 0.9, "mem_kill": 0.95, "mem_resume": 0.75},
