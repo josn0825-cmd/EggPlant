@@ -171,6 +171,7 @@
       if (path.startsWith("/api/table/")) return table(path.split("/").pop(), q);
       if (path === "/api/evidence_keys") return json(D.evidence_keys);
       if (path === "/api/target_sets" && method === "GET") return json({ sets: loadSets() });
+      if (path === "/api/criteria" && method === "GET") return json(critStatus());
       if (path === "/api/evidence_items") {
         const keys = (q.get("keys") || "").split(",").filter(Boolean);
         return json({ source: D.evidence_keys.source, items: keys.map((k) => ({ key: k, ...(D.details[k] || { meta: null, dist: null, trend: [] }) })) });
@@ -182,7 +183,22 @@
         return json({ source: D.tables.meta_assoc.source, meta: m || null, dist: null, trend: [] });
       }
     } else {
+      if (path === "/api/aggregate" || path === "/api/export_excel") return json({ ok: false, message: DEMO_MSG });
       if (path === "/api/sweetspot") return search(body);
+      if (path === "/api/criteria/parse") {
+        if (body.excel_b64) return json({ envs: [], error: "데모에서는 엑셀 불러오기를 읽지 않습니다 · 로컬 도구에서 동작합니다. ‘표 붙여넣기’로 확인해 보세요" });
+        return json({ envs: parseEnvs(body).map(({ _rows, ...e }) => e) });
+      }
+      if (path === "/api/criteria/save") {
+        if (body.excel_b64) return json({ ok: false, message: "데모에서는 엑셀 저장을 지원하지 않습니다" });
+        const envs = parseEnvs(body), bad = envs.flatMap((e) => e.errors.map((m) => `${e.name}: ${m}`));
+        if (bad.length) return json({ ok: false, message: bad.slice(0, 6).join(" / ") });
+        const now = Math.floor(Date.now() / 1000);
+        CR.envs = envs.filter((e) => e.rows).map(({ _rows, preview, errors, warnings, ...e }) => ({ ...e, source: "paste", saved_at: now, path: `criteria/${e.id.toLowerCase()}.csv` }));
+        if (!CR.envs.length) return json({ ok: false, message: "저장할 기준이 없습니다" });
+        return json({ ok: true, ...critStatus() });
+      }
+      if (path === "/api/criteria/clear") { CR.envs = []; return json({ ok: true, ...critStatus() }); }
       if (path === "/api/target_sets") {
         const name = String(body.name || "").trim().slice(0, 60);
         if (!name) return json({ error: "이름이 필요합니다" }, 400);
@@ -197,5 +213,42 @@
     return json({ error: "not found" }, 404);
   };
 
-  window.DEMO_MODE = DEMO_MSG;  // the header source chip says "demo"
+  window.DEMO_MODE = DEMO_MSG;
+
+  /* demo: environment criteria tables live in memory (same rules as the server parser) */
+  const CR = { envs: [] };
+  const ALI = { grade: ["grade", "gradecode", "등급", "그레이드", "판정등급"], item: ["item", "check", "checkcode", "아이템", "항목", "평가항목", "테스트", "test"],
+    lower: ["lower", "lsl", "low", "min", "하한", "하한값", "최소"], upper: ["upper", "usl", "high", "max", "상한", "상한값", "최대"], unit: ["unit", "단위"] };
+  const aliasOf = (c) => { const k = String(c || "").trim().replace(/[\s_]/g, "").toLowerCase(); return Object.keys(ALI).find((a) => ALI[a].includes(k)); };
+  const num = (v) => { const t = String(v ?? "").trim().replace(/,/g, ""); if (["", "-", "–", "nan", "None"].includes(t)) return null; const x = Number(t); if (Number.isNaN(x)) throw new Error("nan"); return x; };
+  function parseText(text) {
+    const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n").filter((l) => l.trim());
+    if (!lines.length) return { rows: [], errors: ["표가 비어 있습니다"], warnings: [] };
+    const sep = lines[0].includes("\t") ? "\t" : lines[0].includes(",") ? "," : /\s+/;
+    const cells = lines.map((l) => l.split(sep));
+    let hm = {}; cells[0].forEach((c, i) => { const k = aliasOf(c); if (k && !(k in hm)) hm[k] = i; });
+    let start = 1; const errors = [], warnings = [];
+    if (!("grade" in hm && "item" in hm)) { hm = { grade: 0, item: 1, lower: 2, upper: 3, unit: 4 }; start = 0; warnings.push("머리글이 없어 열 순서를 등급 · 아이템 · 하한 · 상한 · 단위로 읽었습니다"); }
+    const rows = [], seen = {};
+    cells.slice(start).forEach((r, j) => {
+      const n = j + start + 1, get = (k) => (k in hm ? (r[hm[k]] ?? "").trim() : "");
+      const g = get("grade"), it = get("item"); if (!g && !it) return;
+      if (it) seen[it] = (seen[it] || 0) + 1;
+      let lo, hi; try { lo = num(get("lower")); hi = num(get("upper")); } catch (e) { errors.push(`${n}행: 하한/상한이 숫자가 아닙니다`); return; }
+      if (!g || !it) return errors.push(`${n}행: 등급과 아이템이 모두 필요합니다`);
+      if (lo == null && hi == null) return errors.push(`${n}행 ${it}: 하한과 상한이 모두 비어 있습니다`);
+      if (lo != null && hi != null && lo > hi) return errors.push(`${n}행 ${it}: 하한(${lo})이 상한(${hi})보다 큽니다`);
+      rows.push({ grade: g, item: it, lower: lo, upper: hi, unit: get("unit") || null });
+    });
+    const dup = Object.keys(seen).filter((k) => seen[k] > 1);
+    if (dup.length) errors.push(`같은 환경에 같은 아이템이 두 번 이상 있습니다: ${dup.slice(0, 8).join(", ")}`);
+    return { rows, errors, warnings };
+  }
+  const parseEnvs = (body) => (body.envs || []).slice(0, 2).map((e, i, all) => {
+    const p = String(e.text || "").trim() ? parseText(e.text) : { rows: [], errors: i === 0 && all[1] && String(all[1].text || "").trim() ? ["환경1 표가 비어 있습니다 (환경2만 넣을 수 없습니다)"] : [], warnings: [] };
+    return { id: `E${i + 1}`, name: (e.name || `환경${i + 1}`).trim(), errors: p.errors, warnings: p.warnings, rows: p.rows.length,
+      grades: new Set(p.rows.map((r) => r.grade)).size, items: new Set(p.rows.map((r) => r.item)).size, preview: p.rows.slice(0, 8), _rows: p.rows }; });
+  const critStatus = () => ({ envs: CR.envs, good_grade: D.overview.good_grade,
+    merged: CR.envs.length ? { ok: true, gate: CR.envs.reduce((a, e) => a + e.rows, 0), checks: (D.criteria && D.criteria.merged.checks) || 0 } : (D.criteria ? D.criteria.merged : { ok: true, gate: 0, checks: 0 }) });
+  window.__critDemo = { parseEnvs, critStatus, CR };  // the header source chip says "demo"
 })();

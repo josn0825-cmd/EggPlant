@@ -63,6 +63,23 @@ def _cmd_ui(a) -> int:
     return 0
 
 
+def _cmd_aggregate(a) -> int:
+    from .config import load_job
+    from .pipeline.aggregate import run_aggregate
+
+    info = run_aggregate(load_job(a.config))
+    print(json.dumps({k: v for k, v in info.items() if k != "method"}, ensure_ascii=False, default=str, indent=1))
+    return 0
+
+
+def _cmd_excel(a) -> int:
+    from .config import load_job
+    from .export.excel import export_excel
+
+    print(export_excel(load_job(a.config), a.out))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="egg_eval_tool", description="evaluation check ranking skeleton")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -95,6 +112,15 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--config", required=True)
     f.add_argument("--out", default=None, help="default: <output.dir>/fixtures")
     f.set_defaults(func=_cmd_fixtures)
+
+    g = sub.add_parser("aggregate", help="run S3-S6 on committed tray statistics (no data access)")
+    g.add_argument("--config", required=True)
+    g.set_defaults(func=_cmd_aggregate)
+
+    x = sub.add_parser("export-excel", help="write the Excel report from aggregated results")
+    x.add_argument("--config", required=True)
+    x.add_argument("--out", default=None)
+    x.set_defaults(func=_cmd_excel)
 
     a = p.parse_args(argv)
     return a.func(a)

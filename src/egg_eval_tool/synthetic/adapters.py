@@ -28,8 +28,17 @@ class SyntheticSource:
         import pyarrow.parquet as pq
 
         available = set(pq.read_schema(path).names)
-        cols = [c for c in RESERVED_COLUMNS if c in available] + [c for c in check_codes if c in available]
+        alias = {}
+        for c in check_codes:  # environment codes (item@E1) read the item's column in synthetic data
+            if c not in available and "@" in c and c.rsplit("@", 1)[0] in available:
+                alias[c] = c.rsplit("@", 1)[0]
+        items = [c for c in check_codes if c in available]
+        need = list(dict.fromkeys(items + list(alias.values())))
+        cols = [c for c in RESERVED_COLUMNS if c in available] + need
         frame = pd.read_parquet(path, columns=cols)
+        for code, src in alias.items():
+            frame[code] = frame[src]
+        frame = frame[[c for c in RESERVED_COLUMNS if c in frame.columns] + items + list(alias)]
         for c in ("tray_id", "egg_id", "grade_code", "equipment_id", "position_ring", "position_sector",
                   "position_edge", "farm_id", "stage_code"):
             if c in frame.columns:

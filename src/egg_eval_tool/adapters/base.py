@@ -58,6 +58,8 @@ class CheckMeta:
     lower: float | None = None
     upper: float | None = None
     unit: str | None = None
+    env: str | None = None    # evaluation environment id when the check comes from an environment table
+    item: str | None = None   # source item code (check_code without the environment suffix)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

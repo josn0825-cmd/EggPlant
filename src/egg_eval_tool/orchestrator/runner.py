@@ -144,6 +144,19 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
     status["current"] = []
     status["state"] = "completed" if all_done else ("stopped" if store.get_control() == "stop" else "partial")
     status["phase"] = "S2_done" if all_done else S2
+    if all_done and cfg["work"].get("aggregate_after_s2", True):
+        # S3-S6 on the committed statistics (no data-source access)
+        from ..pipeline.aggregate import S3, run_aggregate
+
+        status.update(phase=S3)
+        store.write_status(status)
+        try:
+            info = run_aggregate(job)
+            status["phase"] = "S3_done"
+            status["aggregate"] = {k: info[k] for k in ("seconds", "units", "pairs", "scored", "paths")}
+        except Exception as exc:  # noqa: BLE001 - S2 results stay valid; aggregation can be rerun alone
+            store.log("stage_failed", stage=S3, error=f"{type(exc).__name__}: {exc}")
+            status["aggregate"] = {"error": f"{type(exc).__name__}: {exc}"}
     status["finished"] = time.time()
     status["elapsed_seconds"] = status["finished"] - started
     store.write_status(status)
