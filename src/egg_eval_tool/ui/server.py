@@ -207,14 +207,21 @@ class App:
             import base64
 
             sheets = ec.read_excel_sheets(base64.b64decode(body["excel_b64"]))
-            parsed = [(name, res) for name, res in sheets]
+            parsed = []
+            for name, res in sheets:  # import gate: both sheets carry the criteria columns
+                bad = ec.check_columns(res)
+                if bad:
+                    res = {**res, "table": None, "errors": [f"시트 ‘{name}’: {bad}"]}
+                elif res["table"] is None or not len(res["table"]):
+                    res = {**res, "errors": [f"시트 ‘{name}’: 읽을 수 있는 기준 행이 없습니다"]}
+                parsed.append((name, res))
             if len(parsed) < 2:
-                parsed.append(("환경2", {"table": None, "errors": ["엑셀에 두 번째 시트가 없습니다"], "warnings": []}))
+                parsed.append(("환경2", {"table": None, "errors": ["엑셀에 두 번째 시트가 없습니다 (시트 2개 = 환경1 · 환경2)"], "warnings": []}))
         else:
             parsed = [((e.get("name") or f"환경{i + 1}").strip(), ec.parse_text(e.get("text", "")))
                       for i, e in enumerate((body.get("envs") or [])[:2])]
         # an empty paste box means "this environment is not used" (not an error); env 2 needs env 1
-        parsed = [(n, ({"table": None, "errors": [], "warnings": []} if r["table"] is not None and not len(r["table"])
+        parsed = [(n, ({"table": None, "errors": [], "warnings": []} if not body.get("excel_b64") and r["table"] is not None and not len(r["table"])
                        and r["errors"] == ["표가 비어 있습니다"] else r)) for n, r in parsed]
         if len(parsed) == 2 and parsed[0][1]["table"] is None and not parsed[0][1]["errors"] \
                 and parsed[1][1]["table"] is not None and len(parsed[1][1]["table"]):
@@ -226,6 +233,7 @@ class App:
             df = res["table"]
             empty = df is None or not len(df)
             out.append({"id": f"E{i + 1}", "name": name, "errors": res["errors"], "warnings": res["warnings"],
+                        "skipped": len(res.get("skipped") or []), "skipped_rows": (res.get("skipped") or [])[:20],
                         **(ec.summary(df) if not empty else {"rows": 0, "grades": 0, "items": 0}),
                         "preview": [] if empty else [{k: (None if isinstance(v, float) and v != v else v) for k, v in r.items()}
                                                      for r in df.head(8).drop(columns=["row"]).astype(object).to_dict("records")],
@@ -293,7 +301,9 @@ class App:
         res = self.save_config(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
         if not res.get("ok"):
             return res
-        return {"ok": True, **self.criteria_status()}
+        return {"ok": True, **self.criteria_status(),
+                "imported": [{"name": e["name"], "rows": e["rows"], "skipped": e.get("skipped", 0),
+                              "skipped_rows": e.get("skipped_rows", [])} for e in envs]}
 
     def criteria_clear(self) -> dict:
         raw = yaml.safe_load(self.config_text()) or {}
