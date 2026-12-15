@@ -68,13 +68,18 @@ def replay_unit_frame(frame: pd.DataFrame, gates: list[CheckMeta], candidates: l
     replayed = grades[np.where(ff[:, 0] == NONE, len(gates), ff[:, 0])]
     label = replayed if label_mode == "first_fail" else frame["grade_code"].astype(str).to_numpy()
     egg = pd.factorize(frame["egg_id"].astype(str))[0].astype(np.int32)
-    out = pd.DataFrame({"egg": egg, "label": pd.Categorical(label), "fixed": label != replayed,
+    out = pd.DataFrame({"key": element_keys(frame), "egg": egg, "label": pd.Categorical(label), "fixed": label != replayed,
                         "stopped": stopped})
     cols = {f"ff{i + 1}": ff[:, i] for i in range(K_FAIL)}
     for c in candidates:
         cols[f"v:{c}"] = (frame[c].to_numpy(np.float32, na_value=np.nan) if c in frame.columns
                           else np.full(len(frame), np.nan, dtype=np.float32))
     return pd.concat([out, pd.DataFrame(cols, index=out.index)], axis=1)
+
+
+def element_keys(frame: pd.DataFrame) -> np.ndarray:
+    """Stable 64-bit key per element (used to add columns to cached trays later)."""
+    return pd.util.hash_pandas_object(frame[["egg_id", "element_id"]].astype(str), index=False).to_numpy(np.uint64).view(np.int64)
 
 
 def cache_signature(gates: list[CheckMeta], candidates: list[str], units: list[str], good: str,

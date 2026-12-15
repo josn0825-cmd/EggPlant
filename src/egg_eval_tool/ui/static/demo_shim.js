@@ -207,6 +207,10 @@
         return json({ ok: true, ...critStatus() });
       }
       if (path === "/api/criteria/clear") { CR.envs = []; return json({ ok: true, ...critStatus() }); }
+      if (path === "/api/proposal_targets") {   // demo: kept in memory for this page
+        D.overview.targets = (body.targets || []).filter((t) => t.group_grade && t.value !== "" && t.value != null);
+        return json({ ok: true, targets: D.overview.targets, demo: true });
+      }
       if (path === "/api/target_sets") {
         const name = String(body.name || "").trim().slice(0, 60);
         if (!name) return json({ error: "이름이 필요합니다" }, 400);
