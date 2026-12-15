@@ -94,7 +94,8 @@ def test_ui_api_smoke_and_evidence_has_no_element_values(ran):
         assert st["status"]["state"] == "completed"
         for name in ("meta_assoc", "case_table", "importance", "first_fail_share", "criteria_proposal", "validation"):
             j = _get(f"{base}/api/table/{name}?limit=5")
-            assert j["source"] == "fixture" and set(SCHEMAS[name]) <= set(j["columns"])
+            real = name in ("meta_assoc", "case_table", "importance", "first_fail_share")   # computed by S3-S6 (M2)
+            assert j["source"] == ("result" if real else "fixture") and set(SCHEMAS[name]) <= set(j["columns"])
         det = _get(f"{base}/api/detail?grade={truth['signal']['grade']}&check={truth['signal']['check']}")
         assert det["dist"]["counts"] and det["trend"]
         ss = _post(base + "/api/sweetspot", {"scenario_id": "S3_two_checks",

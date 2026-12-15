@@ -123,18 +123,47 @@ EGG_EVAL_FORBIDDEN_TOKENS=/path/to/tokens.txt python -m pytest -q tests/test_for
 
 포함된 검증: adapter 동적 로드·계약 위반, 카탈로그 csv/xlsx, 라벨 정책, 상태 저장(원자성·checksum·잠금), 통계 정확성(원자료·전수 AUC와 비교), 조기중단 도달 마스크, E2E 신호 복원(심어 둔 CASE3·양방향 신호), 재실행 시 건너뜀, 손상 tray만 재계산, 강제 종료 후 재개(중복·누락 없음), 커밋 직전 종료, 일시정지/중지/재개, config만으로 adapter 교체, fixture 스키마, 스윗스팟 탐색(달성 가능/충돌), UI API·근거 패키지.
 
-## 9. 다음 단계 (spec §17)
+## 9. 집계 (M2: S3~S6)
+
+S2가 모든 tray를 커밋하면 이어서 집계가 자동으로 돌고(`work.aggregate_after_s2`), 결과는 `<output.dir>/results/`에 같은 스키마로 쓰입니다. 화면은 표마다 실제 결과가 있으면 그것을, 없으면 샘플 결과를 보여 줍니다. 데이터 소스에는 접속하지 않습니다.
+
+```bash
+python -m egg_eval_tool aggregate --config job.yaml      # 쌓인 tray 통계로 S3~S6만 다시
+python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서
+```
+실행 화면의 "다시 집계", "엑셀 보고서" 버튼도 같은 일을 합니다.
+
+| 단계 | 방법 |
+|---|---|
+| 경로(§5.10) | 등급 표본 ≥ `rare_grade.min_n_unit`인 tray가 `min_units_meta`개 이상이면 meta, 아니면 합산 표본 ≥ `min_n_total`이면 pooled, 그 외 insufficient(점수 없음) |
+| meta | tray별 효과 δ = 2·AUC − 1(egg 군집 보정 SE)에 랜덤효과 메타: τ² REML(Fisher scoring, DL 초기값), 신뢰구간 HKSJ(t 분포, 계수 ≥ 1로 절단) |
+| pooled | 전 기간 합산 히스토그램으로 AUC 1회, SE = Hanley–McNeil × √(평균 설계효과) × √(1 + 1/출현 tray 수) |
+| 축소 | 전체 (등급, 항목) 효과에 ash(0 중심 정규 혼합 + 0 점질량, EM, 영 쪽 가중 사전) → 사후평균 θ̃, lfsr |
+| 안정성 π | 기간을 시간 블록으로 나눠(기본 10, 블록당 tray ≥ `stability_min_units_per_block`가 되도록 자동 축소) 블록마다 메타·축소 → 부호가 같고 lfsr < 기준인 블록 비율(분모 = 데이터가 있는 블록 수, 최소 3) |
+| score A | \|θ̃\| × π, lfsr < `score.lfsr_max` 그리고 π ≥ `score.pi_min`. 도달률 < 0.5인 쌍은 비례 강등(§5.11) |
+| score C | 마지널 구간 비율의 정상군 대비 로그 상승배수를 축소(ash)한 값 × π, 같은 자격 조건 |
+| CASE(§5.13) | 유의 쌍을 판정항목 여부로 case1/2/3, 판정항목인데 유의하지 않으면 case1_weak, 등급 간 방향이 반대면 표시 |
+| 중요도 | volume = Σ_g w_g·score A(w_g = 불합격 원소 중 등급 g 점유율), critical = max_g score A |
+| 판정 기여율 | 등급별 최초 불합격 판정항목 비율 + 주별 비율 추세 기울기 |
+
+주 단위 병합(§5.9): 한 주(ISO week)의 tray가 모두 커밋되면 `unit_stats`를 `.state/stats_weekly/<yyyy-Www>.parquet`로 합산하고 tray 폴더의 통계 파일을 지웁니다(tray는 DONE 그대로, 체크섬 갱신). 중간에 끊겨도 다시 돌리면 이어서 합니다. 재조회 없이 집계를 몇 번이든 다시 돌릴 수 있습니다.
+
+규모: 등급 × 항목 8만 쌍 × tray 250개(2천만 행) 집계가 약 20초, 메모리 약 2GB 증가(2코어 기준). tray 수에 거의 비례합니다.
+
+엑셀 시트: README · 등급요약 · CASE1 · CASE2 · CASE3 · 양방향/반대연관 · CASE1_약함 · 판정기여율 · 전체 점수. 기준 제안 · 리스크 · 등급간영향 · 스윗스팟은 M3 이후 추가됩니다.
+
+## 10. 다음 단계 (spec §17)
 
 | 단계 | 내용 |
 |---|---|
-| M2 | S3 메타분석(REML + HKSJ), 적응형 축소(lfsr), 시기 안정성 π, S4~S6, 주 단위 병합, Excel |
-| M3 | S7 재판정 캐시, 연쇄 재판정, `grade_impact`/`sweet_spot` 실계산 |
-| M4 | S8 검증, AI-bundle, 보존 정책·용량 상한, 증분 모드 |
+| M3 | S7 재판정 캐시, 연쇄 재판정, `grade_impact`/`sweet_spot`/기준 제안 실계산, 중복 군집 |
+| M4 | S8 검증, AI-bundle, 보존 정책·용량 상한, 증분 모드, 결과 스냅샷 |
 
-## 10. 알려진 제한 (M1)
+## 11. 알려진 제한 (M2)
 
-- `unit_stats`는 아직 tray별 파일입니다. check 수가 많으면 tray당 수 MB가 쌓이므로, 주 단위 병합(M2)과 보존 정책(M4) 전까지는 저장 목표(3GB)를 넘을 수 있습니다.
-- fixture 집계는 UI 개발용 간이 방식(고정효과 합산 + 정규 축소)이며 M2 방법이 아닙니다.
+- 기준 제안 · 검증 · 등급간영향 · 스윗스팟 화면은 아직 샘플 결과입니다(M3/M4).
+- `data_margin_edge`(데이터 기반 마지널 경계)는 비워 둡니다.
+- `unit_assoc`는 tray별 파일로 남습니다(주 단위 파티션·보존 정책은 M4).
 - 화면은 밝은 테마만 지원합니다.
 
 ## 워커 운영 (S2)

@@ -29,7 +29,7 @@ from ..config import build_job, load_config_dict, load_job
 from ..export.evidence import export_evidence
 from ..export.results import RESULT_TABLES, ResultSource
 from ..methods.sweetspot import search
-from ..state.store import FileStateStore
+from ..state.store import read_json, FileStateStore
 
 STATIC = Path(__file__).parent / "static"
 mimetypes.add_type("font/woff2", ".woff2")
@@ -134,6 +134,7 @@ class App:
         st = self.store.read_status()
         return {"status": st, "control": self.store.get_control(), "worker_alive": self.running(),
                 "auto_resumes": len(self.restarts),
+                "results": read_json(self.job.out_dir / "results" / "results_info.json", None),
                 "log": self.store.tail_log(300), "version": __version__, "job_id": self.job.job_id,
                 "fixture": self.src.fixture_info(), "s2_units": len(self.src.s2_units()),
                 "s1": {k: v for k, v in (self.store.read_global("s1_profile") or {}).items()
@@ -175,6 +176,28 @@ class App:
         self.config_path.write_text(text, encoding="utf-8")
         self.reload()
         return {"ok": True, "checks": n, "units": units, "backup": backup.name}
+
+    def aggregate(self) -> dict:
+        """Rerun S3-S6 on committed statistics (in this process; seconds to minutes)."""
+        from ..pipeline.aggregate import run_aggregate
+
+        if self.running():
+            return {"ok": False, "message": "실행 중에는 집계를 다시 돌릴 수 없습니다"}
+        try:
+            info = run_aggregate(self.job)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
+        self.src = ResultSource(self.job)
+        return {"ok": True, **{k: info[k] for k in ("seconds", "units", "pairs", "scored", "paths")}}
+
+    def export_excel(self) -> dict:
+        from ..export.excel import export_excel
+
+        try:
+            p = export_excel(self.job)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
+        return {"ok": True, "path": str(p), "name": p.name}
 
     # ---- form view of the most-changed settings (YAML stays the source of truth) ----
     FORM_KEYS = [("data", "date_from"), ("data", "date_to"), ("work", "max_workers"), ("work", "memory_budget_gb"),
@@ -391,6 +414,20 @@ def make_handler(app: App):
             try:
                 if u.path in ("/", "/index.html"):
                     return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
+                if u.path.startswith("/download/"):
+                    name = u.path[len("/download/"):]
+                    p = (app.job.out_dir / name).resolve()
+                    if p.parent != app.job.out_dir.resolve() or not p.name.startswith("report_") or p.suffix != ".xlsx" \
+                            or not p.exists():
+                        return self._json({"error": "not found"}, 404)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                    self.send_header("Content-Disposition", f'attachment; filename="{p.name}"')
+                    data = p.read_bytes()
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return None
                 if u.path.startswith("/static/"):
                     p = (STATIC / u.path[len("/static/"):]).resolve()
                     if STATIC.resolve() not in p.parents or not p.exists():
@@ -438,6 +475,10 @@ def make_handler(app: App):
                     return self._json(app.save_config(body.get("text", "")))
                 if u.path == "/api/target_sets":
                     return self._json(app.save_target_set(self._body()))
+                if u.path == "/api/aggregate":
+                    return self._json(app.aggregate())
+                if u.path == "/api/export_excel":
+                    return self._json(app.export_excel())
                 if u.path == "/api/sweetspot":
                     return self._json(app.sweetspot(body))
                 if u.path == "/api/evidence":

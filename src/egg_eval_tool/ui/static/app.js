@@ -32,7 +32,8 @@ function setSource(s) {
   const fin = STATUS && STATUS.status && STATUS.status.finished;
   const when = fin ? new Date(fin * 1000).toLocaleDateString("ko-KR", { month: "short", day: "numeric" }) : "";
   $("#src").innerHTML = !s ? (demo ? `<span class="tag demo" title="${esc(demo)}">데모</span>` : "")
-    : s === "result" ? `<span class="tag real" title="실제 데이터로 계산한 결과">실제 결과${when ? " · " + when : ""}</span>`
+    : s === "result" ? (demo ? `<span class="tag demo" title="합성 데이터로 실제 집계(S3~S6)까지 돌린 결과<br>${esc(demo)}">데모 · 집계 결과</span>`
+      : `<span class="tag real" title="실제 데이터로 계산한 결과">실제 결과${when ? " · " + when : ""}</span>`)
     : `<span class="tag fx" title="집계 단계(M2+) 전이라 미리 만든 샘플 결과를 보여 줍니다${demo ? "<br>" + esc(demo) : ""}">${demo ? "데모 · " : ""}샘플 결과</span>`;
 }
 function view(html) { $("#view").innerHTML = html; }
@@ -105,7 +106,7 @@ async function refreshHeader() {
     p.className = "pill " + s + (["completed", "idle"].includes(s) && !STATUS.worker_alive ? " hide" : "");
     p.lastElementChild.textContent = (STATE[s] || s) + (st.units_total ? ` · ${st.units_done}/${st.units_total}` : "");
     $("#foot").textContent = `job ${STATUS.job_id}`;
-    $("#ver").textContent = `v${STATUS.version} · M1`;
+    $("#ver").textContent = `v${STATUS.version} · M2`;
   } catch (e) { /* server restarting */ }
 }
 
@@ -148,7 +149,7 @@ function etaStat(s, st) {
 let LOGF = "main";
 const EVT = {
   job_start: ["실행 시작", "info"], job_end: ["실행 종료", "info"], job_failed: ["실행 실패", "err"], job_auto_resume: ["자동 재개", "warn"],
-  stage_done: ["단계 완료", "info"], unit_committed: ["tray 완료", "done"], unit_failed: ["tray 실패", "err"],
+  stage_done: ["단계 완료", "info"], stage_failed: ["단계 실패", "err"], stats_week_merged: ["주 단위 병합", "info"], unit_committed: ["tray 완료", "done"], unit_failed: ["tray 실패", "err"],
   s1_sample: ["S1 표본", "done"], cleanup_incomplete: ["미완료 정리", "warn"], unit_marked_incomplete: ["재계산 표시", "warn"], config_changed: ["설정 변경", "info"],
   supervisor_start: ["워커 시작", "info"], supervisor_worker_exit: ["워커 종료", "warn"], supervisor_unit_retry: ["재시도", "warn"],
   supervisor_unit_failed: ["실패 처리", "err"], supervisor_crash_shrink: ["워커 축소", "warn"], supervisor_hang_kill: ["멈춤 감지", "err"],
@@ -159,7 +160,8 @@ function logCard(log) {
   const rows = log.slice().reverse().map((l) => { const [lab, kind] = EVT[l.event] || [l.event, "info"]; return { l, lab, kind }; });
   const f = LOGFILTERS[LOGF] || LOGFILTERS.main, shown = rows.filter((r) => f[1](r.kind));
   const nDone = rows.filter((r) => r.kind === "done").length, nTray = rows.filter((r) => r.l.event === "unit_committed").length;
-  const det = (l) => [l.unit, l.stage, l.msg, l.error, l.attempt ? `${l.attempt}회째` : ""].filter(Boolean).map(esc).join(" · ");
+  const det = (l) => [l.unit, l.week, l.stage, l.msg, l.error, l.attempt ? `${l.attempt}회째` : "", l.units && l.week ? `tray ${l.units}` : "",
+    l.scored != null ? `유의 ${l.scored}` : ""].filter(Boolean).map(esc).join(" · ");
   return `<div class="grid"><div class="card s12"><h3>로그<span class="sp"></span><div class="seg mini" id="logf">${Object.entries(LOGFILTERS).map(([k, [n]]) =>
     `<button data-lf="${k}" class="${k === LOGF ? "on" : ""}">${n}</button>`).join("")}</div></h3>
     <div class="log">${shown.map(({ l, lab, kind }) => `<div><b>${new Date(l.ts * 1000).toLocaleTimeString()}</b><span class="lk ${kind}">${lab}</span>${det(l)}</div>`).join("") || `<div class="dim">해당 로그 없음</div>`}</div>
@@ -286,15 +288,33 @@ const V = {
               <div class="stat"><div class="k">tray당</div><div class="v">${s.avg_unit_seconds ? fmt(s.avg_unit_seconds, 1) + "s" : "–"}</div></div>
               ${etaStat(s, st)}
             </div></div></div></div>
-        <div class="grid"><div class="card s12"><h3>단계</h3><div class="steps">
+        <div class="grid"><div class="card s12"><h3>단계<span class="sp"></span>
+            ${s.units_done ? `<button class="btn sm" id="reagg" title="쌓인 tray 통계로 S3~S6 집계만 다시 돌립니다 (데이터 조회 없음)">다시 집계</button>` : ""}
+            ${st.results ? `<button class="btn sm" id="xlsx" title="집계 결과를 엑셀 보고서로 저장">엑셀 보고서</button>` : ""}</h3><div class="steps">
           ${step("S0", "검증", !!stg.S0_validate, ph === "S0_validate")}
           ${step("S1", "프로파일", !!stg.S1_coverage, ph === "S1_coverage")}
-          ${step("S2", "tray 통계", ph === "S2_done", ph === "S2_unit_association")}
-          ${step("S3–S8", "집계 · 기준 (M2+)", false, false)}
-        </div></div></div>
+          ${step("S2", "tray 통계", ["S2_done", "S3_aggregate", "S3_done"].includes(ph), ph === "S2_unit_association")}
+          ${step("S3–S6", "집계 · 점수 · 분류", ph === "S3_done" || (!!st.results && ph !== "S3_aggregate"), ph === "S3_aggregate")}
+          ${step("S7–S8", "기준 재판정 · 검증 (M3+)", false, false)}
+        </div>${s.aggregate && s.aggregate.error ? `<div class="aggline"><span class="bad-t">집계 실패 · ${esc(s.aggregate.error)}</span></div>`
+          : st.results ? `<div class="aggline">집계 ${new Date(st.results.generated * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · ${fmt(st.results.seconds, 1)}초 · tray ${st.results.units} · 등급×항목 ${(st.results.pairs || 0).toLocaleString()}쌍 · 유의 ${st.results.scored}</div>` : ""}</div></div>
         ${workersCard(s, st)}
         ${logCard(st.log || [])}`);
       $$("#logf button").forEach((b) => b.onclick = () => { LOGF = b.dataset.lf; draw().catch(() => {}); });
+      const ra = $("#reagg"); if (ra) ra.onclick = async () => {
+        ra.disabled = true; ra.textContent = "집계 중…";
+        const r = await api.post("/api/aggregate").catch((e) => ({ ok: false, message: e.message }));
+        notify(r.ok ? `집계 완료 · ${fmt(r.seconds, 1)}초 · 유의 ${r.scored}` : r.message, !r.ok); draw().catch(() => {});
+      };
+      const xb = $("#xlsx"); if (xb) xb.onclick = async () => {
+        xb.disabled = true;
+        const r = await api.post("/api/export_excel").catch((e) => ({ ok: false, message: e.message }));
+        xb.disabled = false;
+        if (!r.ok) return notify(r.message);
+        if (window.DEMO_MODE) return notify(r.message || "데모에서는 엑셀을 만들지 않습니다");
+        const a = document.createElement("a"); a.href = "/download/" + encodeURIComponent(r.name); a.download = r.name; a.click();
+        notify(`엑셀 저장 · ${r.path}`, false);
+      };
       $$("button[data-cmd]").forEach((b) => b.addEventListener("click", async () => {
         b.disabled = true;
         try { await api.post("/api/control", { command: b.dataset.cmd }); } catch (e) { notify(e.message); }

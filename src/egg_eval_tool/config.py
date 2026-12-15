@@ -32,6 +32,7 @@ DEFAULTS: dict[str, Any] = {
         "score": {
             "lfsr_max": 0.05,
             "stability_blocks": 10,
+            "stability_min_units_per_block": 10,
             "pi_min": 0.6,
             "top_n_volume": 50,
             "top_n_critical": 50,
@@ -48,6 +49,7 @@ DEFAULTS: dict[str, Any] = {
         "max_workers": 8,
         "memory_budget_gb": 24,
         "threads_per_worker": 1,
+        "aggregate_after_s2": True,    # run S3-S6 right after every tray is committed
         "auto_resume": True,           # UI restarts a run that died abnormally (resumes from committed units)
         "auto_resume_max_per_hour": 5,
         "supervisor": {},  # see orchestrator.supervisor.SUP_DEFAULTS (memory governor, respawn, hang guard)

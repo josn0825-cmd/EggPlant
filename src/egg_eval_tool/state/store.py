@@ -71,6 +71,29 @@ def dir_checksum(directory: Path) -> str:
     return h.hexdigest()
 
 
+_VERIFIED: dict[str, tuple] = {}
+
+
+def verified(directory: Path, marker: dict | None) -> bool:
+    """Checksum check with a per-process memo keyed by file names, sizes and mtimes, so
+    repeated scans (UI polling, aggregation) do not re-hash every tray directory."""
+    if not marker or not marker.get("checksum"):
+        return False
+    try:
+        sig = tuple(sorted((p.name, st.st_size, st.st_mtime_ns) for p in directory.iterdir()
+                           if p.is_file() and p.name != MARKER for st in (p.stat(),)))
+    except OSError:
+        return False
+    key = str(directory)
+    hit = _VERIFIED.get(key)
+    if hit and hit[0] == sig and hit[1] == marker["checksum"]:
+        return True
+    ok = dir_checksum(directory) == marker["checksum"]
+    if ok:
+        _VERIFIED[key] = (sig, marker["checksum"])
+    return ok
+
+
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
@@ -120,7 +143,7 @@ class FileStateStore:
         marker = read_json(d / MARKER)
         if not marker or "checksum" not in marker:
             return Status.INCOMPLETE
-        if dir_checksum(d) != marker["checksum"]:
+        if not verified(d, marker):
             return Status.INCOMPLETE
         return Status.DONE
 
@@ -155,7 +178,7 @@ class FileStateStore:
             if d.name.startswith("."):
                 continue
             marker = read_json(d / MARKER, {})
-            if marker.get("checksum") and dir_checksum(d) == marker["checksum"]:
+            if verified(d, marker):
                 out.append(marker.get("unit_id", d.name))
         return out
 

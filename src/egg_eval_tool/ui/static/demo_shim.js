@@ -182,6 +182,7 @@
         return json({ source: D.tables.meta_assoc.source, meta: m || null, dist: null, trend: [] });
       }
     } else {
+      if (path === "/api/aggregate" || path === "/api/export_excel") return json({ ok: false, message: DEMO_MSG });
       if (path === "/api/sweetspot") return search(body);
       if (path === "/api/target_sets") {
         const name = String(body.name || "").trim().slice(0, 60);

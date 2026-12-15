@@ -291,6 +291,7 @@ def process_unit(cfg: dict, base_dir: str, unit: dict, shared_payload: dict) -> 
 
 def load_unit_tables(store: FileStateStore, unit_ids: list[str], table: str,
                      filters: list | None = None) -> pd.DataFrame:
-    frames = [pd.read_parquet(store.unit_dir(u, S2) / f"{table}.parquet", filters=filters) for u in unit_ids
-              if (store.unit_dir(u, S2) / f"{table}.parquet").exists()]
-    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    """Per-tray tables; ``unit_stats`` transparently includes weekly merged statistics."""
+    from .statsio import load_table
+
+    return load_table(store, unit_ids, table, filters)
