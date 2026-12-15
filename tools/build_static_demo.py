@@ -76,7 +76,7 @@ def collect(profile: str) -> dict:
         storage = app.storage()
         storage["disk_free"] = 200e9
         config = {"path": "sample/sample.yaml (demo)", "text": CONFIG, "form": app.config_form()}
-        return {"status": status, "storage": storage, "config": config, "overview": app.overview(),
+        return {"status": status, "storage": storage, "config": config, "overview": app.overview(), "criteria": app.criteria_status(),
                 "tables": tables, "details": details, "evidence_keys": ek,
                 "evidence_bundle_b64": base64.b64encode(app.evidence_bundle()).decode()}
     finally:

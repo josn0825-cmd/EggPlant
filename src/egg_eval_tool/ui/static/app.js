@@ -132,6 +132,91 @@ async function openDetail(grade, check) {
   } catch (e) { $("#drawer-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
+/* run view: current criteria tables per evaluation environment */
+const CRIT = { mode: null, envs: [{ name: "환경1", text: "" }, { name: "환경2", text: "" }], parsed: null, excel: null };
+async function criteriaCard(el) {
+  let st;
+  try { st = await api.get("/api/criteria"); } catch (e) { el.innerHTML = `<h3>현행 기준표</h3><div class="bad-t">${esc(e.message)}</div>`; return; }
+  const when = (t) => t ? new Date(t * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  const tile = (i) => {
+    const e = st.envs[i];
+    if (!e) return `<div class="envt empty"><div class="en">${i ? "환경2" : "환경1"}</div><div class="dim">없음${i ? "" : " · 카탈로그 기준 사용"}</div></div>`;
+    return `<div class="envt"><div class="en">${esc(e.name)}<span class="dim mono">${esc(e.id)}</span></div>
+      ${e.error ? `<div class="bad-t">${esc(e.error)}</div>` : `<div class="enum"><b>${e.rows}</b><span>행</span><b>${e.grades}</b><span>등급</span><b>${e.items}</b><span>아이템</span></div>`}
+      <div class="dim es">${e.source === "excel" ? "엑셀" : e.source === "paste" ? "붙여넣기" : ""}${e.saved_at ? " · " + when(e.saved_at) : ""}</div></div>`;
+  };
+  const m = st.merged || {};
+  el.innerHTML = `<h3>${term("현행 기준표")}<small>${m.ok ? (st.envs.length ? `판정 기준 ${m.gate}개 · 전체 항목 ${m.checks}개` : `카탈로그 기준 사용 · 항목 ${m.checks}개`) : `<span class="bad-t">${esc(m.error || "")}</span>`}</small><span class="sp"></span>
+      <label class="btn" for="xlin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13l3 3 3-3M12 9v7"/></svg>엑셀 불러오기</label>
+      <input type="file" id="xlin" accept=".xlsx,.xlsm,.xls" hidden>
+      <button class="btn" id="pastebtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/></svg>표 붙여넣기</button>
+      ${st.envs.length ? `<button class="btn ghost" id="critclear" title="환경 기준표를 지우고 카탈로그 기준으로 돌아갑니다">비우기</button>` : ""}</h3>
+    <div class="envs">${tile(0)}<div class="envarr"><span>환경1 양품만</span><b>→</b></div>${tile(1)}
+      <div class="envnote dim">환경1에서 ${esc(st.good_grade || "양품")} 판정인 원소만 환경2 결과로 덮어씁니다. 환경1의 다른 등급은 그대로 최종입니다.</div></div>
+    <div id="critpanel"></div>`;
+  $("#pastebtn", el).onclick = () => { CRIT.mode = "paste"; CRIT.excel = null; CRIT.parsed = null; panel(); };
+  $("#xlin", el).onchange = async (ev) => {
+    const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
+    const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(f); });
+    CRIT.mode = "excel"; CRIT.excel = { b64, name: f.name }; CRIT.parsed = null; panel(); reparse();
+  };
+  const cl = $("#critclear", el); if (cl) cl.onclick = async () => {
+    if (!cl.dataset.armed) { cl.dataset.armed = 1; cl.textContent = "정말 비우기?"; setTimeout(() => { if (cl.isConnected) { delete cl.dataset.armed; cl.textContent = "비우기"; } }, 2500); return; }
+    const r = await api.post("/api/criteria/clear").catch((e) => ({ ok: false, message: e.message }));
+    notify(r.ok ? "기준표를 비웠습니다" : r.message, !r.ok); criteriaCard(el);
+  };
+  let timer = null;
+  const body = () => CRIT.mode === "excel" ? { excel_b64: CRIT.excel.b64, ...(CRIT.namesSet ? { names: CRIT.envs.map((e) => e.name) } : {}) } : { envs: CRIT.envs };
+  const reparse = () => { clearTimeout(timer); timer = setTimeout(async () => {
+    CRIT.parsed = await api.post("/api/criteria/parse", body()).catch((e) => ({ envs: [], error: e.message }));
+    if (CRIT.mode === "excel" && CRIT.parsed.envs && !CRIT.namesSet) { CRIT.envs = CRIT.parsed.envs.map((e) => ({ name: e.name, text: "" })); CRIT.namesSet = true; }
+    results();
+  }, CRIT.mode === "excel" ? 0 : 300); };
+  const results = () => {
+    const P = CRIT.parsed;
+    [0, 1].forEach((i) => {
+      const box = $(`#cres${i}`, el); if (!box) return;
+      const e = P && P.envs && P.envs[i];
+      if (CRIT.mode === "excel") { const ni = $(`#cname${i}`, el); if (ni && e && document.activeElement !== ni) ni.value = CRIT.envs[i] ? CRIT.envs[i].name : e.name; }
+      box.innerHTML = !P ? `<div class="dim">${CRIT.mode === "excel" ? "읽는 중…" : "붙여넣으면 바로 확인합니다"}</div>` : P.error ? `<div class="bad-t">${esc(P.error)}</div>` : !e || (!e.rows && !e.errors.length) ? `<div class="dim">비어 있음 · 이 환경은 저장하지 않습니다</div>` :
+        `<div class="pres"><span class="${e.errors.length ? "bad-t" : "ok-t"}">${e.errors.length ? `오류 ${e.errors.length}` : "정상"}</span> · ${e.rows}행 · 등급 ${e.grades} · 아이템 ${e.items}</div>
+        ${e.errors.length ? `<ul class="perr">${e.errors.slice(0, 6).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+        ${e.warnings.length ? `<ul class="pwarn">${e.warnings.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+        ${e.preview.length ? `<table class="ptab"><thead><tr><th>등급</th><th>아이템</th><th class="n">하한</th><th class="n">상한</th><th>단위</th></tr></thead><tbody>${e.preview.map((r) =>
+          `<tr><td>${esc(r.grade)}</td><td class="mono">${esc(r.item)}</td><td class="n">${r.lower == null ? "–" : fmt(r.lower, 4)}</td><td class="n">${r.upper == null ? "–" : fmt(r.upper, 4)}</td><td>${esc(r.unit || "")}</td></tr>`).join("")}</tbody></table>${e.rows > e.preview.length ? `<div class="dim more">… ${e.rows - e.preview.length}행 더</div>` : ""}` : ""}`;
+    });
+    const ok = P && !P.error && P.envs && P.envs.some((e) => e.rows) && P.envs.every((e) => !e.errors.length);
+    const sv = $("#critsave", el); if (sv) sv.disabled = !ok;
+  };
+  const panel = () => {
+    const pp = $("#critpanel", el);
+    if (!CRIT.mode) { pp.innerHTML = ""; return; }
+    CRIT.namesSet = CRIT.mode !== "excel";
+    if (CRIT.mode === "excel") CRIT.envs = [{ name: "환경1", text: "" }, { name: "환경2", text: "" }];
+    pp.innerHTML = `<div class="cpanel"><div class="cph"><b>${CRIT.mode === "excel" ? `엑셀 · ${esc(CRIT.excel.name)}` : "표 붙여넣기"}</b>
+        <span class="dim">${CRIT.mode === "excel" ? "첫 번째 시트 = 환경1, 두 번째 시트 = 환경2" : "엑셀에서 머리글(등급 · 아이템 · 하한 · 상한 · 단위)까지 셀을 복사해 붙여넣으세요"}</span></div>
+      <div class="cpcols">${[0, 1].map((i) => `<div class="cpc"><div class="cpn"><span class="badge">E${i + 1}</span><input id="cname${i}" value="${esc(CRIT.envs[i].name)}" maxlength="30"></div>
+        ${CRIT.mode === "paste" ? `<textarea id="ctext${i}" spellcheck="false" placeholder="등급\t아이템\t하한\t상한\t단위&#10;g10\titem_0016\t\t15.5\tmV">${esc(CRIT.envs[i].text)}</textarea>` : ""}
+        <div class="cres" id="cres${i}"></div></div>`).join("")}</div>
+      <div class="bar" style="margin:12px 0 0"><button class="btn pri" id="critsave" disabled>현행 기준으로 저장</button><button class="btn" id="critcancel">취소</button>
+        <span class="dim" style="font-size:12px">저장하면 설정에 반영되고, 다음 실행부터 이 기준으로 판정을 재현합니다</span></div></div>`;
+    [0, 1].forEach((i) => {
+      $(`#cname${i}`, el).oninput = (ev) => { CRIT.envs[i].name = ev.target.value; };
+      const ta = $(`#ctext${i}`, el); if (ta) ta.oninput = () => { CRIT.envs[i].text = ta.value; reparse(); };
+    });
+    $("#critcancel", el).onclick = () => { CRIT.mode = null; CRIT.parsed = null; panel(); };
+    $("#critsave", el).onclick = async () => {
+      const r = await api.post("/api/criteria/save", body()).catch((e) => ({ ok: false, message: e.message }));
+      if (!r.ok) return notify(r.message || "저장 실패");
+      notify("현행 기준표를 저장했습니다", false);
+      CRIT.mode = null; CRIT.parsed = null; CRIT.envs = [{ name: "환경1", text: "" }, { name: "환경2", text: "" }]; criteriaCard(el);
+    };
+    results();
+    if (CRIT.mode === "paste" && CRIT.envs.some((e) => e.text)) reparse();
+  };
+  panel();
+}
+
 /* run view: time and log */
 const dur = (sec) => sec == null ? "–" : sec < 90 ? `${fmt(sec, 0)}초` : sec < 5400 ? `${fmt(sec / 60, 0)}분` : `${fmt(sec / 3600, 1)}시간`;
 function etaStat(s, st) {
@@ -266,13 +351,15 @@ const V = {
 
   async run() {
     setSource("");
+    view(`<div id="run-top"></div><div class="grid"><div class="card s12 crit" id="crit"></div></div><div id="run-rest"></div>`);
+    criteriaCard($("#crit"));
     const draw = async () => {
       const st = await api.get("/api/status"); STATUS = st;
       const s = st.status || {}, p = s.units_total ? (s.units_done || 0) / s.units_total : 0;
       const stg = s.stages || {}, ph = s.phase || "";
       const step = (code, name, done, now) => `<div class="step ${done ? "done" : now ? "now" : ""}"><div class="t">${code}</div><div class="n">${name}</div></div>`;
-      if (!location.hash.startsWith("#run")) return;
-      view(`<div class="grid"><div class="card s12" style="display:flex;gap:32px;align-items:center;flex-wrap:wrap">
+      if (!location.hash.startsWith("#run") || !$("#run-top")) return;
+      $("#run-top").innerHTML = (`<div class="grid"><div class="card s12" style="display:flex;gap:32px;align-items:center;flex-wrap:wrap">
           ${ring(p, fmt(p * 100, 0) + "%", `${s.units_done ?? 0} / ${s.units_total ?? "–"} tray`)}
           <div style="flex:1;min-width:280px">
             <div class="bar">
@@ -285,8 +372,8 @@ const V = {
               <div class="stat"><div class="k">${term("워커")}</div><div class="v">${s.governor ? `${s.governor.busy}<small class="dim"> / ${s.governor.target}</small>` : s.workers ?? "–"}</div></div>
               <div class="stat"><div class="k">tray당</div><div class="v">${s.avg_unit_seconds ? fmt(s.avg_unit_seconds, 1) + "s" : "–"}</div></div>
               ${etaStat(s, st)}
-            </div></div></div></div>
-        <div class="grid"><div class="card s12"><h3>단계</h3><div class="steps">
+            </div></div></div></div>`);
+      $("#run-rest").innerHTML = (`<div class="grid"><div class="card s12"><h3>단계</h3><div class="steps">
           ${step("S0", "검증", !!stg.S0_validate, ph === "S0_validate")}
           ${step("S1", "프로파일", !!stg.S1_coverage, ph === "S1_coverage")}
           ${step("S2", "tray 통계", ph === "S2_done", ph === "S2_unit_association")}
