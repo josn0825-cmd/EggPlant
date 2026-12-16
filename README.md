@@ -143,7 +143,8 @@ python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서만 �
 | score C | 마지널 구간(기준선 안쪽 `margin.k_sigma`·σ_정상 이내)에 든 원소를 기준선에 가까울수록 크게(기준선 1 → 구간 안쪽 끝 0, 선형) 세어, 등급군 비율이 정상군의 몇 배인지 로그 → 축소(ash) × π. S2 히스토그램으로 계산(재조회 없음). 구간 안 등급 원소가 `margin.min_count`(기본 10)개 미만이면 0. 보조 열: `margin_n`(구간 안 등급 원소 수), `margin_lift`(가중 배수) |
 | CASE(§5.13) | 유의 쌍을 판정항목 여부로 case1/2/3, 판정항목인데 유의하지 않으면 case1_weak, 등급 간 방향이 반대면 표시 |
 | 중요도 | volume = Σ_g w_g·score A(w_g = 불합격 원소 중 등급 g 점유율), critical = max_g score A |
-| 판정 기여율 | 등급별 최초 불합격 판정항목 비율 + 주별 비율 추세 기울기 |
+| 판정 기여율 | 등급별 최초 불합격 판정항목 비율 + 주별 추세: 그 주 등급 불합격 수로 가중한 기울기, 불합격 `trend.min_week_fails`(5) 미만 주 제외, 쓸 수 있는 주 `trend.min_weeks`(4) 미만이면 0. `trend_z`(기울기 / 이항 표준오차)가 \|z\| ≥ 2일 때만 화면에 증가·감소 표시 |
+| 마지널 거리 | `margin_sigma` = 정상군 평균 → 기준선 거리(σ), `margin_tail_sigma` = 정상군 0.1 % 꼬리 → 기준선 거리(σ), `margin_good_share` = 마지널 구간 안 정상 비율 |
 
 주 단위 병합(§5.9): 한 주(ISO week)의 tray가 모두 커밋되면 `unit_stats`를 `.state/stats_weekly/<yyyy-Www>.parquet`로 합산하고 tray 폴더의 통계 파일을 지웁니다(tray는 DONE 그대로, 체크섬 갱신). 중간에 끊겨도 다시 돌리면 이어서 합니다. 재조회 없이 집계를 몇 번이든 다시 돌릴 수 있습니다.
 
@@ -165,13 +166,15 @@ python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서만 �
 | 제안 | 목표(config `targets`)를 만족하는 점 중 **현행에서 가장 덜 움직인 점**(= 목표 안에서 검출 최대). 목표가 없는 등급은 현행 유지(+허용 오차). 바꿀 필요가 없으면 제안하지 않습니다 |
 | 등급간영향 | 제안마다 모든 등급의 현행 → 변경 후 값, 목표 대비 상태, 다른 등급이 올라가는 **이중 효과** 표시 |
 | 스윗스팟 화면 | 저장된 시나리오 외에 캐시에 있는 항목 1~2개를 골라 몇 초 안에 새로 계산합니다(‘항목 조합’) |
-| 중복 군집 | 캐시에 있는 상위 항목끼리 순위상관 \|ρ\| ≥ 0.8이면 같은 군집(`importance.redundancy_cluster_id`, 대표 `cluster_rep`) |
+| 중복 군집 | 캐시에 있는 상위 항목끼리 순위상관 \|ρ\| ≥ 0.8이면 같은 군집(`importance.redundancy_cluster_id`, 대표 `cluster_rep`). 상관은 두 항목이 모두 측정된 원소만으로(200개 이상) 계산 |
+| 현상 유지 허용 | 목표가 없는 등급은 현행값 × (1 + `hold_tolerance`) 또는 표본 잡음(현행 원소 수의 √ × `noise_z`(2)) 중 큰 값까지 허용. 스윗스팟 화면과 S8 검증이 같은 기준 |
+| 재현율 확인 | 현행 기준으로 다시 판정한 결과가 실제 등급과 `min_fidelity`(95 %) 미만으로 맞으면 제안을 모두 ‘검토’로 두고 경고 표시 |
 
 `criteria_proposal` 보조 컬럼: `proposal_id`, `bound`, `change`(loosen/tighten/none), `good_cur/new`(양품률), `side_effects`, `released_uncertain`(불합격 뒤 측정이 없어 통과로 바뀌는 비율 — 이후 결과를 알 수 없음), `good_loss`, `validation_pass_share`.
 
 ## 11. 검증 (S8)
 
-기간을 `analysis.validation.groups`개(기본 10) 연속 구간으로 나누고 구간마다 앞 70%는 발견, 뒤 30%는 검증으로 씁니다.
+기간을 `analysis.validation.groups`개(기본 10) 연속 구간으로 나누고 구간마다 앞 70%는 발견, 뒤 30%는 검증으로 씁니다. 구간마다 검증 tray가 `min_val_trays`(3)개 이상 되도록 구간 수를 줄입니다(표본 40 tray면 4구간).
 
 - **제안 검증**: 발견 tray만으로 제안 지점을 다시 찾고, 구간별 검증 tray에서 검출·과검과 제약(목표 충족, 유지 등급 상승 없음 — 허용 오차 + 포아송 잡음)을 확인합니다. `pass_share`(기본 80%) 이상 구간에서 통과하면 판정이 `adopt`(채택 권장)가 됩니다.
 - **순위 일치도**: 발견 주차와 검증 주차로 S3를 따로 돌려 score A 상위 50의 겹침 비율과 Spearman 상관을 `results_info.json`의 `s8.rank_agreement`에 남깁니다.

@@ -31,16 +31,22 @@ from .statsio import week_of
 S8 = "S8_validation"
 
 
-def split_groups(items: list, groups: int, share: float) -> list[tuple[list, list]]:
-    """[(discovery, validation)] per time group; a group of one item has no validation part."""
+def split_groups(items: list, groups: int, share: float, min_val: int = 1) -> list[tuple[list, list]]:
+    """[(discovery, validation)] per time group; a group of one item has no validation part.
+
+    The number of groups shrinks so that every group keeps at least ``min_val`` items for
+    validation (one validation tray per group decides pass/fail by chance)."""
     if not items:
         return []
-    k = max(1, min(int(groups), len(items) // 2 or 1))
+    per_group = max(2, int(np.ceil(min_val / max(1 - share, 1e-9))))
+    k = max(1, min(int(groups), len(items) // 2 or 1, len(items) // per_group or 1))
     out = []
     for chunk in np.array_split(np.arange(len(items)), k):
         chunk = [items[i] for i in chunk]
         nd = int(np.ceil(len(chunk) * share))
         nd = min(max(nd, 1), len(chunk) - 1) if len(chunk) > 1 else 1
+        if len(chunk) > 1:   # keep min_val for validation when the group allows it (half at most)
+            nd = min(nd, len(chunk) - min(min_val, len(chunk) // 2))
         out.append((chunk[:nd], chunk[nd:]))
     return out
 
@@ -74,7 +80,8 @@ def validate_proposals(job: Job, out_dir: Path, rc: ReplayCache, meta: pd.DataFr
     if not len(props):
         return pd.DataFrame(columns=SCHEMAS["validation"]), props
     trays = list(range(len(rc.units)))
-    parts = split_groups(trays, int(vcfg.get("groups", 10)), float(vcfg.get("discovery_share", 0.7)))
+    parts = split_groups(trays, int(vcfg.get("groups", 10)), float(vcfg.get("discovery_share", 0.7)),
+                         int(vcfg.get("min_val_trays", 3)))
     disc = [t for d, _ in parts for t in d]
     m_disc = rc.mask_for(disc)
     p = Proposer(job, rc, meta)

@@ -127,7 +127,8 @@ def test_proposals_sweetspots_validation_tables(full):
     sweet = pd.read_parquet(res / "sweet_spot.parquet")
     assert sweet["feasible"].any()
     val = pd.read_parquet(res / "validation.parquet")
-    assert val["split_group"].nunique() >= 2 and set(val["decision"]) <= {"pass", "fail"}
+    # 6 sample trays: groups shrink so validation keeps 3 trays (not 1 per group)
+    assert set(val["decision"]) <= {"pass", "fail"} and (val["n_val_trays"] >= 3).all()
     info = json.loads((res / "results_info.json").read_text())
     assert info["s7"]["replay_trays"] == 6 and info["scenarios"]
     ra = info["s8"]["rank_agreement"]
@@ -258,3 +259,21 @@ def test_new_targets_extend_cache_without_rebuild(job_dir):
     res = rc2.grid([Move(other.check_code, b, np.array([getattr(g, b)]))])
     assert np.array_equal(res["counts"][0, 0], rc2.base_counts())
     assert set(before) == {p.name for p in replay_dir(job).glob("*.parquet")}
+
+
+def test_hold_allows_sampling_noise_and_fidelity_guard(full):
+    from egg_eval_tool.methods.sweetspot import effective_targets
+    from egg_eval_tool.pipeline.propose import run_propose
+
+    wide = pd.DataFrame({("g9", "ratio"): [3 / 1000, 4 / 1000]})
+    wide.columns = pd.MultiIndex.from_tuples(wide.columns)
+    plain = effective_targets(wide, [], 0, {"tolerance": 0.001})[0]["value"]
+    noisy = effective_targets(wide, [], 0, {"tolerance": 0.001, "n": 1000, "noise_z": 2.0})[0]["value"]
+    assert plain < 4 / 1000 < noisy          # one more element out of three is not a violation any more
+
+    d, cfg, job, _ = full
+    job.config["analysis"]["replay"]["min_fidelity"] = 1.01   # nothing can reach it
+    info = run_propose(job, build=False)
+    props = pd.read_parquet(d / "out" / "results" / "criteria_proposal.parquet")
+    assert info["warning"] and not props["decision"].isin(["propose", "adopt"]).any()
+    assert props["warning"].notna().all() if len(props) else True

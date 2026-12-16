@@ -28,6 +28,7 @@ DEFAULTS: dict[str, Any] = {
     "analysis": {
         "item_pairs": {"enabled": False, "top_k": 50},
         "stats": {"hist_bins": 20, "compaction": "weekly"},
+        "trend": {"min_week_fails": 5, "min_weeks": 4},   # first-fail share trend: weeks with fewer fails are left out
         "margin": {"k_sigma": 2.0, "data_edge": True, "min_count": 10},   # score C needs >= min_count grade elements in the band
         "score": {
             "lfsr_max": 0.05,
@@ -39,9 +40,11 @@ DEFAULTS: dict[str, Any] = {
             "mash": False,
         },
         "replay": {"sample_trays": 40, "max_candidate_checks": 100, "cluster_top_k": 30, "scenarios_top": 12,
-                   "scenarios_2d": 3, "proposal_objective": "min_change"},
-        "validation": {"groups": 10, "discovery_share": 0.7, "pass_share": 0.8, "rank_top": 50, "rank_check": True},
-        "sweetspot": {"hold_tolerance": 0.001, "side_effect_rel": 0.001, "objective": "max_good"},
+                   "scenarios_2d": 3, "proposal_objective": "min_change",
+                   "min_fidelity": 0.95},   # below: proposals are kept as 'review' (criteria table vs recorded grades)
+        "validation": {"groups": 10, "discovery_share": 0.7, "pass_share": 0.8, "rank_top": 50, "rank_check": True,
+                       "min_val_trays": 3},   # groups shrink so each keeps >= 3 validation trays
+        "sweetspot": {"hold_tolerance": 0.001, "side_effect_rel": 0.001, "objective": "max_good", "noise_z": 2.0},
         "rare_grade": {"min_n_unit": 30, "min_units_meta": 20, "min_n_total": 30},
         "cluster": {"enabled": True},
         "stratify_by": [],
