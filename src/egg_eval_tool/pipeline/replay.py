@@ -37,41 +37,6 @@ def sample_units(units: list[dict], k: int) -> list[dict]:
     return [units[i] for i in pick]
 
 
-def pick_candidates(job: Job, results_dir: Path, limit: int, extra_top: int = 0) -> tuple[list[str], list[str]]:
-    """Candidate gate checks (limits that may move) and extra top-ranked checks kept for the
-    redundancy clusters. Gates are ranked by importance, then by how many first failures they
-    decide; extra checks are the most important non-gate checks."""
-    gates = ordered_gates(job.checks())
-    gate_codes = [c.check_code for c in gates]
-    rank: dict[str, float] = {}
-    imp_p = results_dir / "importance.parquet"
-    if imp_p.exists():
-        imp = pd.read_parquet(imp_p)
-        rank = dict(zip(imp["check_code"], imp["importance_volume"].fillna(0)))
-    ff = {}
-    ffs_p = results_dir / "first_fail_share.parquet"
-    if ffs_p.exists():
-        f = pd.read_parquet(ffs_p)
-        ff = f.groupby("gate_check_code")["n_first_fail"].sum().to_dict()
-    targeted = {t["group_grade"] for t in job.config.get("targets") or []}
-    grade_of = {c.check_code: c.grade_code for c in gates}
-    gate_sorted = sorted(gate_codes, key=lambda c: (grade_of[c] not in targeted, -rank.get(c, 0.0),
-                                                    -ff.get(c, 0), gate_codes.index(c)))
-    gate_sorted = [c for c in gate_sorted if grade_of[c] in targeted or rank.get(c, 0) > 0
-                   or ff.get(c, 0) > 0] or gate_sorted
-    cand = gate_sorted[: max(1, int(limit))]
-    extra = []
-    if extra_top and rank:
-        non_gate = [c for c, _ in sorted(rank.items(), key=lambda kv: -kv[1]) if c not in set(gate_codes)]
-        extra = non_gate[: int(extra_top)]
-    # checks of the monitoring candidates: their raw values are needed per egg
-    from .monitor import pick_pairs
-
-    mon = [c for c in pick_pairs(job, results_dir)["check_code"].unique() if c not in set(cand)]
-    extra = list(dict.fromkeys(extra + mon))
-    return cand, extra
-
-
 def _build_one(cfg: dict, base_dir: str, unit: dict, gates: list[dict], cols: list[str], good: str,
                label_mode: str, out_path: str) -> dict:
     from .stages import _worker_job
@@ -140,11 +105,11 @@ def _run(store, args: list, fn, n: int, log) -> None:
 
 
 def build_replay(job: Job, results_dir: Path | None = None, workers: int | None = None, log=None) -> dict:
-    """Create or complete the replay cache. Returns the manifest.
+    """Create or complete the sample cache. Returns the manifest.
 
     The cache is tied to the sample trays, the gate limits and the label policy. When only
-    the wanted candidate checks change (for example new targets), cached trays are kept
-    and just the missing check columns are queried and added."""
+    the wanted checks change (other monitoring candidates), cached trays are kept and just
+    the missing check columns are queried and added."""
     store = FileStateStore(job.state_dir)
     cfg = job.config
     rcfg = cfg["analysis"]["replay"]
@@ -154,10 +119,12 @@ def build_replay(job: Job, results_dir: Path | None = None, workers: int | None 
     sample = sample_units(units, int(rcfg.get("sample_trays", 40)))
     gates = ordered_gates(job.checks())
     if not gates:
-        raise RuntimeError("no gate checks: nothing to replay")
-    cand, extra = pick_candidates(job, results_dir, int(rcfg.get("max_candidate_checks", 100)),
-                                  int(rcfg.get("cluster_top_k", 30)))
-    want = list(dict.fromkeys(cand + extra))
+        raise RuntimeError("no gate checks in the catalog")
+    from .monitor import pick_pairs
+
+    cand: list[str] = []
+    extra = list(dict.fromkeys(pick_pairs(job, results_dir)["check_code"]))   # raw values the definitions need
+    want = extra
     good, mode = job.policy.good_grade(), job.policy.label_mode()
     sig = cache_signature(gates, [], [u["unit_id"] for u in sample], good, mode)
     d = replay_dir(job)

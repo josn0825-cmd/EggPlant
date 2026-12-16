@@ -1,5 +1,6 @@
 import json
 import threading
+import urllib.error
 import urllib.request
 
 import numpy as np
@@ -7,7 +8,6 @@ import pandas as pd
 import pytest
 
 from egg_eval_tool.fixtures import generate_fixtures
-from egg_eval_tool.methods.sweetspot import search
 from egg_eval_tool.orchestrator import run_job
 from egg_eval_tool.schemas import SCHEMAS, check_schema
 
@@ -26,8 +26,7 @@ def test_fixtures_follow_schemas_and_show_signal(ran):
     d, cfg, truth = ran
     generate_fixtures(cfg)
     fx = d / "out" / "fixtures"
-    for name in ("meta_assoc", "case_table", "criteria_proposal", "validation", "first_fail_share",
-                 "grade_impact", "sweet_spot", "importance", "tradeoff"):
+    for name in ("meta_assoc", "case_table", "first_fail_share", "importance"):
         df = pd.read_parquet(fx / f"{name}.parquet")
         assert not check_schema(name, df), name
     ff = pd.read_parquet(fx / "first_fail_share.parquet")
@@ -35,37 +34,7 @@ def test_fixtures_follow_schemas_and_show_signal(ran):
     cases = pd.read_parquet(fx / "case_table.parquet")
     sig = cases[(cases.group_grade == truth["signal"]["grade"]) & (cases.check_code == truth["signal"]["check"])]
     assert len(sig) == 1 and sig.iloc[0]["case_type"] == "case3"
-    sweet = pd.read_parquet(fx / "sweet_spot.parquet").set_index("scenario_id")
-    assert bool(sweet.loc["S1_feasible", "feasible"]) and not bool(sweet.loc["S2_conflict", "feasible"])
-    assert json.loads(sweet.loc["S2_conflict", "conflict_pairs_json"])
-
-
-def _grid1d():
-    ts = np.linspace(0, 1, 11)
-    rows = []
-    for t in ts:
-        rows += [{"scenario_id": "s", "check_1": "c", "t1": t, "check_2": None, "t2": np.nan, "grade_code": "a",
-                  "metric": "ratio", "value": 0.02 - 0.015 * t},
-                 {"scenario_id": "s", "check_1": "c", "t1": t, "check_2": None, "t2": np.nan, "grade_code": "b",
-                  "metric": "count", "value": 10 + 20 * t}]
-    return pd.DataFrame(rows)
-
-
-def test_sweetspot_feasible_band_and_side_effect():
-    tr = _grid1d()
-    res = search(tr, "s", [{"group_grade": "a", "type": "ratio", "value": 0.01},
-                           {"group_grade": "b", "type": "count", "value": 27}])
-    assert res.feasible and res.dims == 1
-    lo, hi = res.region[0]
-    assert np.isclose(lo, 0.7) and np.isclose(hi, 0.8)  # a: t >= 0.667, b: t <= 0.85 on a 0.1 grid
-    imp = res.impact.set_index("grade_code")
-    assert imp.loc["a", "status"] == "met" and imp.loc["b", "delta"] > 0
-
-
-def test_sweetspot_conflict_detected():
-    res = search(_grid1d(), "s", [{"group_grade": "a", "type": "ratio", "value": 0.01},
-                                  {"group_grade": "b", "type": "count", "value": 15}])
-    assert not res.feasible and res.violation_sum > 0 and len(res.conflict_pairs) == 1
+    assert not list(fx.glob("sweet_spot*")) and not list(fx.glob("criteria_proposal*"))
 
 
 def _get(url):
@@ -92,18 +61,16 @@ def test_ui_api_smoke_and_evidence_has_no_element_values(ran):
             assert b"<title>Egg Plant</title>" in r.read()
         st = _get(base + "/api/status")
         assert st["status"]["state"] == "completed"
-        for name in ("meta_assoc", "case_table", "importance", "first_fail_share", "criteria_proposal", "validation",
-                     "grade_impact", "sweet_spot", "tradeoff"):
+        for name in ("meta_assoc", "case_table", "importance", "first_fail_share"):
             j = _get(f"{base}/api/table/{name}?limit=5")
-            assert j["source"] == "result" and set(SCHEMAS[name]) <= set(j["columns"]), name   # S3-S8 all real
+            assert j["source"] == "result" and set(SCHEMAS[name]) <= set(j["columns"]), name   # real results
         det = _get(f"{base}/api/detail?grade={truth['signal']['grade']}&check={truth['signal']['check']}")
         assert det["dist"]["counts"] and det["trend"]
-        ss = _post(base + "/api/sweetspot", {"targets": [{"group_grade": "g0010", "type": "ratio", "value": 0.01}]})
-        assert ss["source"] == "result" and ss["scenarios"] and ss["scenario_info"][ss["scenario_id"]]["checks"]
-        cands = _get(base + "/api/replay_candidates")["candidates"]
-        live = _post(base + "/api/sweetspot", {"checks": [cands[0]["check_code"], cands[1]["check_code"]],
-                                               "targets": []})
-        assert live["dims"] == 2 and live["feasible"]      # nothing targeted: holding everything is feasible
+        for gone in ("/api/sweetspot", "/api/proposal_targets"):          # the spec-change tools are gone
+            with pytest.raises(urllib.error.HTTPError):
+                _post(base + gone, {"targets": []})
+        mon = _get(base + "/api/monitor")
+        assert mon["available"] and st["results"]["s7"]["defined"] == sum(r["capture"] is not None for r in mon["rows"])
         ev = _post(base + "/api/evidence", {"top_n": 3})
         out = d / "out" / "evidence"
         assert (out / "manifest.json").exists() and ev["findings"]
@@ -154,9 +121,9 @@ def test_evidence_export_folder_names_are_os_safe(tmp_path):
     job = load_job(write_config(tmp_path))
     weird = [{"group_grade": "g0010", "check_code": 'A:B/C|D?*"<>'}, {"group_grade": "g0010", "check_code": "CON"},
              {"group_grade": "g0010", "check_code": "x" * 300}, {"group_grade": "g0010", "check_code": "end. "}]
-    r = export_evidence(ResultSource(job), findings=weird, proposals=["P_a:b/c"], out_dir=tmp_path / "ev")
-    names = [p.name for p in (tmp_path / "ev" / "findings").iterdir()] + [p.name for p in (tmp_path / "ev" / "proposals").iterdir()]
+    r = export_evidence(ResultSource(job), findings=weird, out_dir=tmp_path / "ev")
+    names = [p.name for p in (tmp_path / "ev" / "findings").iterdir()]
     bad = set('<>:"/\\\\|?*')
-    assert len(names) == 5 and not any(set(n) & bad or n.endswith((".", " ")) or len(n) > 80 for n in names)
+    assert len(names) == 4 and not any(set(n) & bad or n.endswith((".", " ")) or len(n) > 80 for n in names)
     assert {f["check_code"] for f in r["folders"]["findings"]} == {w["check_code"] for w in weird}
     assert safe_name("g0010__check_0016") == "g0010__check_0016"   # ordinary codes keep their names

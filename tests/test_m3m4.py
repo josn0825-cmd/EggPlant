@@ -1,28 +1,22 @@
-"""M3/M4: replay cache & cascade re-grading, proposals, sweet spots, validation, retention,
-storage budget, incremental mode, exports (spec 5.15, 8, 9.2, 9.3, 10, 12.2)."""
+"""Sample cache, ranking check, retention, storage budget, incremental mode, exports."""
 import json
 import shutil
-from dataclasses import replace
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from egg_eval_tool.adapters.base import UnitRef
-from egg_eval_tool.adapters.policy import first_fail_index
 from egg_eval_tool.config import load_job
-from egg_eval_tool.methods.replay import NONE, Move, ReplayCache, ordered_gates, tidy_grid
-from egg_eval_tool.methods.sweetspot import search
+from egg_eval_tool.methods.replay import ReplayCache
 from egg_eval_tool.orchestrator.runner import run_job
 from egg_eval_tool.pipeline.replay import replay_dir
 from egg_eval_tool.pipeline.retention import enforce_budget, storage_usage
 from egg_eval_tool.pipeline.stages import S2
-from egg_eval_tool.schemas import check_schema
 from egg_eval_tool.state import FileStateStore
 
 from conftest import write_config
 
-REPLAY = {"replay": {"sample_trays": 6, "max_candidate_checks": 25}}
+REPLAY = {"replay": {"sample_trays": 6}}
 
 
 @pytest.fixture
@@ -32,118 +26,6 @@ def full(job_dir):
     st = run_job(cfg)
     assert st["state"] == "completed" and st["phase"] == "done", st.get("post")
     return d, cfg, load_job(cfg), truth
-
-
-def _brute(job, rc, frames, changes):
-    gates = []
-    for c in ordered_gates(job.checks()):
-        if c.check_code in changes:
-            c = replace(c, **changes[c.check_code])
-        gates.append(c)
-    raw = pd.concat(frames, ignore_index=True)
-    idx = first_fail_index(raw, gates)
-    gr = np.array([c.grade_code for c in gates] + [job.policy.good_grade()], dtype=object)
-    new = np.where(rc.fixed, raw["grade_code"].astype(str).to_numpy(), gr[np.where(idx >= 0, idx, len(gates))])
-    gi = {g: i for i, g in enumerate(rc.grades)}
-    return np.bincount([gi[x] for x in new], minlength=len(rc.grades))
-
-
-def test_cascade_engine_equals_full_regrading(full):
-    d, cfg, job, _ = full
-    rc = ReplayCache(replay_dir(job))
-    assert rc.fidelity() > 0.99 and len(rc.units) == 6
-    frames = [job.source.load_unit(UnitRef(u, rc.manifest["unit_time"][u]), [g.check_code for g in rc.gates])
-              for u in rc.units]
-    c1, c2 = rc.candidates[:2]
-    moves = []
-    for c in (c1, c2):
-        g = rc.gate(c)
-        b = "upper" if g.direction in ("below", "range") else "lower"
-        lim = getattr(g, b)
-        s = float(np.nanstd(rc.values(c))) or 1.0
-        moves.append(Move(c, b, np.linspace(lim - 2 * s, lim + 2 * s, 5)))
-    res = rc.grid(moves)
-    for i, t1 in enumerate(moves[0].ts):
-        for j, t2 in enumerate(moves[1].ts):
-            want = _brute(job, rc, frames, {c1: {moves[0].bound: t1}, c2: {moves[1].bound: t2}})
-            assert np.array_equal(res["counts"][i, j], want), (i, j)
-
-
-def _cascade_pair(rc, truth):
-    """A gate whose released elements fail a later gate of another grade (planted in the data)."""
-    cas = truth.get("cascade")
-    if cas and cas["up"] in rc.candidates:
-        return cas["up"], cas["down_grade"]
-    for c in rc.candidates:
-        p = rc.pos[c]
-        sel = (rc.ff[:, 0] == p) & (rc.ff[:, 1] != NONE) & ~rc.fixed
-        if sel.sum() < 3:
-            continue
-        down = pd.Series(rc._pos_grade[rc.ff[sel, 1]]).value_counts()
-        for gi, n in down.items():
-            if rc.grades[gi] != rc.gate(c).grade_code and n >= 3:
-                return c, rc.grades[gi]
-    return None, None
-
-
-def test_loosening_upstream_raises_downstream_side_effect(full):
-    d, cfg, job, truth = full
-    rc = ReplayCache(replay_dir(job))
-    c, down = _cascade_pair(rc, truth)
-    assert c, "synthetic data should contain an upstream/downstream gate pair"
-    g = rc.gate(c)
-    b = "upper" if g.direction in ("below", "range") else "lower"
-    lim = getattr(g, b)
-    s = float(np.nanstd(rc.values(c)))
-    ts = lim + np.linspace(0, 6 * s, 13) * (1 if b == "upper" else -1)
-    mv = Move(c, b, np.sort(ts))
-    trade = tidy_grid("X", [mv], rc.grid([mv]))
-    # ask for grade g to vanish; nothing held: the search loosens and the downstream grade rises
-    res = search(trade, "X", [{"group_grade": g.grade_code, "type": "ratio", "value": 0.0}],
-                 baseline={"t1": lim}, hold={"enabled": False}, good_grade=rc.good, objective="min_change")
-    imp = res.impact.set_index("grade_code")
-    assert imp.loc[down, "new_value"] > imp.loc[down, "cur_value"] and bool(imp.loc[down, "side_effect"])
-    # holding the downstream grade at its current value makes the two targets conflict
-    cur_down = float(imp.loc[down, "cur_value"])
-    reachable = float(trade[(trade.grade_code == g.grade_code) & (trade.metric == "ratio")]["value"].min())
-    res2 = search(trade, "X", [{"group_grade": g.grade_code, "type": "ratio", "value": reachable},
-                               {"group_grade": down, "type": "ratio", "value": cur_down}],
-                  baseline={"t1": lim}, hold={"enabled": False}, good_grade=rc.good)
-    assert not res2.feasible
-    pair = {(x["group_grade"]) for p in res2.conflict_pairs for x in p}
-    assert {g.grade_code, down} <= pair
-
-
-def test_proposals_sweetspots_validation_tables(full):
-    d, cfg, job, truth = full
-    res = d / "out" / "results"
-    for name in ("criteria_proposal", "grade_impact", "sweet_spot", "tradeoff", "validation"):
-        df = pd.read_parquet(res / f"{name}.parquet")
-        assert not check_schema(name, df), name
-    props = pd.read_parquet(res / "criteria_proposal.parquet")
-    # the config targets g0010 <= 1 %: its gate gets a proposal that meets it on the sample
-    p = props[props["group_grade"] == "g0010"]
-    assert len(p) and set(props["decision"]) <= {"adopt", "propose", "review", "keep"}
-    sweet = pd.read_parquet(res / "sweet_spot.parquet")
-    assert sweet["feasible"].any()
-    val = pd.read_parquet(res / "validation.parquet")
-    # 6 sample trays: groups shrink so validation keeps 3 trays (not 1 per group)
-    assert set(val["decision"]) <= {"pass", "fail"} and (val["n_val_trays"] >= 3).all()
-    info = json.loads((res / "results_info.json").read_text())
-    assert info["s7"]["replay_trays"] == 6 and info["scenarios"]
-    ra = info["s8"]["rank_agreement"]
-    assert ("skipped" in ra) or (0 <= ra["overlap"] <= 1)
-    # exports
-    import openpyxl
-    xl = sorted((d / "out").glob("report_*.xlsx"))[-1]
-    names = openpyxl.load_workbook(xl, read_only=True).sheetnames
-    assert {"합격기준_제안", "리스크", "등급간영향", "스윗스팟"} <= set(names)
-    ab = d / "out" / "ai_bundle"
-    assert {p.name for p in ab.iterdir()} == {"findings.parquet", "criteria_proposal.parquet", "methodology.json",
-                                              "summary.md"}
-    for p in (d / "out" / "evidence").rglob("*.parquet"):
-        assert not ({"element_id", "egg_id"} & set(pd.read_parquet(p).columns)), p
-    assert len(list((d / "out" / "snapshots").iterdir())) == 1
 
 
 def test_snapshots_keep_and_rank_prev(full):
@@ -227,56 +109,27 @@ def test_incremental_refuses_changed_edges(job_dir):
         run_job(cfg)
 
 
-def test_new_targets_extend_cache_without_rebuild(job_dir):
+def test_more_candidates_extend_cache_without_rebuild(job_dir):
+    from egg_eval_tool.pipeline.monitor import pick_pairs
     from egg_eval_tool.pipeline.replay import build_replay
-    from egg_eval_tool.ui.server import App
 
     d, truth = job_dir
-    cfg = write_config(d, analysis={"replay": {"sample_trays": 4, "max_candidate_checks": 3, "cluster_top_k": 0}})
-    run_job(cfg)
+    cfg = write_config(d, analysis={"replay": {"sample_trays": 4}, "monitor": {"per_grade": 1}})
+    assert run_job(cfg)["state"] == "completed"
     job = load_job(cfg)
     rc = ReplayCache(replay_dir(job))
+    have = list(rc.manifest["columns"])
     before = {p.name: p.stat().st_mtime_ns for p in replay_dir(job).glob("*.parquet")}
-    have = set(rc.candidates)
-    # target a grade whose gates are not cached yet, from the sweet-spot screen
-    other = next(c for c in ordered_gates(job.checks()) if c.check_code not in have
-                 and c.grade_code not in {t["group_grade"] for t in job.config["targets"]})
-    app = App(str(cfg))
-    r = app.set_proposal_targets({"targets": [{"group_grade": other.grade_code, "type": "ratio", "value": 0.001},
-                                              {"group_grade": "g0001", "type": "ratio", "value": 0.5}]})
-    assert r["ok"] and r["targets"] == [{"group_grade": other.grade_code, "type": "ratio", "value": 0.001}]
-    job = load_job(cfg)
+    assert have and set(have) == set(pick_pairs(job, d / "out" / "results")["check_code"])
+    job.config["analysis"]["monitor"]["per_grade"] = 4            # more candidates: more raw columns
     man = build_replay(job)
-    assert other.check_code in man["candidates"] and set(have) <= set(man["columns"])
+    assert set(have) < set(man["columns"])
     log = [json.loads(x) for x in (job.state_dir / "log.jsonl").read_text().splitlines()]
     last = [x for x in log if x["event"] == "replay_build_done"][-1]
     assert last["built"] == 0 and last["extended"] == 4          # same trays, only the new columns queried
     rc2 = ReplayCache(replay_dir(job))
-    assert np.array_equal(rc2.values(rc.candidates[0]), rc.values(rc.candidates[0]), equal_nan=True)
-    # added values line up with the elements: replaying the new gate at its own limit is unchanged
-    g = rc2.gate(other.check_code)
-    b = "upper" if g.direction in ("below", "range") else "lower"
-    res = rc2.grid([Move(other.check_code, b, np.array([getattr(g, b)]))])
-    assert np.array_equal(res["counts"][0, 0], rc2.base_counts())
-    assert set(before) == {p.name for p in replay_dir(job).glob("*.parquet")}
-
-
-def test_hold_allows_sampling_noise_and_fidelity_guard(full):
-    from egg_eval_tool.methods.sweetspot import effective_targets
-    from egg_eval_tool.pipeline.propose import run_propose
-
-    wide = pd.DataFrame({("g9", "ratio"): [3 / 1000, 4 / 1000]})
-    wide.columns = pd.MultiIndex.from_tuples(wide.columns)
-    plain = effective_targets(wide, [], 0, {"tolerance": 0.001})[0]["value"]
-    noisy = effective_targets(wide, [], 0, {"tolerance": 0.001, "n": 1000, "noise_z": 2.0})[0]["value"]
-    assert plain < 4 / 1000 < noisy          # one more element out of three is not a violation any more
-
-    d, cfg, job, _ = full
-    job.config["analysis"]["replay"]["min_fidelity"] = 1.01   # nothing can reach it
-    info = run_propose(job, build=False)
-    props = pd.read_parquet(d / "out" / "results" / "criteria_proposal.parquet")
-    assert info["warning"] and not props["decision"].isin(["propose", "adopt"]).any()
-    assert props["warning"].notna().all() if len(props) else True
+    assert np.array_equal(rc2.values(have[0]), rc.values(have[0]), equal_nan=True)
+    assert np.array_equal(rc2.label, rc.label) and set(before) == {p.name for p in replay_dir(job).glob("*.parquet")}
 
 
 def test_results_marked_when_settings_change(full):
@@ -304,8 +157,9 @@ def test_results_marked_when_settings_change(full):
     assert any(x["label"] == "분석 기간" for x in b["diff"])
     b = basis(analysis__score__pi_min=0.9)   # scoring only: re-aggregate is enough
     assert b["stale"] and not b["needs_run"] and [x["part"] for x in b["diff"]] == ["analysis"]
-    b = basis(targets=[{"group_grade": "g0010", "type": "ratio", "value": 0.02}])   # proposals only
-    assert b["steps"] == {"S3": "fresh", "S7": "stale", "S8": "stale"} and not b["needs_run"]
+    b = basis(analysis__monitor__burden_target=0.1)   # monitoring definitions only
+    assert b["steps"] == {"S3": "fresh", "S7": "stale", "S8": "fresh"} and not b["needs_run"]
+    assert [x["part"] for x in b["diff"]] == ["monitor"]
     b = basis(work__max_workers=3)   # no effect on results
     assert not b["stale"]
 

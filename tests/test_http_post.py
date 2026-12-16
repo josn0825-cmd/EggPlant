@@ -24,7 +24,8 @@ def test_post_routes_read_body_once(job_dir):
 
         p = post("/api/criteria/parse", {"envs": [{"name": "환경1", "text": "등급\t아이템\t상한\ng0010\tcheck_0016\t15\n"}]})
         assert p["envs"][0]["rows"] == 1
-        assert post("/api/target_sets", {"name": "a", "targets": [], "tolerance": 0.001})["sets"][0]["name"] == "a"
+        d = post("/api/decision", {"key": "g0010|check_0016", "status": "hold", "memo": "m"})["decisions"]
+        assert d["g0010|check_0016"]["status"] == "hold" and post("/api/decision", {"key": "g0010|check_0016", "status": ""})["decisions"] == {}
         assert post("/api/config_form", {"values": {"work.max_workers": 2}})["ok"]
     finally:
         srv.shutdown()

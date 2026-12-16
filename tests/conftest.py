@@ -20,8 +20,6 @@ def write_config(dir_: Path, **overrides) -> Path:
         "source": {"adapter_class": "egg_eval_tool.synthetic:SyntheticSource", "params": {"data_dir": "./data"}},
         "criteria": {"mode": "file", "path": "./data/check_catalog.csv"},
         "policy_params": {"good_grade": "g0001", "label_mode": "provided"},
-        "targets": [{"group_grade": "g0010", "type": "ratio", "value": 0.01},
-                    {"group_grade": "g0020", "type": "count", "value": 20}],
         "work": {"max_workers": 1, "memory_budget_gb": 2, "state_dir": "./.state", "sampling_trays": 4},
         "output": {"dir": "./out"},
     }
