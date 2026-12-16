@@ -18,7 +18,7 @@ Planted signals
   * a rare grade with very few elements.
   * a cascade pair: some elements fail an upstream gate and a later gate of another grade
     (measured after the failure), so loosening the upstream limit moves them downstream.
-  * with ``map_signals`` (off by default, so the signals above stay as they are): map
+  * with ``map_signals`` (off by default, so the signals above stay as they are): round map
     coordinates and five checks for the signal screening. Some eggs carry a round weak zone;
     the "regional" grade fails inside it, the "isolated" grade fails at single random elements.
       ramp    rises smoothly towards the zone                      -> a wanted signal
@@ -227,6 +227,16 @@ def _xy(n_el: int) -> tuple[np.ndarray, np.ndarray]:
     return (idx % side) / max(side - 1, 1) * 2 - 1, (idx // side) / max(side - 1, 1) * 2 - 1
 
 
+def _xy_round(n_el: int) -> tuple[np.ndarray, np.ndarray]:
+    """Map coordinates: the ``n_el`` lattice points nearest the centre, row by row, so an egg is round."""
+    rad = int(np.ceil(np.sqrt(n_el / np.pi))) + 1
+    i, j = np.meshgrid(np.arange(-rad, rad + 1), np.arange(-rad, rad + 1))
+    i, j = i.ravel(), j.ravel()
+    keep = np.sort(np.argsort(i * i + j * j, kind="stable")[:n_el])
+    rmax = float(np.sqrt((i[keep] ** 2 + j[keep] ** 2).max())) or 1.0
+    return i[keep] / rmax, j[keep] / rmax
+
+
 def _positions(n_el: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     x, y = _xy(n_el)
     r = np.sqrt(x ** 2 + y ** 2) / np.sqrt(2)
@@ -300,7 +310,7 @@ def generate_tray(tray_no: int, spec: SynthSpec, checks: list[CheckMeta], truth:
     mp = truth.get("map")
     if mp:   # own stream: nothing above changes
         r3 = np.random.default_rng(20_000 + tray_no * 13 + spec.seed)
-        ex, ey = _xy(n_el)
+        ex, ey = _xy_round(n_el)
         px, py = np.tile(ex, spec.eggs_per_tray), np.tile(ey, spec.eggs_per_tray)
         has_zone = (r3.random(spec.eggs_per_tray) < 0.5)[egg]
         cx = r3.uniform(-0.6, 0.6, spec.eggs_per_tray)[egg]
