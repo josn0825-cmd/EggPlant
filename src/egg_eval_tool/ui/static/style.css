@@ -561,14 +561,14 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .eggpile { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .eggpile .pile { max-width: 100%; height: auto; overflow: visible; }
 .eggpile .egg { transition: transform .2s; }
-.eggpile .egg > g { transform-box: fill-box; transform-origin: 50% 100%; }
-.eggpile .egg:hover > g { animation: eggWobble .6s ease-in-out; }
-.eggpile .egg.drop > g { animation: eggDrop .55s cubic-bezier(.3,1.5,.5,1) both; animation-delay: var(--d, 0ms); }
-.eggpile .egg.next > g { animation: eggWobble 1.6s ease-in-out infinite; }
+.eggpile .egg > .an { transform-box: fill-box; transform-origin: 50% 100%; }
+.eggpile .egg:hover > .an { animation: eggWobble .6s ease-in-out; }
+.eggpile .egg.drop > .an { animation: eggDrop .55s cubic-bezier(.3,1.5,.5,1) both; animation-delay: var(--d, 0ms); }
+.eggpile .egg.next > .an { animation: eggWobble 1.6s ease-in-out infinite; }
 .eggpile .ep { text-align: center; } .eggpile .ep b { font: 600 26px var(--mono); letter-spacing: -0.04em; margin-right: 8px; } .eggpile .ep span { font-size: 12px; color: var(--ink-3); }
 @keyframes eggDrop { from { transform: translateY(-26px) scale(1, 1); opacity: 0; } 70% { transform: translateY(1px) scale(1.06, .92); opacity: 1; } to { transform: none; } }
 @keyframes eggWobble { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-8deg); } 75% { transform: rotate(8deg); } }
-@media (prefers-reduced-motion: reduce) { .eggpile .egg > g { animation: none !important; } .step.now .si svg { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .eggpile .egg > .an { animation: none !important; } .step.now .si svg { animation: none !important; } }
 .step .si { width: 30px; height: 30px; border-radius: 0; background: none !important; border: 0 !important; position: relative; }
 .step .si::after { display: none !important; }
 .step .si svg { width: 30px; height: 30px; }
@@ -579,3 +579,28 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .step.done .si .ok svg { width: 9px; height: 9px; }
 .step.now .si { color: var(--s4-ink); } .step.now .si svg { animation: eggWobble 1.4s ease-in-out infinite; transform-origin: 50% 90%; }
 .step.wait .si { color: var(--ink-3); opacity: .6; } .step.wait .si .shell { stroke-dasharray: 2.5 2.5; }
+/* egg touches */
+.empty:not(.loading):not(.bad)::before { content: ""; display: block; width: 64px; height: 44px; margin: 0 auto 8px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 44'%3E%3Cpath d='M4 22q28 22 56 0l-3 8q-25 18-50 0z' fill='%23d8ab73'/%3E%3Cpath d='M6 24q26 14 52 0' fill='none' stroke='%23a8773f' stroke-width='2'/%3E%3Cpath d='M9 29l8 3M20 33l9 1M35 34l9-1M47 32l8-4M12 26l-6-4M52 26l7-5' stroke='%23a8773f' stroke-width='1.6' stroke-linecap='round'/%3E%3Cellipse cx='32' cy='21' rx='22' ry='5' fill='%23b8864e' opacity='.45'/%3E%3Cpath d='M40 6l3 3M43 4l-1 4M46 7l-3 1' stroke='%23c8b8a0' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat; opacity: .9; }
+.empty.bad { color: var(--bad, #c0392b); }
+.spin { width: 14px; height: 18px; border: 1.5px solid #0000004d; border-radius: 50% 50% 50% 50% / 60% 60% 42% 42%; background: #fff6df; animation: eggRoll 1.1s ease-in-out infinite; }
+@keyframes eggRoll { 0% { transform: translateX(-9px) rotate(-80deg); } 50% { transform: translateX(9px) rotate(80deg); } 100% { transform: translateX(-9px) rotate(-80deg); } }
+.eggi { display: inline-block; vertical-align: -2px; margin-right: 4px; overflow: visible; }
+.lk .eggi { vertical-align: -2px; }
+.gdot { display: inline-block; width: 7px; height: 9px; border-radius: 50% 50% 50% 50% / 60% 60% 42% 42%; background: var(--gc); margin-right: 5px; vertical-align: -0.5px; box-shadow: inset 0 0 0 .5px #0000002e; }
+.gpill .gdot { width: 6px; height: 8px; margin-right: 4px; }
+.gn { white-space: nowrap; }
+.wh .hen { width: 20px; height: 20px; flex: none; margin: -3px 2px -3px -4px; }
+.hen.busy { animation: henBrood 2.4s ease-in-out infinite; transform-origin: 50% 90%; }
+.hen.off { opacity: .55; }
+@keyframes henBrood { 0%, 100% { transform: none; } 50% { transform: translateY(-1px) rotate(-3deg); } }
+.basketw { display: flex; justify-content: center; margin-top: 10px; }
+.basket { max-width: 100%; height: auto; }
+.basket.near_max, .basket.over_max { animation: eggWobble 1.2s ease-in-out infinite; transform-origin: 50% 90%; }
+.eggpile.done .hatch > .an { transform-box: fill-box; transform-origin: 50% 100%; }
+.eggpile.done .hatch.party > .an { animation: eggHatch .9s cubic-bezier(.3,1.6,.5,1) both; }
+@keyframes eggHatch { 0% { transform: scale(.2) translateY(20px); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: none; } }
+.eggpile .conf { animation: eggConf 1.4s ease-out both; animation-delay: var(--dl); }
+@keyframes eggConf { from { transform: none; opacity: 1; } to { transform: rotate(var(--a)) translateY(-70px); opacity: 0; } }
+.eggpile .conf { transform-box: fill-box; transform-origin: center; }
+.harvest { font-weight: 700; font-size: 13px; color: var(--hi-ink); background: var(--hi-bg); border: 1px solid var(--hi); padding: 3px 12px; border-radius: 999px; margin: 2px 0; }
+@media (prefers-reduced-motion: reduce) { .spin, .hen, .basket, .hatch > .an, .conf { animation: none !important; } }
