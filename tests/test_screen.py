@@ -80,16 +80,22 @@ def test_planted_signals_are_kept_or_screened_for_the_right_reason(mapped):
     m = _pairs(d)
     reg, iso = mp["regional_grade"], mp["isolated_grade"]
     ramp, halo, sharp = m.loc[(reg, mp["ramp"])], m.loc[(reg, mp["halo"])], m.loc[(reg, mp["sharp"])]
-    binary, spike = m.loc[(iso, mp["binary"])], m.loc[(iso, mp["spike"])]
+    binary, spike, jump = m.loc[(iso, mp["binary"])], m.loc[(iso, mp["spike"])], m.loc[(iso, mp["jump"])]
     # wanted: a smooth rise, and an abrupt plateau with a transition band around it
     assert ramp["screen"] == "" and ramp["score"] > 0 and ramp["retention"] > 0.8 and ramp["tail_share"] < 0.1
     assert halo["screen"] == "" and halo["score"] > 0 and halo["tail_share"] > 0.9
     assert halo["valley_ratio"] > 0.2 and halo["halo"] > 0.5
-    # screened: the same plateau with a sharp edge, a 0/1 check, single-element spikes
+    assert ramp["position"] == "region" and halo["position"] == "region"
+    # wanted as well: moderate values at random positions. Joined to the distribution, so a
+    # marginal signal; the map only says where it sits
+    assert spike["screen"] == "" and spike["score"] > 0 and spike["position"] == "random" and spike["retention"] < 0.4
+    assert spike["tail_share"] < 0.5
+    # screened: values cut off from the distribution (a plateau with a sharp edge, far jumps at
+    # random positions) and a 0/1 check
     assert sharp["screen"] == "step" and sharp["score"] == 0 and sharp["score_raw"] > 0.5
     assert sharp["valley_ratio"] < 0.2 and sharp["ext_adjacent"] > 0.9
+    assert jump["screen"] == "tail" and jump["score"] == 0 and jump["score_raw"] > 0.3 and jump["valley_ratio"] < 0.2
     assert binary["screen"] == "discrete" and binary["score"] == 0 and binary["score_raw"] > 0.3
-    assert spike["screen"] == "scatter" and spike["score"] == 0 and spike["retention"] < 0.4
     assert set(m["screen_basis"]) == {"raw"}
     # a grade's own gate check is annotated, never removed from the ranking
     gate = m.loc[(iso, mp["isolated_gate"])]
@@ -103,7 +109,8 @@ def test_planted_signals_are_kept_or_screened_for_the_right_reason(mapped):
     assert imp.loc[mp["binary"], "importance_volume"] == 0 and imp.loc[mp["ramp"], "importance_volume"] > 0
     info = json.loads((d / "out" / "results" / "results_info.json").read_text())["screen"]
     assert info["trays_with_stats"] == info["units"] == 30
-    assert info["by_reason"]["step"] >= 1 and info["by_reason"]["discrete"] >= 1 and info["by_reason"]["scatter"] >= 1
+    assert info["by_reason"]["step"] >= 1 and info["by_reason"]["discrete"] >= 1 and info["by_reason"]["tail"] >= 1
+    assert "scatter" not in info["by_reason"]
     assert info["screened"] == sum(info["by_reason"].values()) <= info["scored_before"]
 
 

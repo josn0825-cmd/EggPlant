@@ -29,9 +29,9 @@ const CASE = { case1: ["판정항목", "c1"], case2: ["타 등급 판정", "c2"]
 /* why a pair was set aside by the signal screening */
 const SCREEN = {
   discrete: ["이산형", "값이 사실상 0/1처럼 한 값에 몰려 있습니다"],
-  tail: ["극단값 주도", "효과가 극단값에서만 나오고, 몸통과 극단 사이에 중간값이 거의 없습니다"],
-  step: ["계단형", "극단값이 맵에서 뭉쳐 있지만 경계 주변에 중간값(전이 띠)이 없습니다"],
-  scatter: ["맵 비연속", "이웃 값으로 평활하면 효과가 사라집니다 (맵에서 점처럼 튐)"],
+  tail: ["급격한 이상치", "효과가 분포와 끊긴 극단값에서만 나옵니다 (몸통과 극단 사이에 중간값이 거의 없음)"],
+  step: ["계단형", "극단값이 맵에서 뭉쳐 있고 경계 주변에 중간값(전이 띠)이 없습니다"],
+  scatter: ["맵 비연속 (이전 규칙)", "이전 규칙으로 걸러진 항목입니다 · ‘다시 집계’하면 걸러지지 않고 위치 유형(산발형)으로 표시됩니다"],
   small: ["효과 작음", "효과 크기가 최소 효과 기준을 넘지 못합니다"],
 };
 const screenTag = (x) => x && SCREEN[x] ? `<span class="tag sg term"${tip(SCREEN[x][1])}>${SCREEN[x][0]}</span>` : "";
@@ -894,7 +894,7 @@ const V = {
           ${fld("analysis.screen.min_effect", "최소 효과", "number", "이보다 작은 효과는 제외", 'min="0" max="1" step="0.01"')}
           ${fld("analysis.screen.tail_share_max", "꼬리 기여율 상한", "number", "넘으면 극단값 주도", 'min="0" max="1" step="0.05"')}
           ${fld("analysis.screen.valley_min", "중간값 비율 하한", "number", "극단값 대비 중간값", 'min="0" step="0.05"')}
-          ${fld("analysis.screen.retention_min", "평활 유지율 하한", "number", "맵 좌표가 있을 때", 'min="0" max="1" step="0.05"')}
+          ${fld("analysis.screen.retention_min", "영역형 기준 (평활 유지율)", "number", "이 값 이상이면 영역형, 아니면 산발형 · 표시용", 'min="0" max="1" step="0.05"')}
           ${fld("analysis.screen.mode_mass_max", "한 값 쏠림 상한", "number", "넘으면 이산형", 'min="0.5" max="1" step="0.01"')}
           <label class="fld chk"><span>기존 tray 다시 처리<small>정밀 통계 · 맵 지표 채우기</small></span><input data-k="analysis.screen.backfill" type="checkbox" ${f["analysis.screen.backfill"] ? "checked" : ""}></label>
         </div>
@@ -914,7 +914,7 @@ const V = {
     const NAMES = { "data.date_from": "분석 시작일", "data.date_to": "분석 종료일", "work.max_workers": "최대 워커",
       "work.memory_budget_gb": "메모리 한도", "work.supervisor.db_max_concurrent": "DB 동시 조회 상한",
       "analysis.screen.min_effect": "최소 효과", "analysis.screen.tail_share_max": "꼬리 기여율 상한", "analysis.screen.valley_min": "중간값 비율 하한",
-      "analysis.screen.retention_min": "평활 유지율 하한", "analysis.screen.mode_mass_max": "한 값 쏠림 상한", "analysis.screen.backfill": "기존 tray 다시 처리" };
+      "analysis.screen.retention_min": "영역형 기준 (평활 유지율)", "analysis.screen.mode_mass_max": "한 값 쏠림 상한", "analysis.screen.backfill": "기존 tray 다시 처리" };
     const res = (el, r) => {
       if (!r.ok) { $(el).innerHTML = `<span class="bad-t">✕ 저장하지 않았습니다 · ${esc(r.message)}</span>`; return; }
       const t = new Date(r.saved_at * 1000).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });

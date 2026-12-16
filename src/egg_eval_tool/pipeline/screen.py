@@ -1,19 +1,25 @@
 """Signal screening in S3: which (grade x check) effects are not what the analysis is after.
 
-A pair is screened out (score set to 0, the original kept as ``score_raw``) for one reason:
+What counts is continuity of the VALUES: a marginal signal is one whose values join the body of
+the distribution and approach the limit, wherever the elements sit on the map. Continuity of
+POSITION (the elements forming one region) makes a signal clearer; its absence is no reason to
+drop it. A pair is screened out (score set to 0, the original kept as ``score_raw``) for one
+reason:
 
 ``discrete``  the check is 0/1-like: nearly all values fall on one value
 ``tail``      the effect comes from elements at extreme values with nothing in between
-              (no bridge of intermediate values), scattered over the map or without map data
+              (no bridge of intermediate values): abrupt outliers, cut off from the distribution
 ``step``      the same, with the extreme elements touching each other on the map and no
               transition band around them (a blob with a sharp edge)
-``scatter``   the effect disappears after replacing every element by the median of its
-              neighbours on the map (isolated points)
 ``small``     the effect is not larger than ``min_effect`` (interval null instead of zero)
 
-An effect driven by extreme values is kept when a transition exists: enough elements at
-intermediate values (``valley_min``) and, with map data, neighbours of the extreme elements that
-lean the same way (``halo_min``).
+An effect driven by extreme values is kept when the values are connected: enough elements at
+intermediate values (``valley_min``). Neighbours of the extreme elements leaning the same way on
+the map (``halo``) are reported as supporting evidence, not required.
+
+Position is reported, never used to screen: ``position`` is ``region`` when the effect survives
+replacing every element by the median of its map neighbours (``retention_min``), ``random`` when
+it does not (elements scattered over the map), empty without map data.
 
 Two sources of evidence:
 
@@ -34,7 +40,7 @@ from ..methods.meta import hanley_mcneil_se, pooled_auc
 from ..state.store import FileStateStore
 from .statsio import S2, dense_hist
 
-REASONS = ("discrete", "tail", "step", "scatter", "small")
+REASONS = ("discrete", "tail", "step", "small")
 DEFAULTS = {
     "enabled": True, "backfill": False, "body_sigma": 4.0, "extreme_sigma": 6.0, "min_good": 30,
     "min_effect": 0.05, "confidence_z": 1.645, "tail_share_max": 0.5, "valley_min": 0.2,
@@ -46,7 +52,7 @@ PAIR_SUMS = ("k", "cw", "cwy", "cwyy", "n", "ext", "bridge", "ncore", "contrib",
 CHECK_SUMS = ("trays", "sigma_zero", "n", "ext", "bridge", "moran_num", "moran_den", "map_trays", "map_ext",
               "map_ext_adj", "halo_sum", "halo_cnt")
 OUT_COLS = ["screen", "screen_basis", "score_raw", "core_theta", "tail_share", "ext_share", "valley_ratio",
-            "retention", "moran", "halo", "ext_adjacent", "mode_mass", "screen_trays"]
+            "retention", "moran", "halo", "ext_adjacent", "mode_mass", "screen_trays", "position"]
 
 
 def params(job) -> dict:
@@ -197,7 +203,6 @@ def apply_screen(m: pd.DataFrame, job, st: pd.DataFrame, profile: dict, acc: dic
     ext_share = np.full(n, np.nan)
     valley = np.full(n, np.nan)
     ret = np.full(n, np.nan)
-    ret_hi = np.full(n, np.nan)
     moran = np.full(n, np.nan)
     halo = np.full(n, np.nan)
     adj = np.full(n, np.nan)
@@ -238,10 +243,7 @@ def apply_screen(m: pd.DataFrame, job, st: pd.DataFrame, profile: dict, acc: dic
             dm = np.where(mk > 1, np.maximum((p["mwyy"][idx] - p["mwy"][idx] ** 2 / mw) / (mk - 1), 1.0), 1.0)
             map_se = np.where(has_map, np.sqrt(dm / mw), np.nan)
             clear = has_map & (np.abs(map_t) > 2 * map_se)        # the unsmoothed effect itself must be clear
-            sgn = np.sign(map_t)
             ret = np.where(clear, sm_t / map_t, np.nan)
-            # upper bound: smoothed values of neighbours overlap, so their error is taken twice as large
-            ret_hi = np.where(clear, (sm_t * sgn + z * 2 * map_se) / np.abs(map_t), np.nan)
             moran = np.where(ok & (q["moran_den"][cj] > 0), q["moran_num"][cj] / q["moran_den"][cj], np.nan)
             ext_map = np.where(ok, q["map_ext"][cj], 0)
             halo = np.where(ok & (q["halo_cnt"][cj] > 0), q["halo_sum"][cj] / q["halo_cnt"][cj], np.nan)
@@ -254,8 +256,8 @@ def apply_screen(m: pd.DataFrame, job, st: pd.DataFrame, profile: dict, acc: dic
     tail_drv = raw & (np.nan_to_num(tail) > tsm)
     valley_ok = np.nan_to_num(valley) >= float(P["valley_min"])
     map_ext_ok = has_map & (ext_map >= float(P["map"]["min_extremes"]))
-    halo_ok = np.where(map_ext_ok, np.nan_to_num(halo) >= float(P["halo_min"]), True)
-    supported = valley_ok & halo_ok
+    supported = valley_ok      # connected in value: elements at intermediate values. The transition band
+    #                            on the map (halo) is reported with the pair, not required
     use_core = tail_drv & ~supported
     # histogram evidence (pairs without raw statistics)
     h_core = m["h_core"].to_numpy(float)
@@ -269,11 +271,11 @@ def apply_screen(m: pd.DataFrame, job, st: pd.DataFrame, profile: dict, acc: dic
     same = np.sign(eff) == np.sign(theta)
     small = ~same | ((np.abs(eff) - z * eff_se) <= d0)
     clustered = map_ext_ok & (np.nan_to_num(adj) >= float(P["adjacent_min"]))
-    scatter = has_map & np.isfinite(ret_hi) & (ret_hi < float(P["retention_min"]))
+    # where the elements sit: one region or anywhere on the map. Reported, never a reason to screen
+    position = np.where(np.isfinite(ret), np.where(ret >= float(P["retention_min"]), "region", "random"), "")
 
     reason = np.full(n, "", dtype=object)
     reason[small] = "small"
-    reason[scatter] = "scatter"
     reason[(use_core | use_h) & small] = "tail"
     reason[use_core & small & clustered] = "step"
     reason[discrete] = "discrete"
@@ -286,6 +288,7 @@ def apply_screen(m: pd.DataFrame, job, st: pd.DataFrame, profile: dict, acc: dic
     m["tail_share"] = np.clip(np.where(raw, tail, h_tail), 0, 1)
     m["ext_share"], m["valley_ratio"], m["retention"] = ext_share, valley, np.clip(ret, -1, 2)
     m["moran"], m["halo"], m["ext_adjacent"] = moran, halo, adj
+    m["position"] = position
     m["screen_trays"] = strays.astype(int)
     out = (reason != "") & ~m["known_here"].to_numpy(bool)
     # a pair kept on its core effect is scored by it (never above the original score)

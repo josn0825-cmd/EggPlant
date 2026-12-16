@@ -148,9 +148,9 @@ function drawSignals() {
       <button class="fchip${SIG.marg ? " on" : ""}" data-marg${tip("마지널 위험(score C)이 있는 쌍만 · 기준선 안쪽 마지널 구간에 등급 원소가 몰려 있는 항목")}>마지널 구간만</button>
       <span class="sp"></span><label class="ssort">정렬<select data-sort>${Object.entries(SORTS).map(([k, v]) => `<option value="${k}"${SIG.sort === k ? " selected" : ""}>${v[0]}</option>`).join("")}</select></label></div>`;
   const head = `<div class="sh" style="grid-template-columns:${SIG_COLS}"><span>#</span><span>평가항목 · 한 줄 해석</span><span>분포 (정상 vs 등급)</span><span>등급</span><span>방향</span><span>${term("세기", "효과 δ")}</span>
-    <span${tip("등급 원소 중앙값이 기준선에서 얼마나 떨어져 있는지 (정상군 σ 단위)")} class="term">기준선과 거리</span><span${tip("맵에서 이웃한 element와 값이 이어지는지 (그림은 유형을 나타내는 기호)")} class="term">맵 연속성</span><span>${term("기간 일관성", "안정성 π")}</span></div>`;
+    <span${tip("등급 원소 중앙값이 기준선에서 얼마나 떨어져 있는지 (정상군 σ 단위)")} class="term">기준선과 거리</span><span${tip("값이 분포와 이어지면 위치와 상관없이 마지널입니다.<br><b>영역형</b> 맵에서 한 영역으로 모임 (더 명확)<br><b>산발형</b> 맵 전체에 무작위로 흩어짐<br>그림은 유형을 나타내는 기호입니다")} class="term">위치 유형</span><span>${term("기간 일관성", "안정성 π")}</span></div>`;
   const key = `<div class="skey"><span><i class="ln" style="background:${C.teal}"></i>정상</span><span><i class="ln" style="background:${C.coral}"></i>해당 등급</span><span><i class="ln" style="background:${C.amberHi}"></i>기준선</span><span><i style="background:${C.margin}"></i>마지널 구간</span>
-    <span class="gk">${mapGlyph("smooth", 16)}연속 ${mapGlyph("halo", 16)}전이 띠 ${mapGlyph("step", 16)}계단형 ${mapGlyph("scatter", 16)}비연속 ${mapGlyph("binary", 16)}0/1형</span><span class="sp"></span><span class="dim">행을 누르면 근거 · <kbd>↑</kbd><kbd>↓</kbd> 이동</span></div>`;
+    <span class="gk">${mapGlyph("smooth", 16)}영역형 ${mapGlyph("scatter", 16)}산발형 ${mapGlyph("step", 16)}계단형 ${mapGlyph("binary", 16)}급격한 이상치 · 0/1형</span><span class="sp"></span><span class="dim">행을 누르면 근거 · <kbd>↑</kbd><kbd>↓</kbd> 이동</span></div>`;
   const keep = $(".slist") ? $(".slist").scrollTop : 0;
   view(split
     ? `${bar}<div class="sigsplit"><div class="card slist">${body}<div class="skb"><kbd>↑</kbd><kbd>↓</kbd> 다음 항목 <kbd>Esc</kbd> 목록만 보기</div></div><div class="card sdetail" id="sigdetail"></div></div>`
@@ -238,7 +238,7 @@ function verdictOf(grade, m, ctype, gate, cont) {
   const pts = [];
   if (m.pi_stability != null) pts.push([m.pi_stability >= 0.7 ? "ok" : "warn", `기간 블록의 ${fmt(m.pi_stability * 100, 0)}%에서 같은 방향`]);
   if (cont.none) pts.push(["na", "맵 통계 없음"]);
-  else if (!cont.bad) pts.push(["ok", cont.kind === "halo" ? "극단값 둘레에 전이 띠가 있음" : "맵에서 이웃과 값이 이어짐"]);
+  else if (!cont.bad) pts.push(["ok", cont.pos === "region" ? "맵에서 한 영역으로 모임 (영역형)" : "위치는 무작위, 값은 분포와 이어짐 (산발형)"]);
   if (m.screen && SCREEN[m.screen]) pts.push(["warn", `${SCREEN[m.screen][0]}: ${SCREEN[m.screen][1]}${m.known_here ? " (판정항목이라 순위는 유지)" : ""}`]);
   else if (m.screen_basis) pts.push(["ok", "가비지 판정 통과"]);
   return { big, badge, pts };
@@ -274,11 +274,12 @@ async function renderDetail(el, grade, check, opts = {}) {
       gz("기준선과 거리", !pos ? "–" : pos.none ? "기준 없음" : pos.d == null ? "" : pos.d < 0 ? "기준선 넘음" : pos.d <= pos.k ? "마지널 구간" : "기준선과 멂", pos && pos.d != null && pos.d <= pos.k ? "ok" : "",
         pt.main, limitAxis(pos, m.margin_sigma),
         !pos ? "분포 데이터 없음" : pos.none ? `이 방향(${pos.name})에는 기준이 없습니다` : `등급 원소의 ${pc(pos.out)}가 ${pos.name} 밖, ${pc(pos.marg)}가 마지널 구간 · 큰 점 = 등급 중앙값`),
-      gz("맵 연속성", cont.none ? "통계 없음" : cont.name, cont.bad ? "warn" : cont.none ? "" : "ok",
-        `<span class="gg">${mapGlyph(cont.kind, 28)}${m.retention != null ? `유지율 ${fmt(m.retention, 2)}` : cont.none ? "–" : cont.name}</span>`,
+      gz("위치 유형", cont.none ? "통계 없음" : cont.name, cont.bad ? "warn" : cont.none ? "" : "ok",
+        `<span class="gg">${mapGlyph(cont.kind, 28)}${cont.none ? "–" : cont.name}</span>`,
         m.retention != null ? gaugeTrack(Math.max(0, m.retention) / 1.25, [retMin / 1.25, 1], retMin / 1.25, cont.bad ? C.amber : C.teal) : "",
         cont.none ? "좌표 컬럼(position_x · position_y)이 있는 tray부터 계산됩니다"
-          : m.retention != null ? `이웃과 고른 뒤 남는 효과의 비율 · 점선 = 하한 ${fmt(retMin, 2)}${m.halo != null ? ` · 전이 띠 ${fmt(m.halo, 1)}σ` : ""}` : (SCREEN[m.screen] || ["", ""])[1])].join("");
+          : cont.bad ? (SCREEN[m.screen] || ["", ""])[1]
+            : m.retention != null ? `이웃과 고른 뒤 남는 효과 ${fmt(m.retention, 2)} · 점선(${fmt(retMin, 2)}) 위는 영역형, 아래는 산발형 · 어느 쪽이든 모니터링 대상` : "")].join("");
     const st1 = [["효과 δ", m.theta_shrunk], ["score A", m.score], ["score C", m.score_C], ["lfsr", m.lfsr], ["안정성 π", m.pi_stability], ["n", m.n_total], ["n_eff", m.n_eff_total], ["τ²", m.tau2],
       ["마지널 σ", m.margin_sigma], ["꼬리 거리 σ", m.margin_tail_sigma]];
     const st2 = m.screen_basis ? [["몸통 효과", m.core_theta], ["꼬리 기여율", m.tail_share], ["중간값 비율", m.valley_ratio], ["평활 유지율", m.retention], ["Moran's I", m.moran], ["전이 띠", m.halo],
@@ -330,7 +331,7 @@ async function viewOverview() {
       <div class="fsay">정상보다 <em class="${isUp(r) ? "" : "lo"}">${sigSay(r)}</em></div>
       <div class="fspk">${r.cached ? `<span class="spk wait" data-spark="${esc(r.key)}" data-h="78" data-lab="1"></span>` : ""}</div>
       <div class="fm"><div>세기<span>${seg5(strengthOf(r.theta_shrunk), true)}</span></div><div>기간 일관성<span>${piDots(r.pi_stability)}</span></div>
-        <div>기준선과 거리<span class="mg" data-mg="${esc(r.key)}" data-th="${r.theta_shrunk || 0}" data-sub="0"><span class="dim">–</span></span></div><div>맵 연속성${contCell(r, 20)}</div></div></a>`;
+        <div>기준선과 거리<span class="mg" data-mg="${esc(r.key)}" data-th="${r.theta_shrunk || 0}" data-sub="0"><span class="dim">–</span></span></div><div>위치 유형${contCell(r, 20)}</div></div></a>`;
   const finds = picks.length ? `<h3 class="ovh">먼저 볼 신호<small>${c3 ? `신규 후보 ${c3}개 중 점수 상위` : "신규 후보가 없어 점수 상위 신호를 보여 줍니다"}</small><span class="sp"></span><a class="lnk" href="#signals">신호 탐색 ›</a></h3><div class="finds">${picks.map(find).join("")}</div>` : "";
   // one line per grade: reject volume and its strongest checks
   const perGrade = ov.per_grade.filter((g) => g.n_first_fail).sort((a, b) => b.n_first_fail - a.n_first_fail);
