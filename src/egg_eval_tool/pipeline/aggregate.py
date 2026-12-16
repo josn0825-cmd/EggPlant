@@ -486,7 +486,8 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
             "pairs": int(len(m)), "paths": m["path"].value_counts().to_dict(),
             "scored": int((m["score"] > 0).sum()), "weeks_merged": merged,
             "stability_blocks": int(m.attrs.get("stability_blocks", 0)), "tables": written,
-            "method": METHOD_NOTE, "screen": m.attrs.get("screen")}
+            "method": METHOD_NOTE, "screen": m.attrs.get("screen"),
+            "cases": {str(k): int(v) for k, v in cases["case_type"].value_counts().items()}}
     from .basis import stamp
     info["basis"] = {"S3": stamp(job, "S3", units=len(ids))}   # S7/S8 add theirs when they run
     atomic_write_json(out_dir / "results_info.json", info)

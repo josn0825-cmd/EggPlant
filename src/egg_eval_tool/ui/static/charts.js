@@ -377,7 +377,8 @@ function curves1D(el, res, targets) {
     const bx = x(res.best.t1);
     s += `<line x1="${bx}" x2="${bx}" y1="${T}" y2="${H - B}" stroke="${C.ink}" stroke-width="1.5"/>`;
     series.forEach((sr) => { const p = sr.pts.find((q) => q.t === res.best.t1); if (p) s += `<circle cx="${bx}" cy="${y(p.r)}" r="5" fill="${sr.color}" stroke="${C.panel}" stroke-width="2"/>`; });
-    s += `<text class="lab" x="${bx + 8}" y="${T + 14}">${res.feasible ? "권장점" : "최소 위반"}</text>`;
+    if (res.feasible) s += `<g transform="translate(${bx} ${T + 9})"><g transform="translate(0 -6) scale(5.2)">${eggArt("gold", "sw")}</g><path d="M-14 -1q14 8 28 0l-3 6.5q-11 5-22 0z" fill="#c99a62" stroke="#9a6f3e" stroke-width=".8" stroke-linejoin="round"/></g>`;
+    s += `<text class="lab" x="${bx + (res.feasible ? 20 : 8)}" y="${T + 14}">${res.feasible ? "권장점" : "최소 위반"}</text>`;
   }
   ts.forEach((t) => {
     const rows = series.map((sr) => { const p = sr.pts.find((q) => q.t === t); return `${esc(sr.t.group_grade)} ${fmt(p.v, 4)} (${fmt(p.r * 100, 0)}%)`; });
@@ -464,39 +465,35 @@ function eggArt(kind, id) {
     default: return body("#fff8ec") + shine;
   }
 }
-/* the run page's progress: a pile of 50 eggs (each 2%) that fills bottom-up */
+/* the run page's progress: one tray of 25 cells (4% each) filled in reading order.
+   Plain eggs only; the last cell of each row (every 20%) holds a keepsake egg. */
 let EGG_SHOWN = null;
 let EGG_PARTY = false;
+const CARTON_BASE = ["plain", "face", "brown"], CARTON_PRIZE = ["stripe", "polka", "night", "rainbow", "gold"];
 function eggPile(pct, label, sub, total, done) {
-  const rows = [12, 11, 10, 9, 8], N = rows.reduce((a, b) => a + b, 0), p = Math.max(0, Math.min(1, pct || 0));
-  const filled = Math.floor(p * N + 1e-9), r = 10.5, dx = 23.5, dy = 23, W = rows[0] * dx + 8, H = (rows.length + (done ? 1.2 : 0)) * dy + 22;
+  const N = 25, p = Math.max(0, Math.min(1, pct || 0)), filled = Math.floor(p * N + 1e-9);
+  const W = 236, pad = 13, c = (W - 2 * pad) / 5, r = c * 0.3, top = done ? 30 : 0, H = W + top;
   const fresh = EGG_SHOWN != null && filled > EGG_SHOWN ? EGG_SHOWN : filled; EGG_SHOWN = filled;
+  const nameOf = (k) => (EGG_KINDS.find((e) => e[0] === k) || ["", ""])[1];
   let s = `<svg class="pile" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="진행 ${Math.round(p * 100)}%">`;
-  s += `<path d="M2,${H - 6}Q${W / 2},${H + 4} ${W - 2},${H - 6}" fill="none" stroke="var(--line-2)" stroke-width="3" stroke-linecap="round"/>`;
-  let k = 0;
-  rows.forEach((n, ri) => {
-    const y = H - 18 - ri * dy, x0 = (W - (n - 1) * dx) / 2;
-    for (let j = 0; j < n; j++, k++) {
-      const cx = x0 + j * dx, per = total ? total / N : 0;
-      const span = total ? `${Math.floor(k * per) + 1}~${Math.floor((k + 1) * per)} tray` : `${k * 2}~${k * 2 + 2}%`;
-      if (k < filled) {
-        const [kind, name] = eggKind(k);
-        s += `<g class="egg${k >= fresh ? " drop" : ""}" style="--d:${(k - fresh) * 60}ms" transform="translate(${cx} ${y})"${tip(`${name}<br>${span}`)}><g class="an"><g transform="scale(${r})">${eggArt(kind, k)}</g></g></g>`;
-      } else if (k === filled && p > 0 && p < 1) {
-        s += `<g class="egg next" transform="translate(${cx} ${y})"${tip(`부화 중… ${span}`)}><g class="an"><g transform="scale(${r})"><path d="${EGG_D}" fill="#fff1d2" stroke="#d08a1e" stroke-width="0.1" stroke-dasharray="0.25 0.18"/></g></g></g>`;
-      } else {
-        s += `<g transform="translate(${cx} ${y}) scale(${r})"><path d="${EGG_D}" fill="none" stroke="var(--line-2)" stroke-width="0.06" stroke-dasharray="0.15 0.25" opacity=".55"/></g>`;
-      }
+  s += `<rect x="1.5" y="${top + 1.5}" width="${W - 3}" height="${W - 3}" rx="24" fill="#ead9bd" stroke="#cdb48d" stroke-width="2"/>`;
+  for (let k = 0; k < N; k++) {
+    const row = Math.floor(k / 5), cx = pad + (k % 5 + 0.5) * c, cy = top + pad + (row + 0.5) * c, per = total ? total / N : 0;
+    const span = total ? `${(Math.floor(k * per) + 1).toLocaleString()}~${Math.floor((k + 1) * per).toLocaleString()} tray` : `${k * 4}~${k * 4 + 4}%`;
+    s += `<circle cx="${cx}" cy="${cy}" r="${c * 0.41}" fill="#dcc7a4"/><circle cx="${cx}" cy="${cy + 1.5}" r="${c * 0.35}" fill="#d1b98f" opacity=".55"/>`;
+    if (k < filled) {
+      const prize = k % 5 === 4, kind = prize ? CARTON_PRIZE[row] : CARTON_BASE[(k * 2 + row) % 3];
+      s += `<g class="egg${k >= fresh ? " drop" : ""}" style="--d:${(k - fresh) * 70}ms" transform="translate(${cx} ${cy - 1})"${tip(`${nameOf(kind)}${prize ? ` · ${(row + 1) * 20}% 기념` : ""}<br>${span}`)}><g class="an"><g transform="scale(${r})">${eggArt(kind, "c" + k)}</g></g></g>`;
+    } else if (k === filled && p > 0 && p < 1) {
+      s += `<g class="egg next" transform="translate(${cx} ${cy - 1})"${tip(`품는 중… ${span}`)}><g class="an"><g transform="scale(${r})"><path d="${EGG_D}" fill="#fff8ec" fill-opacity=".6" stroke="#a35500" stroke-width="0.1" stroke-dasharray="0.22 0.2"/></g></g></g>`;
     }
-  });
+  }
   if (done) {
     const party = !EGG_PARTY; EGG_PARTY = true;
-    const ty = H - 18 - rows.length * dy;
-    s += `<g class="hatch${party ? " party" : ""}" transform="translate(${W / 2} ${ty})"><g class="an"><g transform="scale(${r * 1.25})">${eggArt("chick", "top")}</g></g></g>`;
-    if (party) s += [...Array(14)].map((_, i) => `<circle class="conf" cx="${W / 2}" cy="${ty}" r="2.4" fill="${GRADE_HUES[i % 12]}" style="--a:${i * 360 / 14}deg;--dl:${(i % 4) * 40}ms"/>`).join("");
+    s += `<g class="hatch${party ? " party" : ""}" transform="translate(${W / 2} ${top - 4})"><g class="an"><g transform="scale(${r * 1.7})">${eggArt("chick", "top")}</g></g></g>`;
+    if (party) s += [...Array(14)].map((_, i) => `<circle class="conf" cx="${W / 2}" cy="${top}" r="2.4" fill="${GRADE_HUES[i % 12]}" style="--a:${i * 360 / 14}deg;--dl:${(i % 4) * 40}ms"/>`).join("");
   } else EGG_PARTY = false;
-  const top = done ? `<div class="harvest">모든 달걀 수확 완료!</div>` : "";
-  return `<div class="eggpile${done ? " done" : ""}">${s}</svg>${top}<div class="ep"><b>${esc(label)}</b><span>${esc(sub)}</span></div></div>`;
+  return `<div class="eggpile${done ? " done" : ""}">${s}</svg><div class="ep"><b>${esc(label)}</b><span>${esc(sub)}</span></div></div>`;
 }
 /* step icons: one small egg per pipeline step */
 const STEP_EGG = {
@@ -527,21 +524,29 @@ function gradeColor(g) {
 }
 const gdot = (g) => `<i class="gdot" style="--gc:${gradeColor(g)}"></i>`;
 const gname = (g) => `<span class="gn">${gdot(g)}${esc(g)}</span>`;
-/* worker hens: brooding while busy, dozing while idle, startled on restart wait, empty nest when off */
-function henIcon(state) {
-  const nest = `<path d="M3 22.5q11 5 22 0l-1.5 3q-9.5 3.5-19 0z" fill="#c99a62"/><path d="M5 23.5l3 1.2M10 24.6l3 .4M16 25l3-.4M21 24.6l2.6-1.1" stroke="#9a6f3e" stroke-width=".8"/>`;
-  if (state === "off") return `<svg class="hen off" viewBox="0 0 28 28" aria-hidden="true">${nest}</svg>`;
-  const egg = state === "busy" ? `<g class="brood"><ellipse cx="22.6" cy="21.2" rx="2.4" ry="3" fill="#fff6df" stroke="#0000004d" stroke-width=".6"/><ellipse cx="4.8" cy="21.8" rx="2" ry="2.5" fill="#e8bf8f" stroke="#0000004d" stroke-width=".6"/></g>` : "";
-  const eye = state === "idle" ? `<path d="M16.2 9.8h2" stroke="#3b2f2a" stroke-width="1" stroke-linecap="round"/>` :
-    state === "bad" ? `<circle cx="17.2" cy="9.6" r="1.3" fill="#fff" stroke="#3b2f2a" stroke-width=".7"/><circle cx="17.2" cy="9.6" r=".5" fill="#3b2f2a"/>` : `<circle cx="17.2" cy="9.7" r=".9" fill="#3b2f2a"/>`;
-  const extra = state === "idle" ? `<path d="M22 3h2.6l-2.6 2.6h2.6" fill="none" stroke="#8a78f0" stroke-width=".9" stroke-linecap="round" stroke-linejoin="round"/>` :
-    state === "bad" ? `<path d="M24 2.5v4" stroke="#e0533d" stroke-width="1.6" stroke-linecap="round"/><circle cx="24" cy="8.6" r=".9" fill="#e0533d"/>` :
-    state === "start" ? `<path d="M3 12h3M2 15h4" stroke="var(--ink-3)" stroke-width=".9" stroke-linecap="round"/>` : "";
-  return `<svg class="hen ${state}" viewBox="0 0 28 28" aria-hidden="true">
-    <path d="M6 19c0-5 3.5-8.5 8-8.5c1-3 2.2-4.5 4-4.5c2.4 0 3.6 2 3.6 4.4c0 2-.8 3-1.6 4c1 1.3 1.6 3 1.6 4.6c0 4-3.6 6-7.8 6S6 23.5 6 19z" fill="#fffaf2" stroke="#0000004d" stroke-width=".7"/>
-    <path d="M17 6.2c.3-1.6 1.2-2.4 2-2.2c.2.8-.3 1.3.1 1.6c.7-.6 1.6-.3 1.6.6" fill="#ff6b6b"/>
-    <path d="M21.4 10.2l2.4.9l-2.4.9z" fill="#ffa53d"/><path d="M20.6 12.2q.5 1.6-.6 2" fill="none" stroke="#ff6b6b" stroke-width="1" stroke-linecap="round"/>
-    <path d="M8.5 17.5q3 3.5 7.5 1.2" fill="none" stroke="#0000003a" stroke-width=".8" stroke-linecap="round"/>${eye}${extra}${egg}${nest}</svg>`;
+/* worker indicator: an egg inside a three-part ring (load, compute, write). The colour is the
+   state: working, waiting, starting, waiting to restart, off. */
+const WK_EGG = "M24 13.4c4.6 0 7 6.2 7 11.2a7 7 0 0 1-14 0c0-5 2.4-11.2 7-11.2z";
+function workerEgg(state, phase = 0, size = 40) {
+  const col = { busy: "var(--hi)", idle: "var(--ink-3)", start: "var(--s3)", bad: "var(--lo)", off: "var(--line-2)" }[state] || "var(--ink-3)";
+  const open = `<svg class="wkegg ${state}" width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true">`;
+  if (state === "off") return `${open}<path d="${WK_EGG}" fill="none" stroke="${col}" stroke-width="1.8" stroke-dasharray="2.6 3"/></svg>`;
+  const pt = (a) => `${(24 + 20 * Math.sin(a * Math.PI / 180)).toFixed(2)} ${(23.5 - 20 * Math.cos(a * Math.PI / 180)).toFixed(2)}`;
+  const ring = [0, 1, 2].map((i) => {
+    const on = state === "busy" && i < phase, cur = state === "busy" && i === phase - 1;
+    return `<path class="${cur ? "cur" : ""}" d="M${pt(8 + i * 120)}A20 20 0 0 1 ${pt(112 + i * 120)}" fill="none" stroke="${on || state === "bad" ? col : "var(--line)"}" stroke-width="3.6" stroke-linecap="round"${state === "bad" ? ' stroke-dasharray="2 5"' : ""}/>`;
+  }).join("");
+  const inner = state === "idle" ? `<path d="M21 24.4h6" stroke="${col}" stroke-width="1.8" stroke-linecap="round"/>`
+    : state === "bad" ? `<path d="M17.6 22.4l2.6 1.6 1.9-2.2 2.4 2.2 2.2-2.3 2.6 2" fill="none" stroke="${col}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`
+      : state === "start" ? `<circle cx="24" cy="24.6" r="1.6" fill="${col}"/>` : "";
+  return `${open}${ring}<path d="${WK_EGG}" fill="${state === "busy" ? col : "var(--panel)"}" fill-opacity="${state === "busy" ? 0.16 : 1}" stroke="${col}" stroke-width="2"/>${inner}</svg>`;
+}
+/* an egg that fills from the bottom: progress wherever there is no room for a bar */
+let GAUGE_UID = 0;
+function eggGauge(p, h = 20, color = "var(--hi)") {
+  const id = "eg" + GAUGE_UID++, v = Math.max(0, Math.min(1, p || 0));
+  return `<svg class="eggg" width="${(h * 0.8).toFixed(1)}" height="${h}" viewBox="-1.1 -1.42 2.2 2.75" aria-hidden="true"><defs><clipPath id="${id}"><path d="${EGG_D}"/></clipPath></defs>
+    <path d="${EGG_D}" fill="var(--panel)"/><rect clip-path="url(#${id})" x="-1" y="${(1.25 - 2.55 * v).toFixed(3)}" width="2" height="3" fill="${color}" opacity=".88"/><path d="${EGG_D}" fill="none" stroke="#0000004d" stroke-width="0.09"/></svg>`;
 }
 /* storage basket: 18 egg slots filled by used/max, dashed line at target */
 function eggBasket(ratio, target, level) {

@@ -44,7 +44,7 @@ function dirTag(theta) { return theta < 0 ? `<span class="tag term cw"${gtip("�
 function notify(msg, err = true) {
   let t = $("#toast");
   if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
-  t.className = err ? "err" : ""; t.textContent = msg; t.style.display = "block";
+  t.className = err ? "err" : ""; t.innerHTML = `${eggIcon(err ? "cracked" : "chick", 22)}<span></span>`; t.lastElementChild.textContent = msg; t.style.display = "flex";
   clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = "none"; }, 4500);
 }
 /* results made under earlier settings: shared wording for the run page and the result pages */
@@ -154,6 +154,14 @@ async function refreshHeader() {
     const p = $("#state");
     p.className = "pill " + s + (["completed", "idle"].includes(s) && !STATUS.worker_alive ? " hide" : "");
     p.lastElementChild.textContent = (STATE[s] || s) + (st.units_total ? ` · ${st.units_done}/${st.units_total}` : "");
+    // progress stays in sight on every screen: header pill, sidebar nest, tab title
+    const frac = st.units_total ? (st.units_done || 0) / st.units_total : 0, live = ["running", "stopping", "paused"].includes(s) && st.units_total;
+    const gcol = s === "paused" || s === "stopping" ? "var(--s4)" : s === "failed" ? "var(--lo)" : "var(--hi)";
+    p.firstElementChild.outerHTML = `<i class="g">${eggGauge(frac, 18, gcol)}</i>`;
+    const P = st.progress, left = P && P.finish_at ? Math.max(P.finish_at - Date.now() / 1000, 0) : P ? P.eta_seconds : null;
+    $("#nest").className = "nest" + (live ? "" : " hide");
+    if (live) $("#nest").innerHTML = `${eggGauge(frac, 34, gcol)}<div class="nt"><b>${fmt(frac * 100, 0)}%</b><small>${STATE[s] || s}${s === "running" && left != null ? ` · ${hm(left)} 남음` : ""}</small></div>`;
+    document.title = (live ? `${fmt(frac * 100, 0)}% · ` : "") + "Egg Plant";
     $("#foot").textContent = `job ${STATUS.job_id}`;
     $("#ver").textContent = `v${STATUS.version} · M4`;
   } catch (e) { /* server restarting */ }
@@ -319,24 +327,32 @@ function progressBlock(s, st) {
   const P = s.progress, now = Date.now() / 1000;
   const alive = st.worker_alive, state = s.state || "idle";
   const done = s.units_done ?? 0, total = s.units_total ?? 0;
-  let head, sub = "";
-  if (!P || !total) { head = state === "completed" ? `소요 ${hm(s.elapsed_seconds)}` : "시작 전"; }
-  else if (state === "completed" || P.state === "finished") {
-    head = `소요 ${hm(s.elapsed_seconds)}`;
-    sub = P.rate_overall_per_min ? `평균 ${fmt(P.rate_overall_per_min, 1)} tray/분` : "";
-  } else {
-    const left = P.finish_at ? Math.max(P.finish_at - now, 0) : P.eta_seconds;
-    const paused = state === "paused" || P.state === "pause";
-    head = left == null ? "남은 시간 계산 중" : `남은 시간 약 ${hm(left)}`;
-    sub = paused ? "일시정지 중 · 재개하면 다시 계산" : P.finish_at ? `S2 완료 예정 ${clock(now + left)}` : "";
-    if (!alive && !paused) sub = "실행 중이 아님";
-  }
+  // one sentence for where the run stands; the icon is the mood (chick: fine, sleepy: waiting, cracked: needs a look)
+  const g = s.governor, nFail = (s.failed_units || []).length, nests = g ? g.busy : s.workers;
+  const paused = state === "paused" || (P && P.state === "pause");
+  const left = P && total && P.state !== "finished" ? (P.finish_at ? Math.max(P.finish_at - now, 0) : P.eta_seconds) : null;
+  let mood = "plain", head = "아직 시작 전이에요", sub = "시작을 누르면 품기 시작해요";
+  if (state === "failed") { mood = "cracked"; head = "앗, 깨졌어요"; sub = "아래 로그에서 원인을 확인하세요"; }
+  else if (s.storage_blocked) { mood = "sleepy"; head = "저장 한도에 닿아 멈췄어요"; sub = "저장소를 정리한 뒤 재개를 누르세요"; }
+  else if (st.post_running || (alive && POST.includes(s.phase))) { mood = "chick"; head = "다 품었어요 · 지금은 알을 세는 중이에요"; sub = "집계 · 기준 제안 · 검증"; }
+  else if (state === "completed" || (P && P.state === "finished")) {
+    mood = "chick"; head = `다 끝났어요 · ${hm(s.elapsed_seconds)} 걸렸어요`;
+    sub = P && P.rate_overall_per_min ? `평균 ${fmt(P.rate_overall_per_min, 1)} tray/분` : "";
+  } else if (paused) { mood = "sleepy"; head = "일시정지 중이에요"; sub = "재개를 누르면 이어서 품어요"; }
+  else if (alive && P && total) {
+    const eta = left == null ? "남은 시간 계산 중" : `약 ${hm(left)} 남았어요`;
+    const tight = { mem_pause: "메모리가 빠듯해서 새 둥지는 잠시 미뤄요", mem_shrink: "메모리가 빠듯해서 둥지를 줄였어요", mem_kill: "메모리가 모자라 둥지를 급히 비웠어요" }[g && g.admission];
+    if (tight) { mood = "sleepy"; head = `${tight} · ${eta}`; }
+    else head = `둥지 ${nests ?? "–"}곳에서 품는 중이에요 · ${eta}`;
+    sub = P.finish_at && left != null ? `S2 완료 예정 ${clock(now + left)}` : "";
+    if (nFail) sub += `${sub ? " · " : ""}tray ${nFail}개는 깨져서 끝나고 다시 시도해요`;
+  } else if (total && done < total && (done || ["stopped", "partial"].includes(state))) { head = `${done.toLocaleString()} / ${total.toLocaleString()}에서 멈춰 있어요`; sub = "재개를 누르면 이어서 품어요"; }
   const post = P && P.post_eta_seconds && P.state !== "finished" ? `<span class="term"${tip("S2 다음 집계 · 기준 제안(표본 tray 재조회) · 검증 · 내보내기의 대략적인 시간")}>이후 집계·제안 약 ${hm(P.post_eta_seconds)}</span>` : "";
   const busy = s.governor ? s.governor.busy : P ? P.busy : s.workers;
   const tgt = s.governor ? s.governor.target : s.workers;
   const rate = P && (P.rate_recent_per_min || P.rate_overall_per_min);
   const stat = (k, v, t) => `<div class="stat"><div class="k">${t ? term(k, t) : k}</div><div class="v">${v}</div></div>`;
-  return `<div class="ph"><div><div class="pt">${head}</div><div class="ps dim">${sub}${sub && post ? " · " : ""}${post}</div></div>
+  return `<div class="ph"><div class="say">${eggIcon(mood, 46, "mood")}<div class="bub"><div class="pt">${head}</div><div class="ps dim">${sub}${sub && post ? " · " : ""}${post}</div></div></div>
       <div class="pc mono"><b>${done.toLocaleString()}</b> / ${total.toLocaleString()} tray</div></div>
     ${progressChart(P, total, now)}
     <div class="kv kv5">
@@ -390,6 +406,14 @@ const EVT = {
   storage_warning: ["저장 용량 경고", "warn"], ui_slow: ["화면 응답 느림", "warn"], storage_blocked: ["저장 한도 · 일시정지", "err"],
 };
 const LOGFILTERS = { main: ["주요", (k) => k !== "done"], err: ["오류", (k) => k === "err"], warn: ["워커 · 메모리", (k) => ["warn", "mem", "err"].includes(k)], all: ["전체", () => true] };
+/* a small picture for the events worth noticing: broken, worker trouble, memory, finished */
+function logIcon(event, kind) {
+  if (kind === "err") return eggIcon("cracked", 14);
+  if (kind === "mem") return workerEgg("idle", 0, 16);
+  if (/worker_exit|unit_retry|crash_shrink|auto_resume/.test(event)) return workerEgg("bad", 0, 16);
+  if (event === "stage_done" || event === "job_end") return eggIcon("chick", 14);
+  return "";
+}
 function logCard(log) {
   const rows = log.slice().reverse().map((l) => { const [lab, kind] = EVT[l.event] || [l.event, "info"]; return { l, lab, kind }; });
   const f = LOGFILTERS[LOGF] || LOGFILTERS.main, shown = rows.filter((r) => f[1](r.kind));
@@ -398,7 +422,7 @@ function logCard(log) {
     l.scored != null ? `유의 ${l.scored}` : "", l.where ? `위치 ${l.where}` : "", l.exitcode != null ? `종료 코드 ${l.exitcode}` : ""].filter(Boolean).map(esc).join(" · ");
   return `<div class="grid"><div class="card s12"><h3>로그<span class="sp"></span><div class="seg mini" id="logf">${Object.entries(LOGFILTERS).map(([k, [n]]) =>
     `<button data-lf="${k}" class="${k === LOGF ? "on" : ""}">${n}</button>`).join("")}</div></h3>
-    <div class="log">${shown.map(({ l, lab, kind }) => `<div><b>${new Date(l.ts * 1000).toLocaleTimeString()}</b><span class="lk ${kind}">${kind === "err" ? eggIcon("cracked", 13) : ""}${lab}</span>${det(l)}</div>`).join("") || `<div class="dim">해당 로그 없음</div>`}</div>
+    <div class="log">${shown.map(({ l, lab, kind }) => `<div><b>${new Date(l.ts * 1000).toLocaleTimeString()}</b><span class="lk ${kind}">${logIcon(l.event, kind)}${lab}</span>${det(l)}</div>`).join("") || `<div class="dim">해당 로그 없음</div>`}</div>
     ${LOGF === "main" && nDone ? `<div class="dim logn">tray 완료 ${nTray}건${nDone > nTray ? ` 외 ${nDone - nTray}건` : ""}은 접어 두었습니다 · ‘전체’에서 보기</div>` : ""}</div></div>`;
 }
 
@@ -446,6 +470,7 @@ function failedCard(s, st) {
 const WSTATE = { busy: ["작업 중", "busy"], idle: ["대기", "idle"], starting: ["시작 중", "start"], retiring: ["교체 중", "start"],
   backoff: ["재시작 대기", "bad"], empty: ["꺼짐", "off"] };
 const WPHASE = { start: "시작", db_wait: "DB 대기", load: "조회", compute: "계산", write: "저장" };
+const WSTEP = { start: 1, db_wait: 1, load: 1, compute: 2, write: 3 };   // ring parts lit: load, compute, write
 const ADMIT = { ok: ["정상", "ok"], mem_pause: ["신규 투입 보류", "warn"], mem_shrink: ["워커 축소", "warn"], mem_kill: ["긴급 정지", "bad"] };
 const EVK = { start: "시작", worker_exit: "워커 종료", unit_retry: "재시도", unit_failed: "실패 처리", crash_shrink: "축소",
   hang_kill: "멈춤 감지", mem_kill: "메모리 정지", mem_shrink: "메모리 축소", mem_grow: "확대" };
@@ -459,7 +484,7 @@ function workersCard(s, st) {
   const tiles = ws.map((w) => {
     const [lab, cls] = w.state === "empty" && w.last_exit === "memory" ? ["메모리로 쉼", "off"] : WSTATE[w.state] || [w.state, "off"];
     return `<div class="wt ${cls}">
-      <div class="wh">${henIcon(cls)}<b>W${w.slot}</b><span class="wst">${lab}${w.state === "backoff" && w.backoff_s != null ? ` · ${fmt(w.backoff_s, 0)}s` : ""}</span>${w.restarts ? `<span class="wr" data-tip="비정상 종료 후 다시 띄운 횟수${w.last_exit ? `<br>최근: ${esc(w.last_exit)}` : ""}">↻${w.restarts}</span>` : ""}</div>
+      <div class="wh">${workerEgg(cls, cls === "busy" ? (WSTEP[w.phase] || 1) : 0, 34)}<div class="wn"><b>W${w.slot}</b><span class="wst">${lab}${w.state === "backoff" && w.backoff_s != null ? ` · ${fmt(w.backoff_s, 0)}s` : ""}</span></div>${w.restarts ? `<span class="wr" data-tip="비정상 종료 후 다시 띄운 횟수${w.last_exit ? `<br>최근: ${esc(w.last_exit)}` : ""}">↻${w.restarts}</span>` : ""}</div>
       <div class="wu mono">${w.unit ? esc(w.unit) : "–"}${w.attempt > 1 ? `<span class="dim"> #${w.attempt}</span>` : ""}</div>
       <div class="wm"><span>${w.unit ? (WPHASE[w.phase] || w.phase || "") : ""}</span><span class="mono">${sec(w.elapsed)}</span></div>
       <div class="wm dim"><span class="mono">${w.rss_gb != null ? fmt(w.rss_gb, 2) + " GB" : ""}</span><span>완료 ${w.units_done}</span></div></div>`;
@@ -467,6 +492,7 @@ function workersCard(s, st) {
   const ev = (g.events || []).slice().reverse().slice(0, 6).map((e) => `<div><b>${new Date(e.t * 1000).toLocaleTimeString()}</b><span class="tag ${/kill|exit|failed/.test(e.kind) ? "cw" : "c2"}">${EVK[e.kind] || e.kind}</span> ${esc(e.msg)}</div>`).join("");
   const mark = (v, cls) => v != null ? `<i class="${cls}" style="left:${v * 100}%"></i>` : "";
   return `<div class="grid"><div class="card s12 wcard"><h3>${term("워커")}<small>${g.busy} 작업 · 목표 ${g.target} · 최대 ${g.max}</small><span class="sp"></span>
+      <span class="wkey">${workerEgg("busy", 2, 18)}고리 3칸 = 조회 → 계산 → 저장</span>
       <span class="tag ${ad[1] === "ok" ? "c3" : "cw"} term"${gtip(ad[0])}>${ad[0]}</span></h3>
     <div class="wgov">
       <div class="memb"><div class="k">${term("메모리")}<span class="mono">${used != null ? pctx(used) : "–"}${g.mem_avail_gb != null ? ` · 여유 ${fmt(g.mem_avail_gb, 1)} GB` : ""}</span></div>
@@ -476,7 +502,7 @@ function workersCard(s, st) {
       <div class="stat"><div class="k">${term("DB 동시 조회")}</div><div class="v">${g.db_limit ? `${g.db_in_use}<small> / ${g.db_limit}</small>` : `${g.db_in_use}<small> · 제한 없음</small>`}</div></div>
       <div class="stat"><div class="k">${term("자동 재개")}</div><div class="v">${st.auto_resumes || 0}</div></div>
     </div>
-    ${g.grow_wait ? `<div class="growwait">${henIcon("idle").replace('<svg', '<svg width="18" height="18"')}${esc(g.grow_wait)}</div>` : ""}
+    ${g.grow_wait ? `<div class="growwait">${workerEgg("idle", 0, 20)}${esc(g.grow_wait)}</div>` : ""}
     <div class="wgrid">${tiles}</div>
     ${ev ? `<div class="wev log">${ev}</div>` : ""}</div></div>`;
 }
@@ -510,14 +536,19 @@ const V = {
         : "분석 범위가 바뀌어 재개하면 tray 목록을 다시 확인합니다 · 이미 처리한 tray는 다시 씁니다") : "";
       const step = (code, name, done, now) => {
         const m = now ? null : mark(code, done), k = m || (done ? "done" : now ? "now" : "wait");
-        const ic = stepEgg(code.slice(0, 2)) + (k === "done" ? `<i class="ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i>` : k === "stale" ? `<i class="ck">${IC_CLOCK}</i>` : "");
         const lab = { done: "완료", now: "진행 중", wait: "대기", stale: "이전 설정", need: code === "S2" ? "다시 확인" : "다시 필요" }[k];
         const t = k === "stale" ? tip(staleTip) : k === "need" ? tip(needTip) : "";
-        return `<div class="step ${k}"${t}><span class="si">${ic}</span><div class="sx"><div class="t">${code}<span class="ss">${lab}</span></div><div class="n">${name}</div></div></div>`; };
+        const glyph = k === "done" ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12.5l4 4 8-9"/></svg>` : stepEgg(code.slice(0, 2));
+        return `<div class="rstep ${k}"${t}>${k === "now" ? `<span class="here">${eggIcon("chick", 24)}</span>` : ""}<span class="ri">${glyph}${k === "stale" ? `<i class="ck">${IC_CLOCK}</i>` : ""}</span>
+          <b>${code}</b><span class="rn">${name}</span><span class="rs">${lab}</span></div>`; };
       if (!location.hash.startsWith("#run") || !$("#run-top")) return;
-      $("#run-top").innerHTML = (`<div class="grid"><div class="card s12" style="display:flex;gap:32px;align-items:center;flex-wrap:wrap">
+      const finished = s.state === "completed" && !st.worker_alive && !st.post_running && !!(st.results && st.results.s8);
+      const R = st.results || {}, nNew = (R.cases || {}).case3;
+      const fin = finished ? `<div class="grid"><a class="finline" href="#overview">${eggIcon("chick", 40)}<div><b>다 낳았어요!${nNew ? ` 신규 후보 ${nNew.toLocaleString()}개가 기다려요` : " 결과를 확인하세요"}</b>
+          <small>tray ${(R.units ?? s.units_done ?? 0).toLocaleString()}개${R.scored != null ? ` · 유의 ${R.scored.toLocaleString()}쌍` : ""}${R.screen && R.screen.screened ? ` · 가비지 ${R.screen.screened.toLocaleString()}쌍 제외` : ""}</small></div><span class="btn pri">요약 보기 →</span></a></div>` : "";
+      $("#run-top").innerHTML = (fin + `<div class="grid"><div class="card s12 runtop" style="display:flex;gap:32px;align-items:center;flex-wrap:wrap">
           ${eggPile(p, fmt(p * 100, 0) + "%", `${s.units_done ?? 0} / ${s.units_total ?? "–"} tray`, s.units_total,
-            s.state === "completed" && !st.worker_alive && !st.post_running && !!(st.results && st.results.s8))}
+            finished)}
           <div style="flex:1;min-width:280px">
             <div class="bar">
               <button class="btn pri" data-cmd="start" ${st.worker_alive ? "disabled" : ""}><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5l12 7-12 7z"/></svg>시작</button>
@@ -529,7 +560,7 @@ const V = {
             </div></div></div></div>`);
       $("#run-rest").innerHTML = (`<div class="grid"><div class="card s12"><h3>단계<span class="sp"></span>
             ${s.units_done ? `<button class="btn sm${B && !B.needs_run && !running ? " pri" : ""}" id="reagg" ${st.post_running || st.worker_alive ? "disabled" : ""} title="쌓인 tray 통계로 S3~S8을 다시 돌립니다. 재판정 캐시가 없을 때만 표본 tray를 다시 조회합니다">${st.post_running ? "집계 중…" : "다시 집계"}</button>` : ""}
-            ${st.results ? `<button class="btn sm" id="xlsx" title="집계 결과를 엑셀 보고서로 저장">엑셀 보고서</button>` : ""}</h3><div class="steps">
+            ${st.results ? `<button class="btn sm" id="xlsx" title="집계 결과를 엑셀 보고서로 저장">엑셀 보고서</button>` : ""}</h3><div class="rail">
           ${step("S0", "검증", !!stg.S0_validate, ph === "S0_validate")}
           ${step("S1", "프로파일", !!stg.S1_coverage, ph === "S1_coverage")}
           ${step("S2", "tray 통계", POST.includes(ph) || ph === "S2_done", ph === "S2_unit_association")}
@@ -809,7 +840,7 @@ const V = {
     await EV.mount($("#view"), {
       targets: o.targets, scenarios: ss.scenarios, info: ss.scenario_info || {},
       onExport: async () => {
-        try { const r = await api.post("/api/evidence", { top_n: 1000 }); notify(`내보냄 · ${r.dir}`, false); } catch (e) { notify(e.message); }
+        try { const r = await api.post("/api/evidence", { top_n: 1000 }); notify(`한 판 포장 완료 · ${r.dir}`, false); } catch (e) { notify(e.message); }
       },
     });
   },
@@ -930,6 +961,12 @@ async function route() {
   try { await V[key](param ? decodeURIComponent(param) : undefined); } catch (e) { view(`<div class="card"><div class="bad-t">${esc(e.message)}</div></div>`); }
 }
 addEventListener("hashchange", route);
+/* the four workflow sections as one life cycle: egg, cracked egg, hatching, chick */
+(function sidebarLife() {
+  const chick = `<svg class="eggi" width="16" height="18" viewBox="-1.1 -1.3 2.2 2.4" aria-hidden="true"><circle cx="0" cy="0" r=".95" fill="#ffd84d" stroke="#00000026" stroke-width=".07"/><circle cx="-.32" cy="-.15" r=".11" fill="#3b2f2a"/><circle cx=".32" cy="-.15" r=".11" fill="#3b2f2a"/><path d="M-.13,.08L.13,.08L0,.26Z" fill="#ff9a3d"/><path d="M-.08,-.98q.08,-.25 .16,0" fill="none" stroke="#f2b600" stroke-width=".1" stroke-linecap="round"/></svg>`;
+  const life = [eggIcon("plain", 19), eggIcon("cracked", 19), eggIcon("chick", 19), chick];
+  $$(".navsec b").forEach((b, i) => { if (life[i]) { b.className = "life"; b.innerHTML = life[i]; } });
+})();
 (function sidebarFold() {
   const shell = $(".shell");
   let folded = false;
