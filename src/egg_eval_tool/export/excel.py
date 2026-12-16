@@ -86,7 +86,13 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
     good = job.policy.good_grade()
     extra = s7_sheets(res)
 
-    path = Path(path) if path else job.out_dir / f"report_{time.strftime('%Y%m%d_%H%M%S')}.xlsx"
+    from ..pipeline import basis as rb
+
+    cmp = rb.compare(info, rb.current(job), None)
+    s3b = (info.get("basis") or {}).get("S3") or {}
+    stale = bool(cmp.get("stale"))
+    suffix = "_이전설정" if stale else ""
+    path = Path(path) if path else job.out_dir / f"report_{time.strftime('%Y%m%d_%H%M%S')}{suffix}.xlsx"
     path.parent.mkdir(parents=True, exist_ok=True)
     pair_cols = {"group_grade": "등급", "check_code": "평가항목", "stage_code": "단계", "path": "경로",
                  "theta_shrunk": "효과 δ(축소)", "ci_lo": "CI 하한", "ci_hi": "CI 상한", "lfsr": "lfsr",
@@ -94,9 +100,13 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
                  "n_units_present": "tray 수", "tau2": "τ²", "i2": "I²", "margin_sigma": "마지널 σ",
                  "coverage": "도달률", "known_grades": "판정 등급"}
     readme = pd.DataFrame({"항목": [
-        "생성", "집계 tray", "등급 × 평가항목 쌍", "경로", "안정성 블록", "방법", "점수", "기준 제안(S7)",
+        "설정 상태", "분석 기간", "기준표 지문", "생성", "집계 tray", "등급 × 평가항목 쌍", "경로", "안정성 블록", "방법", "점수", "기준 제안(S7)",
         "검증(S8)", "순위 일치도", "미포함 시트"],
         "내용": [
+        ("이전 설정 결과 · 바뀐 설정: " + ", ".join(f"{d['label']} {d['old']} → {d['new']}" for d in cmp["diff"])) if stale
+        else ("현재 설정과 같음" if cmp.get("recorded") else "기록 없음 (이전 버전에서 만든 결과)"),
+        rb._range(s3b.get("scope") or {}) if s3b else "–",
+        f"{s3b.get('criteria') or '–'} ({s3b.get('n_checks') or '–'}개 항목)" if s3b else "–",
         time.strftime("%Y-%m-%d %H:%M", time.localtime(info.get("generated", time.time()))),
         info.get("units"), info.get("pairs"), json.dumps(info.get("paths", {}), ensure_ascii=False),
         info.get("stability_blocks"), info.get("method", ""),

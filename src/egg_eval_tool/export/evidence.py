@@ -89,7 +89,15 @@ def export_evidence(src: ResultSource, findings: list[dict] | None = None, propo
         _write(trade[trade["scenario_id"] == pid], d / "tradeoff", also_json)
         s = sweet[sweet["scenario_id"] == pid]
         (d / "sweet_spot.json").write_text(s.to_json(orient="records", force_ascii=False), encoding="utf-8")
+    from ..pipeline import basis as rb
+
+    rinfo = json.loads((job.out_dir / "results" / "results_info.json").read_text(encoding="utf-8")) \
+        if (job.out_dir / "results" / "results_info.json").exists() else {}
+    cmp = rb.compare(rinfo, rb.current(job), None)
     manifest = {"created": time.time(), "job_id": job.job_id, "config_hash": job.config_hash(),
+                "result_basis": {"scope": rb._range(((rinfo.get("basis") or {}).get("S3") or {}).get("scope") or {}),
+                                 "basis": rinfo.get("basis"), "earlier_settings": bool(cmp.get("stale")),
+                                 "changed": cmp.get("diff", [])},
                 "findings": written, "proposals": [str(p) for p in pids], "result_source": msrc,
                 "folders": {"findings": items, "proposals": pdirs},
                 "note": "aggregates only; no element-level values"}

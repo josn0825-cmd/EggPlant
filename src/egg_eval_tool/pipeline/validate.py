@@ -203,6 +203,8 @@ def run_validate(job: Job, out_dir: Path | None = None, log=None) -> dict:
     ip = out_dir / "results_info.json"
     ri = read_json(ip, {}) or {}
     ri["s8"] = info
+    from .basis import stamp
+    ri.setdefault("basis", {})["S8"] = stamp(job, "S8")
     ri["tables"] = sorted(set(ri.get("tables", [])) | {"validation"})
     atomic_write_json(ip, ri)
     store.log("stage_done", stage=S8, seconds=info["seconds"], adopt=info.get("adopt"))

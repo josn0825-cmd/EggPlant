@@ -54,6 +54,8 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
     status = {"job_id": job.job_id, "state": "running", "phase": "S0_validate", "units_total": 0,
               "units_done": 0, "units_failed": 0, "started": started, "pid": os.getpid(),
               "milestone": "M4", "stages": {}}
+    from ..pipeline.basis import current as _basis_now
+    status["scope"] = _basis_now(job)["scope"]   # S0-S2 of this run follow this range
     store.write_status(status)
     store.log("job_start", job=job.job_id)
     ctx = StageContext(job=job, store=store)

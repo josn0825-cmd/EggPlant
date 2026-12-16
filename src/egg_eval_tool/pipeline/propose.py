@@ -320,6 +320,9 @@ def run_propose(job: Job, out_dir: Path | None = None, build: bool = True, log=N
           "scenarios": len(scen), "replay_trays": len(rc.units), "replay_elements": rc.n,
           "replay_fidelity": rc.fidelity(), "clusters": len({v[0] for v in clusters.values()}), "warning": warning}
     info.update({"scenarios": scen, "s7": s7})
+    from .basis import stamp
+    info.setdefault("basis", {})["S7"] = stamp(job, "S7")
+    info["basis"].pop("S8", None)
     info["tables"] = sorted(set(info.get("tables", [])) | {"criteria_proposal", "tradeoff", "grade_impact", "sweet_spot"})
     atomic_write_json(info_p, info)
     store.log("stage_done", stage=S7, **{k: v for k, v in s7.items() if k != "replay_fidelity"})
