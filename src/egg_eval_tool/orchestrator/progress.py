@@ -3,8 +3,9 @@
 Every committed tray already reports its query (load) time and total time. From the
 completion timestamps we keep:
 
-* a recent rate (trays/minute over the last ``window`` completions, so worker-count
-  changes and slower or faster periods show up within minutes) and the overall rate;
+* a recent rate: trays/minute over the last ``recent_s`` seconds (5 minutes), so a change in
+  worker count shows within minutes; when fewer than 3 trays finished in that time (very
+  slow trays), the span of the last ``window`` completions is used instead; and the overall rate;
 * smoothed per-tray times (exponential average): query, compute, total;
 * a history sample at most every ``sample_s`` seconds (time, done, rate, busy workers),
   thinned to ``max_points`` so a long run stays small;
@@ -19,13 +20,15 @@ from collections import deque
 
 class Progress:
     def __init__(self, total: int, done: int, workers: int, replay_trays: int = 0,
-                 window: int = 40, sample_s: float = 30.0, max_points: int = 240, alpha: float = 0.15):
+                 window: int = 40, sample_s: float = 30.0, max_points: int = 240, alpha: float = 0.15,
+                 recent_s: float = 300.0):
         self.total, self.done0 = int(total), int(done)
         self.done = int(done)
         self.started = time.time()
         self.workers = max(1, int(workers))
         self.replay_trays = int(replay_trays)
-        self.recent: deque = deque(maxlen=window)
+        self.window, self.recent_s = int(window), float(recent_s)
+        self.recent: deque = deque(maxlen=max(int(window), 2000))
         self.sample_s, self.max_points, self.alpha = sample_s, max_points, alpha
         self.hist: list[list[float]] = [[round(self.started, 1), self.done, 0.0, 0]]
         self.ema = {"load": None, "compute": None, "unit": None}
@@ -50,10 +53,18 @@ class Progress:
         n_new = self.done - self.done0
         overall = n_new / (now - self.started) if n_new and now > self.started else None
         recent = None
-        if len(self.recent) >= 3:
-            span = self.recent[-1] - self.recent[0]
+        cutoff = now - self.recent_s
+        n_in = sum(1 for t in self.recent if t > cutoff)
+        if n_in >= 3:
+            # completions per second over the last recent_s (or since the run started, if later)
+            span = now - max(cutoff, self.started)
             if span > 0:
-                recent = (len(self.recent) - 1) / span
+                recent = n_in / span
+        elif len(self.recent) >= 3:
+            last = list(self.recent)[-self.window:]
+            span = last[-1] - last[0]
+            if span > 0:
+                recent = (len(last) - 1) / span
         return recent, overall
 
     def snapshot(self, busy: int | None = None, state: str = "running", now: float | None = None) -> dict:

@@ -12,10 +12,24 @@ def test_rate_eta_and_history():
     assert s["done"] == 30 and abs(s["eta_seconds"] - 70 / 2 * 60) < 1e-6
     assert abs(s["per_tray_load_s"] - 100) < 1e-9 and abs(s["per_tray_compute_s"] - 20) < 1e-9
     assert s["post_eta_seconds"] == 8 * 100 / 4 + 30 and len(s["history"]) >= 10
-    for i in range(10):                       # workers halved: the recent rate follows within the window
+    for i in range(10):                       # workers halved: the 5-minute rate follows within 5 minutes
         p.add(seconds=120.0, load_seconds=100.0, now=t0 + 600 + 60 * (i + 1))
     s = p.snapshot(busy=2, now=t0 + 1200)
     assert abs(s["rate_recent_per_min"] - 1.0) < 1e-9 and s["rate_overall_per_min"] == 1.5
+
+
+def test_recent_rate_reacts_within_five_minutes_and_slow_trays_fall_back():
+    p = Progress(total=1000, done=0, workers=2)
+    t0 = p.started
+    for i in range(40):                       # 1 tray per minute for 40 minutes
+        p.add(60.0, 30.0, now=t0 + 60 * (i + 1))
+    for i in range(20):                       # then 4 per minute (more workers) for 5 minutes
+        p.add(60.0, 30.0, now=t0 + 2400 + 15 * (i + 1))
+    assert abs(p.snapshot(now=t0 + 2700)["rate_recent_per_min"] - 4.0) < 1e-9
+    q = Progress(total=100, done=0, workers=1)   # one tray every 4 minutes: fewer than 3 in 5 min
+    for i in range(5):
+        q.add(240.0, 200.0, now=q.started + 240 * (i + 1))
+    assert abs(q.snapshot(now=q.started + 1200)["rate_recent_per_min"] - 0.25) < 1e-9
 
 
 def test_history_is_thinned():
