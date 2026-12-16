@@ -160,47 +160,107 @@ function signalMap(el, cells, grades, checks, onClick) {
 }
 
 /* distribution: good vs grade density with limits and margin zone */
+/* value distribution: good vs grade. With outliers the axis zooms to the core spread
+   (0.5–99.5% of both groups, always keeping limits and margin bands); everything outside
+   is gathered into edge bars with counts, and a mini map shows where the view sits. */
+let HISTMODE = "core";
+function histCore(e, groups, cnt, tot, dist, k, sd) {
+  const n = e.length, cum = [];
+  let c = 0;
+  for (let i = 0; i <= n; i++) { c += groups.reduce((a, g) => a + (cnt[g][i] || 0) / tot[g], 0) / groups.length; cum.push(c); }
+  let lo = e[0], hi = e[n - 1];
+  for (let i = 0; i < n; i++) if (cum[i] > 0.005) { lo = e[Math.max(i - 1, 0)]; break; }
+  for (let i = n; i >= 1; i--) if (cum[i - 1] < 0.995) { hi = e[Math.min(i, n - 1)]; break; }
+  const keep = [];
+  if (dist.lower != null) keep.push(dist.lower, sd ? dist.lower + k * sd : dist.lower);
+  if (dist.upper != null) keep.push(dist.upper, sd ? dist.upper - k * sd : dist.upper);
+  keep.forEach((v) => { lo = Math.min(lo, v); hi = Math.max(hi, v); });
+  const pad = (hi - lo) * 0.04 || 1e-9;
+  return [Math.max(e[0], lo - pad), Math.min(e[n - 1], hi + pad)];
+}
 function histCompare(el, dist) {
   if (!dist) { el.innerHTML = `<div class="empty">분포 데이터 없음</div>`; return; }
-  const W = el.clientWidth || 640, H = 250, L = 44, R = 10, T = 14, B = 28;
-  const e = dist.edges, groups = [dist.good_grade, dist.grade], dens = {};
+  const e = dist.edges, n = e.length, groups = [dist.good_grade, dist.grade], k = dist.k_sigma || 2, sd = dist.sigma_good;
+  const cnt = {}, tot = {};
+  groups.forEach((g) => { cnt[g] = dist.counts[g] || []; tot[g] = cnt[g].reduce((a, b) => a + b, 0) || 1; });
+  const [clo, chi] = histCore(e, groups, cnt, tot, dist, k, sd);
+  const zoomable = (e[n - 1] - e[0]) > 3 * (chi - clo);
+  const core = zoomable && HISTMODE === "core";
+  const vlo = core ? clo : e[0], vhi = core ? chi : e[n - 1];
+  // split bins into in-view (clipped) and outside (gathered per side); counts[0] / counts[n] lie beyond the edges
+  const dens = {}, out = { l: { n: {}, lo: Infinity, hi: -Infinity }, r: { n: {}, lo: Infinity, hi: -Infinity } };
   let ymax = 0;
   groups.forEach((g) => {
-    const cnt = dist.counts[g] || [], tot = cnt.reduce((a, b) => a + b, 0) || 1;
-    dens[g] = [];
-    for (let i = 1; i < e.length; i++) {
-      const w = e[i] - e[i - 1] || 1e-9, d = (cnt[i] || 0) / tot / w;
-      dens[g].push({ lo: e[i - 1], hi: e[i], d, n: cnt[i] || 0, share: (cnt[i] || 0) / tot });
+    dens[g] = []; out.l.n[g] = cnt[g][0] || 0; out.r.n[g] = cnt[g][n] || 0;
+    for (let i = 1; i < n; i++) {
+      const c = cnt[g][i] || 0, w = e[i] - e[i - 1] || 1e-9, d = c / tot[g] / w;
+      if (e[i] <= vlo) { out.l.n[g] += c; if (c) { out.l.lo = Math.min(out.l.lo, e[i - 1]); out.l.hi = Math.max(out.l.hi, e[i]); } continue; }
+      if (e[i - 1] >= vhi) { out.r.n[g] += c; if (c) { out.r.lo = Math.min(out.r.lo, e[i - 1]); out.r.hi = Math.max(out.r.hi, e[i]); } continue; }
+      dens[g].push({ i, lo: Math.max(e[i - 1], vlo), hi: Math.min(e[i], vhi), rlo: e[i - 1], rhi: e[i], d, n: c, share: c / tot[g] });
       ymax = Math.max(ymax, d);
     }
   });
-  const x = scale(e[0], e[e.length - 1], L, W - R), y = scale(0, ymax * 1.1 || 1, H - B, T);
-  const k = dist.k_sigma || 2, sd = dist.sigma_good;
+  const has = (side) => groups.some((g) => out[side].n[g] > 0);
+  const W = el.clientWidth || 640, Hp = 250, mapH = core ? 22 : 0, H = Hp + mapH, T = 14, B = 28;
+  const L = 44 + (has("l") ? 26 : 0), R = 10 + (has("r") ? 26 : 0);
+  const x = scale(vlo, vhi, L, W - R), y = scale(0, ymax * 1.1 || 1, Hp - B, T);
   let s = `<svg width="${W}" height="${H}" role="img" aria-label="분포 비교"><defs>
     <linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.teal}" stop-opacity=".45"/><stop offset="1" stop-color="${C.teal}" stop-opacity="0"/></linearGradient>
     <linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.coral}" stop-opacity=".45"/><stop offset="1" stop-color="${C.coral}" stop-opacity="0"/></linearGradient></defs>`;
-  const zone = (a, b) => { const lo = Math.max(Math.min(a, b), e[0]), hi = Math.min(Math.max(a, b), e[e.length - 1]); if (hi > lo) s += `<rect x="${x(lo)}" y="${T}" width="${x(hi) - x(lo)}" height="${H - B - T}" fill="${C.margin}"/>`; };
+  const zone = (a, b) => { const lo = Math.max(Math.min(a, b), vlo), hi = Math.min(Math.max(a, b), vhi); if (hi > lo) s += `<rect x="${x(lo)}" y="${T}" width="${x(hi) - x(lo)}" height="${Hp - B - T}" fill="${C.margin}"/>`; };
   if (sd && dist.lower != null) zone(dist.lower, dist.lower + k * sd);
   if (sd && dist.upper != null) zone(dist.upper - k * sd, dist.upper);
-  niceTicks(0, ymax, 4).forEach((t) => { s += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="${C.grid}"/><text x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t, 2)}</text>`; });
-  niceTicks(e[0], e[e.length - 1], 6).forEach((t) => { s += `<text x="${x(t)}" y="${H - 8}" text-anchor="middle">${fmt(t, 2)}</text>`; });
+  niceTicks(0, ymax, 4).forEach((t) => { s += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="${C.grid}"/><text x="${44 - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t, 2)}</text>`; });
+  niceTicks(vlo, vhi, 6).filter((t) => t >= vlo && t <= vhi).forEach((t) => { s += `<text x="${x(t)}" y="${Hp - 8}" text-anchor="middle">${fmt(t, 2)}</text>`; });
   [[dist.good_grade, C.teal, "ga"], [dist.grade, C.coral, "gb"]].forEach(([g, col, gid]) => {
+    if (!dens[g].length) return;
     let p = "";
     dens[g].forEach((b, i) => { p += `${i ? "L" : "M"}${x(b.lo)},${y(b.d)}L${x(b.hi)},${y(b.d)}`; });
     const last = dens[g][dens[g].length - 1], first = dens[g][0];
     s += `<path d="${p}L${x(last.hi)},${y(0)}L${x(first.lo)},${y(0)}Z" fill="url(#${gid})"/>`;
     s += `<path d="${p}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>`;
   });
-  dens[dist.grade].forEach((b, i) => {
-    const gb = dens[dist.good_grade][i];
-    s += `<rect x="${x(b.lo)}" y="${T}" width="${Math.max(x(b.hi) - x(b.lo), 1)}" height="${H - B - T}" fill="transparent"${tip(
-      `${fmt(b.lo, 3)} ~ ${fmt(b.hi, 3)}<br>정상 ${fmt(gb.share * 100, 2)}%<br>${esc(dist.grade)} ${fmt(b.share * 100, 2)}%`)}/>`;
+  const gb = {}; dens[dist.good_grade].forEach((b) => { gb[b.i] = b; });
+  dens[dist.grade].forEach((b) => {
+    const g0 = gb[b.i] || { share: 0 };
+    s += `<rect x="${x(b.lo)}" y="${T}" width="${Math.max(x(b.hi) - x(b.lo), 1)}" height="${Hp - B - T}" fill="transparent"${tip(
+      `${fmt(b.rlo, 3)} ~ ${fmt(b.rhi, 3)}<br>정상 ${fmt(g0.share * 100, 2)}%<br>${esc(dist.grade)} ${fmt(b.share * 100, 2)}%`)}/>`;
   });
   [["하한", dist.lower], ["상한", dist.upper]].forEach(([lab, v]) => {
-    if (v == null || v < e[0] || v > e[e.length - 1]) return;
-    s += `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - B}" stroke="${C.amberHi}" stroke-dasharray="4 4" stroke-width="1.5"/><text class="lab" x="${x(v) + 6}" y="${T + 12}" style="fill:${C.amberHi}">${lab}</text>`;
+    if (v == null || v < vlo || v > vhi) return;
+    s += `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${Hp - B}" stroke="${C.amberHi}" stroke-dasharray="4 4" stroke-width="1.5"/><text class="lab" x="${x(v) + 6}" y="${T + 12}" style="fill:${C.amberHi}">${lab}</text>`;
   });
-  el.innerHTML = legend([{ label: "정상", color: C.teal, line: true }, { label: dist.grade, color: C.coral, line: true }, { label: `마지널 ±${k}σ`, color: C.amberHi }]) + s + "</svg>";
+  // edge bars: values outside the view, by group, height by share
+  ["l", "r"].forEach((side) => {
+    if (!has(side)) return;
+    const o = out[side], x0 = side === "l" ? 44 + 2 : W - R + 6, sep = side === "l" ? L - 4 : W - R + 2, base = Hp - B;
+    s += `<line x1="${sep}" x2="${sep}" y1="${T}" y2="${base}" stroke="${C.axis}" stroke-dasharray="2 3"/>`;
+    const range = isFinite(o.lo) ? `${fmt(o.lo, 3)} ~ ${fmt(o.hi, 3)}` : "";
+    const beyond = groups.some((g) => (side === "l" ? cnt[g][0] : cnt[g][n]) > 0) ? `<br>${side === "l" ? fmt(e[0], 3) + " 미만" : fmt(e[n - 1], 3) + " 초과"} 포함` : "";
+    let total = 0, tipTxt = `${side === "l" ? "◀ 보이는 구간보다 작은 값" : "보이는 구간보다 큰 값 ▶"}${range ? "<br>" + range : ""}${beyond}`;
+    groups.forEach((g, j) => {
+      const c = o.n[g], sh = c / tot[g], h = c ? Math.max(3, Math.min(1, Math.sqrt(sh / 0.05)) * (base - T) * 0.8) : 0; // full height at 5% of the group
+      total += c; tipTxt += `<br>${j ? esc(dist.grade) : "정상"} ${c.toLocaleString()}개 (${fmt(sh * 100, 2)}%)`;
+      if (h) s += `<rect x="${x0 + j * 9}" y="${base - h}" width="8" height="${h}" rx="2" fill="${j ? C.coral : C.teal}" fill-opacity=".75"/>`;
+    });
+    s += `<text x="${x0 + 8.5}" y="${Hp - 8}" text-anchor="middle">${side === "l" ? "◀" : "▶"}</text>`;
+    s += `<text class="lab" x="${x0 + 8.5}" y="${T + 10}" text-anchor="middle">${total.toLocaleString()}</text>`;
+    s += `<rect x="${x0 - 2}" y="${T}" width="22" height="${base - T}" fill="transparent"${tip(tipTxt)}/>`;
+  });
+  // mini map: full range, visible window, positions of the outside values
+  if (core) {
+    const mx = scale(e[0], e[n - 1], L, W - R), my = Hp + 4;
+    s += `<rect x="${L}" y="${my + 3}" width="${W - R - L}" height="6" rx="3" fill="${C.grid}"/>`;
+    for (let i = 1; i < n; i++) {
+      if (e[i] > vlo && e[i - 1] < vhi) continue;
+      const cg = cnt[dist.grade][i] || 0, c0 = cnt[dist.good_grade][i] || 0;
+      if (cg + c0) s += `<rect x="${mx((e[i - 1] + e[i]) / 2) - 1}" y="${my + 1}" width="2" height="10" fill="${cg ? C.coral : C.teal}"/>`;
+    }
+    s += `<rect x="${mx(vlo)}" y="${my}" width="${Math.max(mx(vhi) - mx(vlo), 3)}" height="12" rx="3" fill="none" stroke="${C.teal}" stroke-width="1.5"${tip(`전체 ${fmt(e[0], 3)} ~ ${fmt(e[n - 1], 3)}<br>보이는 구간 ${fmt(vlo, 3)} ~ ${fmt(vhi, 3)}`)}/>`;
+  }
+  const toggle = zoomable ? `<div class="seg mini histmode"><button data-hm="core" class="${core ? "on" : ""}">핵심 구간</button><button data-hm="full" class="${core ? "" : "on"}">전체 범위</button></div>` : "";
+  el.innerHTML = `<div class="histhead">${legend([{ label: "정상", color: C.teal, line: true }, { label: dist.grade, color: C.coral, line: true }, { label: `마지널 ±${k}σ`, color: C.amberHi }])}${toggle}</div>` + s + "</svg>";
+  el.querySelectorAll("[data-hm]").forEach((b) => b.onclick = () => { HISTMODE = b.dataset.hm; histCompare(el, dist); });
 }
 
 /* effect over time (weekly or per unit): one path per layer + a single hover overlay */

@@ -551,3 +551,4 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
   color: var(--hi-ink); background: var(--hi-bg); border: 1px solid rgba(0,145,156,.35); vertical-align: 1px; cursor: help; }
 .casef { margin-left: 10px; } .casef button b { margin-left: 6px; font: 600 11px var(--mono); color: var(--ink-3); }
 .casef button.on b { color: inherit; } .topf:empty { display: none; } .topf { margin: -4px 0 8px; } .topf .casef { margin-left: 0; }
+.histhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .histhead > :first-child { flex: 1; } .histmode button { font-size: 12px; }
