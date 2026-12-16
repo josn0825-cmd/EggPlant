@@ -475,7 +475,36 @@ class App:
             self.store.log("config_changed", msg=f"제안 기준 목표 {len(ts)}개")
         return {**res, "targets": ts}
 
+    # ---- response memo: results only change when a result/fixture file or the config changes ----
+    def _sig(self) -> tuple:
+        out = [self.job.config_hash()]
+        for d in (self.job.out_dir / "results", self.src.fixtures_dir):
+            try:
+                out += sorted((e.name, e.stat().st_mtime_ns) for e in os.scandir(d) if e.name.endswith(".parquet")
+                              or e.name.endswith(".json"))
+            except OSError:
+                pass
+        return tuple(out)
+
+    def memo(self, key, fn):
+        import collections
+
+        if not hasattr(self, "_memo"):
+            self._memo = collections.OrderedDict()
+        k = (key, self._sig())
+        if k in self._memo:
+            self._memo.move_to_end(k)
+            return self._memo[k]
+        v = fn()
+        self._memo[k] = v
+        while len(self._memo) > 64:
+            self._memo.popitem(last=False)
+        return v
+
     def table(self, name: str, q: dict) -> dict:
+        return self.memo(("table", name, tuple(sorted(q.items()))), lambda: self._table(name, q))
+
+    def _table(self, name: str, q: dict) -> dict:
         df, source = self.src.table(name)
         for col in ("group_grade", "check_code", "case_type", "scenario_id", "proposal_id", "grade_code"):
             if q.get(col) and col in df.columns:
@@ -484,18 +513,23 @@ class App:
             df = df[df["score"] >= float(q["min_score"])]
         if q.get("sort") and q["sort"] in df.columns:
             df = df.sort_values(q["sort"], ascending=q.get("asc") == "1")
+        if q.get("cols"):   # only the columns a screen uses
+            keep = [c for c in q["cols"].split(",") if c in df.columns]
+            df = df[keep] if keep else df
         total = len(df)
         limit = int(q.get("limit", 500))
         return {"table": name, "source": source, "total": total, "rows": df_records(df, limit),
                 "columns": list(df.columns)}
 
     def overview(self) -> dict:
+        return self.memo(("overview",), self._overview)
+
+    def _overview(self) -> dict:
         meta, source = self.src.table("meta_assoc")
         ff, _ = self.src.table("first_fail_share")
         grades = sorted(set(meta["group_grade"]))
-        per = meta.groupby("group_grade").agg(n_checks=("check_code", "nunique"),
-                                              n_sig=("score", lambda s: int((s > 0).sum())),
-                                              top=("score", "max")).reset_index()
+        per = meta.assign(_sig=meta["score"] > 0).groupby("group_grade", observed=True).agg(
+            n_checks=("check_code", "nunique"), n_sig=("_sig", "sum"), top=("score", "max")).reset_index()
         cnt = ff.groupby("group_grade")["n_first_fail"].sum().rename("n_first_fail").reset_index()
         per = per.merge(cnt, on="group_grade", how="left")
         return {"source": source, "grades": grades, "per_grade": df_records(per),
@@ -550,6 +584,11 @@ class App:
         return sid
 
     def sweetspot(self, body: dict) -> dict:
+        key = json.dumps(body, sort_keys=True, default=str)
+        return self.memo(("sweetspot", key, tuple(sorted(getattr(self, "_live_trade", {})))),
+                         lambda: self._sweetspot(body))
+
+    def _sweetspot(self, body: dict) -> dict:
         trade, source = self.src.table("tradeoff")
         if body.get("checks"):
             codes = [str(c) for c in body["checks"]][:2]

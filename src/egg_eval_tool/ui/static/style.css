@@ -543,3 +543,7 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .tgth .lnk { margin-left: auto; font-size: 12.5px; }
 .savemsg { margin-top: 10px; font-size: 12.5px; line-height: 1.6; } .savemsg:empty { display: none; }
 .savemsg .ok-t b { font-weight: 700; }
+.empty.loading { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--ink-3); }
+.spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--hi); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.morebar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 4px 2px; font-size: 12.5px; }
