@@ -148,13 +148,13 @@ function trendTag(r) {
 function gatePill(gate) {
   return (code) => {
     const gs = [...new Set([gate[code], gate[code + "@E1"], gate[code + "@E2"]].filter(Boolean))];
-    return gs.length ? gs.map((g) => `<span class="gpill term"${tip(`판정항목 · 불합격하면 <b>${esc(g)}</b> 등급`)}>${esc(g)}</span>`).join("") : "";
+    return gs.length ? gs.map((g) => `<span class="gpill term"${tip(`판정항목 · 불합격하면 <b>${esc(g)}</b> 등급`)}>${gdot(g)}${esc(g)}</span>`).join("") : "";
   };
 }
 function closeDrawer() { $("#drawer").classList.remove("open"); $("#scrim").classList.remove("on"); }
 async function openDetail(grade, check) {
   $("#drawer").classList.add("open"); $("#scrim").classList.add("on");
-  $("#drawer-body").innerHTML = `<div class="empty">…</div>`;
+  $("#drawer-body").innerHTML = `<div class="empty loading"><span class="spin"></span>불러오는 중…</div>`;
   try {
     const [d, cs] = await Promise.all([
       api.get(`/api/detail?grade=${encodeURIComponent(grade)}&check=${encodeURIComponent(check)}`),
@@ -170,7 +170,7 @@ async function openDetail(grade, check) {
       <div class="card"><h3>${term("기간별 효과")}</h3><div id="d-trend"></div></div>`;
     histCompare($("#d-hist"), d.dist);
     trendChart($("#d-trend"), d.trend);
-  } catch (e) { $("#drawer-body").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  } catch (e) { $("#drawer-body").innerHTML = `<div class="empty bad">${esc(e.message)}</div>`; }
 }
 
 /* run view: current criteria tables per evaluation environment.
@@ -370,7 +370,7 @@ function etaStat(s, st) {
   else if (state === "paused") { k = "남은 시간"; v = s.eta_seconds ? dur(s.eta_seconds) + " · 일시정지" : "일시정지"; }
   else if (["running", "stopping"].includes(state)) v = s.eta_seconds ? "약 " + dur(s.eta_seconds) : "계산 중";
   else if (state === "stopped" || state === "partial") { k = "진행"; v = `${s.units_done ?? 0} / ${s.units_total ?? "–"} 에서 멈춤`; }
-  else if (state === "failed") { k = "상태"; v = "실패 · 로그 확인"; }
+  else if (state === "failed") { k = "상태"; v = `${eggIcon("cracked", 18)} 실패 · 로그 확인`; }
   else v = "시작 전";
   return `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`;
 }
@@ -395,7 +395,7 @@ function logCard(log) {
     l.scored != null ? `유의 ${l.scored}` : ""].filter(Boolean).map(esc).join(" · ");
   return `<div class="grid"><div class="card s12"><h3>로그<span class="sp"></span><div class="seg mini" id="logf">${Object.entries(LOGFILTERS).map(([k, [n]]) =>
     `<button data-lf="${k}" class="${k === LOGF ? "on" : ""}">${n}</button>`).join("")}</div></h3>
-    <div class="log">${shown.map(({ l, lab, kind }) => `<div><b>${new Date(l.ts * 1000).toLocaleTimeString()}</b><span class="lk ${kind}">${lab}</span>${det(l)}</div>`).join("") || `<div class="dim">해당 로그 없음</div>`}</div>
+    <div class="log">${shown.map(({ l, lab, kind }) => `<div><b>${new Date(l.ts * 1000).toLocaleTimeString()}</b><span class="lk ${kind}">${kind === "err" ? eggIcon("cracked", 13) : ""}${lab}</span>${det(l)}</div>`).join("") || `<div class="dim">해당 로그 없음</div>`}</div>
     ${LOGF === "main" && nDone ? `<div class="dim logn">tray 완료 ${nTray}건${nDone > nTray ? ` 외 ${nDone - nTray}건` : ""}은 접어 두었습니다 · ‘전체’에서 보기</div>` : ""}</div></div>`;
 }
 
@@ -410,7 +410,7 @@ function postLine(s, st) {
   return `<div class="aggline">${R ? `집계 ${when} · tray ${R.units} · 등급×항목 ${(R.pairs || 0).toLocaleString()}쌍 · 유의 ${R.scored}` : ""}
     ${s7 ? ` · 제안 ${s7.proposals}건 · <span class="term"${tip(`표본 tray ${s7.replay_trays}개 · 원소 ${(s7.replay_elements || 0).toLocaleString()}개<br>현행 기준으로 다시 판정했을 때 실제 등급과 같은 비율 ${fmt((s7.replay_fidelity || 0) * 100, 2)}%`)}>재판정 ${s7.replay_trays} tray</span>` : ""}
     ${s8 ? ` · 채택 권장 ${s8.adopt || 0}건` : ""}${s7 && s7.warning ? `<div class="warn-t">⚠ ${esc(s7.warning)}</div>` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
-    ${errs.map(([k, v]) => `<div class="bad-t">${NAME[k] || k} 실패 · ${esc(v.error)}</div>`).join("")}</div>`;
+    ${errs.map(([k, v]) => `<div class="bad-t">${eggIcon("cracked", 14)} ${NAME[k] || k} 실패 · ${esc(v.error)}</div>`).join("")}</div>`;
 }
 
 /* live worker pool (run view) */
@@ -430,7 +430,7 @@ function workersCard(s, st) {
   const tiles = ws.map((w) => {
     const [lab, cls] = WSTATE[w.state] || [w.state, "off"];
     return `<div class="wt ${cls}">
-      <div class="wh"><b>W${w.slot}</b><span class="wst">${lab}${w.state === "backoff" && w.backoff_s != null ? ` · ${fmt(w.backoff_s, 0)}s` : ""}</span>${w.restarts ? `<span class="wr" data-tip="비정상 종료 후 다시 띄운 횟수${w.last_exit ? `<br>최근: ${esc(w.last_exit)}` : ""}">↻${w.restarts}</span>` : ""}</div>
+      <div class="wh">${henIcon(cls)}<b>W${w.slot}</b><span class="wst">${lab}${w.state === "backoff" && w.backoff_s != null ? ` · ${fmt(w.backoff_s, 0)}s` : ""}</span>${w.restarts ? `<span class="wr" data-tip="비정상 종료 후 다시 띄운 횟수${w.last_exit ? `<br>최근: ${esc(w.last_exit)}` : ""}">↻${w.restarts}</span>` : ""}</div>
       <div class="wu mono">${w.unit ? esc(w.unit) : "–"}${w.attempt > 1 ? `<span class="dim"> #${w.attempt}</span>` : ""}</div>
       <div class="wm"><span>${w.unit ? (WPHASE[w.phase] || w.phase || "") : ""}</span><span class="mono">${sec(w.elapsed)}</span></div>
       <div class="wm dim"><span class="mono">${w.rss_gb != null ? fmt(w.rss_gb, 2) + " GB" : ""}</span><span>완료 ${w.units_done}</span></div></div>`;
@@ -497,7 +497,7 @@ const V = {
     $("#mapn").textContent = `등급 ${mapGrades.length} × 대표 항목 ${mapChecks.length} (전체 ${gAll.length} × ${nChecks})`;
     const gmax = Math.max(...perGrade.map((r) => r.n_first_fail), 1);
     const gRows = perGrade.slice(0, 11);
-    $("#grades").innerHTML = list(gRows, [{ w: "70px", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="dim">${term("유의 항목")} ${r.n_sig}</span>` },
+    $("#grades").innerHTML = list(gRows, [{ w: "70px", html: (r) => `<span class="nm">${gname(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="dim">${term("유의 항목")} ${r.n_sig}</span>` },
       { w: "70px", r: 1, cls: "num", html: (r) => r.n_first_fail.toLocaleString() }], { head: false, fill: (r) => r.n_first_fail / gmax, color: () => "var(--s3-bg)" });
     bindList($("#grades"), gRows, (r) => { location.hash = "#grade/" + r.group_grade; });
     const impAll = imp.rows.filter((r) => r.importance_volume > 0).map((r, i) => ({ ...r, _rank: i + 1 }));
@@ -508,14 +508,14 @@ const V = {
     $("#topf").innerHTML = caseSeg("overview", impAll, (r) => r.case_type);
     bindCaseSeg($("#topf"), "overview", drawTop);
     $("#top").innerHTML = list(top, [{ w: "28px", h: "#", html: (r) => `<span class="dim mono">${r._rank}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>${gp(r.check_code)}` },
-      { w: "78px", h: "최강 등급", html: (r) => `<span class="dim mono">${esc(r.best_grade)}</span>` }, ...(oneCase ? [] : [{ w: "90px", h: "분류", html: (r) => caseTag(r.case_type) }]),
+      { w: "78px", h: "최강 등급", html: (r) => `<span class="dim mono">${gname(r.best_grade)}</span>` }, ...(oneCase ? [] : [{ w: "90px", h: "분류", html: (r) => caseTag(r.case_type) }]),
       { w: "70px", h: term("점수", "물량 기준"), r: 1, cls: "num", html: (r) => fmt(r.importance_volume, 3) }],
     { fill: (r) => r.importance_volume / tmax });
     bindList($("#top"), top, (r) => openDetail(r.best_grade, r.check_code));
     };
     drawTop();
     const nw = case3.slice(0, 10), nmax = Math.max(...nw.map((r) => r.score), 1e-9);
-    $("#new").innerHTML = list(nw, [{ w: "70px", h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+    $("#new").innerHTML = list(nw, [{ w: "70px", h: "등급", html: (r) => `<span class="nm">${gname(r.group_grade)}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
       { w: "70px", h: "방향", html: (r) => dirTag(r.two_sided_dir === "low" ? -1 : 1) }, { w: "64px", h: term("score A"), r: 1, cls: "num", html: (r) => fmt(r.score, 3) }],
     { fill: (r) => r.score / nmax, color: (r) => r.two_sided_dir === "low" ? "var(--lo-bg)" : "var(--hi-bg)" });
     bindList($("#new"), nw, (r) => openDetail(r.group_grade, r.check_code));
@@ -534,7 +534,8 @@ const V = {
         return `<div class="step ${k}"><span class="si">${ic}</span><div class="sx"><div class="t">${code}<span class="ss">${{ done: "완료", now: "진행 중", wait: "대기" }[k]}</span></div><div class="n">${name}</div></div></div>`; };
       if (!location.hash.startsWith("#run") || !$("#run-top")) return;
       $("#run-top").innerHTML = (`<div class="grid"><div class="card s12" style="display:flex;gap:32px;align-items:center;flex-wrap:wrap">
-          ${eggPile(p, fmt(p * 100, 0) + "%", `${s.units_done ?? 0} / ${s.units_total ?? "–"} tray`, s.units_total)}
+          ${eggPile(p, fmt(p * 100, 0) + "%", `${s.units_done ?? 0} / ${s.units_total ?? "–"} tray`, s.units_total,
+            s.state === "completed" && !st.worker_alive && !st.post_running && !!(st.results && st.results.s8))}
           <div style="flex:1;min-width:280px">
             <div class="bar">
               <button class="btn pri" data-cmd="start" ${st.worker_alive ? "disabled" : ""}><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5l12 7-12 7z"/></svg>시작</button>
@@ -592,7 +593,7 @@ const V = {
     view(`<div class="bar"><div class="seg"><button data-m="volume" class="${mode === "volume" ? "on" : ""}">${term("물량 기준")}</button><button data-m="critical" class="${mode === "critical" ? "on" : ""}">${term("강한 신호")}</button></div>
         ${caseSeg("ranking", all, (r) => r.case_type)}</div>
       <div class="card">${list(rows, [{ w: "36px", h: "#", html: (r) => `<span class="dim mono">${r._rank}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>${gp(r.check_code)}` },
-        { w: "90px", h: "최강 등급", html: (r) => `<span class="mono dim">${esc(r.best_grade)}</span>` }, { w: "110px", h: "분류", html: (r) => caseTag(r.case_type) },
+        { w: "90px", h: "최강 등급", html: (r) => `<span class="mono dim">${gname(r.best_grade)}</span>` }, { w: "110px", h: "분류", html: (r) => caseTag(r.case_type) },
         { w: "90px", h: mode === "volume" ? "강한 신호" : "물량", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r[mode === "volume" ? "importance_critical" : "importance_volume"], 3)}</span>` },
         { w: "90px", h: mode === "volume" ? "물량" : "강한 신호", r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
     $$("[data-m]").forEach((b) => b.onclick = () => { location.hash = "#ranking/" + b.dataset.m; });
@@ -641,7 +642,7 @@ const V = {
     const tabs = [["case3", "신규 후보"], ["case2", "타 등급 판정"], ["case1", "판정항목"], ["case1_weak", "재검토"], ["opposite", "등급 간 반대"]];
     view(`<div class="bar"><div class="seg">${tabs.map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${term(n)}<b>${k === "opposite" ? opp.length : cnt[k] || 0}</b></button>`).join("")}</div>
         ${tab === "opposite" ? caseSeg("opposite", tabRows, (r) => r.case_type) : ""}</div>
-      <div class="card">${list(rows, [{ w: "80px", h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+      <div class="card">${list(rows, [{ w: "80px", h: "등급", html: (r) => `<span class="nm">${gname(r.group_grade)}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
         ...(tab === "opposite" ? [{ w: "100px", h: "분류", html: (r) => caseTag(r.case_type) }] : []),
         ...(tab === "case2" ? [{ w: "90px", h: `<span class="term"${gtip("판정 등급")}>판정 등급</span>`, html: (r) => `<span class="mono">${esc(gate[r.check_code] || "–")}</span>` }] : []),
         { w: "80px", h: "방향", html: (r) => dirTag(r.two_sided_dir === "low" ? -1 : 1) },
@@ -663,7 +664,7 @@ const V = {
     const rows = t.rows.filter((r) => r.group_grade === g).sort((a, b) => b.share - a.share);
     const gItems = grades.map((x) => ({ g: x, n: tot[x] }));
     view(`${gradePicker(gItems, g, null, { count: (x) => x.n.toLocaleString(), label: (x) => `불합격 ${x.n.toLocaleString()}` })}
-      <div class="card"><h3>${esc(g)}<span class="sp"></span><small>판정항목 ${rows.length} · 불합격 ${tot[g].toLocaleString()}</small></h3>
+      <div class="card"><h3>${gname(g)}<span class="sp"></span><small>판정항목 ${rows.length} · 불합격 ${tot[g].toLocaleString()}</small></h3>
       ${list(rows, [{ w: "minmax(120px,1fr)", h: "판정항목", html: (r) => `<span class="nm">${esc(r.gate_check_code)}</span>` }, { w: "90px", h: "건수", r: 1, cls: "num", html: (r) => `<span class="dim">${r.n_first_fail.toLocaleString()}</span>` },
         { w: "80px", h: term("기여율"), r: 1, cls: "num", html: (r) => pct(r.share) },
         { w: "96px", h: term("주별 추세"), r: 1, html: (r) => trendTag(r) }], { fill: (r) => r.share, color: () => "var(--s3-bg)" })}</div>`);
@@ -702,7 +703,7 @@ const V = {
     const pwarn = (p.rows.find((r) => r.warning) || {}).warning;
     view(`${pwarn ? `<div class="card warnbar" style="margin-bottom:14px">${esc(pwarn)}</div>` : ""}<div class="bar"><div class="seg">${Object.entries(SORTS).map(([k, [n]]) => `<button data-sort="${k}" class="${k === sort ? "on" : ""}">${n}</button>`).join("")}</div></div>
       <div class="card noclip">${table([
-      ...(sort === "grade" ? [] : [{ h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }]),
+      ...(sort === "grade" ? [] : [{ h: "등급", html: (r) => `<span class="nm">${gname(r.group_grade)}</span>` }]),
       { h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
       { h: "현행 → 제안", html: (r) => change(r) },
       { h: term("AUC"), n: 1, html: (r) => fmt(r.auc, 2) }, { h: term("검출"), n: 1, html: (r) => pct(r.recall) }, { h: term("과검"), n: 1, html: (r) => pct(r.false_alarm) },
@@ -923,7 +924,7 @@ const V = {
     const lv = LV[s.level] || LV.ok;
     view(`<div class="grid">
       <div class="card kpi s4"><div class="glow" style="background:var(--accent)"></div><div class="k"><i style="background:var(--accent)"></i>사용량</div><div class="v">${used[0]}<small>${used[1]} · 목표의 ${fmt(tot / s.target_gb * 100, tot / s.target_gb < 0.1 ? 2 : 0)}%</small></div>
-        <div class="meter" style="margin-top:14px"><div style="width:${Math.min(100, tot / s.max_gb * 100)}%"></div><span style="left:${s.target_gb / s.max_gb * 100}%"></span></div>
+        <div class="basketw">${eggBasket(tot / s.max_gb, s.target_gb / s.max_gb, s.level || "ok")}</div>
         <div class="bar" style="margin:10px 0 0;justify-content:space-between"><span class="mono dim">목표 ${s.target_gb} GB</span><span class="mono dim">상한 ${s.max_gb} GB</span></div>
         <div class="${lv[1]}" style="margin-top:8px;font-size:12.5px">${lv[0]}${s.blocked ? " · 새 tray 처리 멈춤" : ""}</div></div>
       <div class="card kpi s4"><div class="k"><i style="background:var(--s3)"></i>디스크 여유</div><div class="v">${fmt(s.disk_free / GB, 0)}<small>GB</small></div></div>

@@ -141,7 +141,7 @@ function signalMap(el, cells, grades, checks, onClick) {
   const max = Math.max(...cells.map((c) => c.score), 1e-9);
   const map = new Map(cells.map((c) => [c.g + "|" + c.c, c]));
   let s = `<svg width="${W}" height="${H}" role="img" aria-label="신호 맵">`;
-  grades.forEach((g, i) => { s += `<text x="${L - 10}" y="${T + i * ch + ch / 2 + 4}" text-anchor="end">${esc(g)}</text>`; });
+  grades.forEach((g, i) => { const yy = T + i * ch + ch / 2; s += `<ellipse cx="${L - 6}" cy="${yy}" rx="3.2" ry="4" fill="${gradeColor(g)}"/><text x="${L - 14}" y="${yy + 4}" text-anchor="end">${esc(g)}</text>`; });
   checks.forEach((c, j) => {
     const x = L + j * cw + cw / 2;
     s += `<text transform="translate(${x + 3} ${T + grades.length * ch + 10}) rotate(60)" text-anchor="start"${cw < 13 ? ' style="font-size:9px"' : ""}>${esc(c.replace("check_", ""))}</text>`;
@@ -477,9 +477,10 @@ function eggArt(kind, id) {
 }
 /* the run page's progress: a pile of 50 eggs (each 2%) that fills bottom-up */
 let EGG_SHOWN = null;
-function eggPile(pct, label, sub, total) {
+let EGG_PARTY = false;
+function eggPile(pct, label, sub, total, done) {
   const rows = [12, 11, 10, 9, 8], N = rows.reduce((a, b) => a + b, 0), p = Math.max(0, Math.min(1, pct || 0));
-  const filled = Math.floor(p * N + 1e-9), r = 10.5, dx = 23.5, dy = 23, W = rows[0] * dx + 8, H = rows.length * dy + 22;
+  const filled = Math.floor(p * N + 1e-9), r = 10.5, dx = 23.5, dy = 23, W = rows[0] * dx + 8, H = (rows.length + (done ? 1.2 : 0)) * dy + 22;
   const fresh = EGG_SHOWN != null && filled > EGG_SHOWN ? EGG_SHOWN : filled; EGG_SHOWN = filled;
   let s = `<svg class="pile" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="진행 ${Math.round(p * 100)}%">`;
   s += `<path d="M2,${H - 6}Q${W / 2},${H + 4} ${W - 2},${H - 6}" fill="none" stroke="var(--line-2)" stroke-width="3" stroke-linecap="round"/>`;
@@ -491,15 +492,22 @@ function eggPile(pct, label, sub, total) {
       const span = total ? `${Math.floor(k * per) + 1}~${Math.floor((k + 1) * per)} tray` : `${k * 2}~${k * 2 + 2}%`;
       if (k < filled) {
         const [kind, name] = eggKind(k);
-        s += `<g class="egg${k >= fresh ? " drop" : ""}" style="--d:${(k - fresh) * 60}ms" transform="translate(${cx} ${y})"${tip(`${name}<br>${span}`)}><g transform="scale(${r})">${eggArt(kind, k)}</g></g>`;
+        s += `<g class="egg${k >= fresh ? " drop" : ""}" style="--d:${(k - fresh) * 60}ms" transform="translate(${cx} ${y})"${tip(`${name}<br>${span}`)}><g class="an"><g transform="scale(${r})">${eggArt(kind, k)}</g></g></g>`;
       } else if (k === filled && p > 0 && p < 1) {
-        s += `<g class="egg next" transform="translate(${cx} ${y})"${tip(`부화 중… ${span}`)}><g transform="scale(${r})"><path d="${EGG_D}" fill="#fff1d2" stroke="#d08a1e" stroke-width="0.1" stroke-dasharray="0.25 0.18"/></g></g>`;
+        s += `<g class="egg next" transform="translate(${cx} ${y})"${tip(`부화 중… ${span}`)}><g class="an"><g transform="scale(${r})"><path d="${EGG_D}" fill="#fff1d2" stroke="#d08a1e" stroke-width="0.1" stroke-dasharray="0.25 0.18"/></g></g></g>`;
       } else {
         s += `<g transform="translate(${cx} ${y}) scale(${r})"><path d="${EGG_D}" fill="none" stroke="var(--line-2)" stroke-width="0.06" stroke-dasharray="0.15 0.25" opacity=".55"/></g>`;
       }
     }
   });
-  return `<div class="eggpile">${s}</svg><div class="ep"><b>${esc(label)}</b><span>${esc(sub)}</span></div></div>`;
+  if (done) {
+    const party = !EGG_PARTY; EGG_PARTY = true;
+    const ty = H - 18 - rows.length * dy;
+    s += `<g class="hatch${party ? " party" : ""}" transform="translate(${W / 2} ${ty})"><g class="an"><g transform="scale(${r * 1.25})">${eggArt("chick", "top")}</g></g></g>`;
+    if (party) s += [...Array(14)].map((_, i) => `<circle class="conf" cx="${W / 2}" cy="${ty}" r="2.4" fill="${GRADE_HUES[i % 12]}" style="--a:${i * 360 / 14}deg;--dl:${(i % 4) * 40}ms"/>`).join("");
+  } else EGG_PARTY = false;
+  const top = done ? `<div class="harvest">모든 달걀 수확 완료!</div>` : "";
+  return `<div class="eggpile${done ? " done" : ""}">${s}</svg>${top}<div class="ep"><b>${esc(label)}</b><span>${esc(sub)}</span></div></div>`;
 }
 /* step icons: one small egg per pipeline step */
 const STEP_EGG = {
@@ -515,4 +523,57 @@ function stepEgg(code) {
   const shell = code === "S2" ? `<path d="M12 3.5c3.4 0 5.6 4.6 5.6 8.2a5.6 5.6 0 0 1-11.2 0C6.4 8.1 8.6 3.5 12 3.5z" class="shell"/>` :
     `<path d="M12 2.5c4 0 6.8 5.5 6.8 9.9a6.8 6.8 0 0 1-13.6 0C5.2 8 8 2.5 12 2.5z" class="shell"/>`;
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${shell}${g}</svg>`;
+}
+/* a single egg as an inline icon */
+let EGG_UID = 0;
+function eggIcon(kind, h = 16, cls = "") {
+  return `<svg class="eggi ${cls}" width="${(h * 0.8).toFixed(1)}" height="${h}" viewBox="-1.1 -1.42 2.2 2.75" aria-hidden="true">${eggArt(kind, "i" + EGG_UID++)}</svg>`;
+}
+/* one color per grade, the same everywhere (numeric part picks the hue so neighbours differ) */
+const GRADE_HUES = ["#ff8a8a", "#ffad5c", "#eec53a", "#8fd26a", "#4fc9a5", "#5bbcf0", "#7d9cff", "#b08cff", "#f08ccf", "#c99268", "#5fcfcf", "#e09a9a"];
+function gradeColor(g) {
+  const m = String(g || "").match(/\d+/);
+  let n = m ? +m[0] : [...String(g)].reduce((a, c) => a * 31 + c.charCodeAt(0), 7);
+  return GRADE_HUES[Math.abs(n) % GRADE_HUES.length];
+}
+const gdot = (g) => `<i class="gdot" style="--gc:${gradeColor(g)}"></i>`;
+const gname = (g) => `<span class="gn">${gdot(g)}${esc(g)}</span>`;
+/* worker hens: brooding while busy, dozing while idle, startled on restart wait, empty nest when off */
+function henIcon(state) {
+  const nest = `<path d="M3 22.5q11 5 22 0l-1.5 3q-9.5 3.5-19 0z" fill="#c99a62"/><path d="M5 23.5l3 1.2M10 24.6l3 .4M16 25l3-.4M21 24.6l2.6-1.1" stroke="#9a6f3e" stroke-width=".8"/>`;
+  if (state === "off") return `<svg class="hen off" viewBox="0 0 28 28" aria-hidden="true">${nest}</svg>`;
+  const egg = state === "busy" ? `<g class="brood"><ellipse cx="22.6" cy="21.2" rx="2.4" ry="3" fill="#fff6df" stroke="#0000004d" stroke-width=".6"/><ellipse cx="4.8" cy="21.8" rx="2" ry="2.5" fill="#e8bf8f" stroke="#0000004d" stroke-width=".6"/></g>` : "";
+  const eye = state === "idle" ? `<path d="M16.2 9.8h2" stroke="#3b2f2a" stroke-width="1" stroke-linecap="round"/>` :
+    state === "bad" ? `<circle cx="17.2" cy="9.6" r="1.3" fill="#fff" stroke="#3b2f2a" stroke-width=".7"/><circle cx="17.2" cy="9.6" r=".5" fill="#3b2f2a"/>` : `<circle cx="17.2" cy="9.7" r=".9" fill="#3b2f2a"/>`;
+  const extra = state === "idle" ? `<path d="M22 3h2.6l-2.6 2.6h2.6" fill="none" stroke="#8a78f0" stroke-width=".9" stroke-linecap="round" stroke-linejoin="round"/>` :
+    state === "bad" ? `<path d="M24 2.5v4" stroke="#e0533d" stroke-width="1.6" stroke-linecap="round"/><circle cx="24" cy="8.6" r=".9" fill="#e0533d"/>` :
+    state === "start" ? `<path d="M3 12h3M2 15h4" stroke="var(--ink-3)" stroke-width=".9" stroke-linecap="round"/>` : "";
+  return `<svg class="hen ${state}" viewBox="0 0 28 28" aria-hidden="true">
+    <path d="M6 19c0-5 3.5-8.5 8-8.5c1-3 2.2-4.5 4-4.5c2.4 0 3.6 2 3.6 4.4c0 2-.8 3-1.6 4c1 1.3 1.6 3 1.6 4.6c0 4-3.6 6-7.8 6S6 23.5 6 19z" fill="#fffaf2" stroke="#0000004d" stroke-width=".7"/>
+    <path d="M17 6.2c.3-1.6 1.2-2.4 2-2.2c.2.8-.3 1.3.1 1.6c.7-.6 1.6-.3 1.6.6" fill="#ff6b6b"/>
+    <path d="M21.4 10.2l2.4.9l-2.4.9z" fill="#ffa53d"/><path d="M20.6 12.2q.5 1.6-.6 2" fill="none" stroke="#ff6b6b" stroke-width="1" stroke-linecap="round"/>
+    <path d="M8.5 17.5q3 3.5 7.5 1.2" fill="none" stroke="#0000003a" stroke-width=".8" stroke-linecap="round"/>${eye}${extra}${egg}${nest}</svg>`;
+}
+/* storage basket: 18 egg slots filled by used/max, dashed line at target */
+function eggBasket(ratio, target, level) {
+  // eggs stack in rows of 6/5/6 above the rim; the front of the basket hides their lower half
+  const rowsN = [6, 5, 6], n = 17, filled = Math.min(n, Math.ceil(Math.max(0, ratio) * n - 1e-9)), W = 200, H = 122;
+  let s = `<svg class="basket ${level}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="저장 사용량 ${Math.round(ratio * 100)}%">`;
+  s += `<path d="M34 74Q100 -14 166 74" fill="none" stroke="#b5834c" stroke-width="5" stroke-linecap="round"/>`;
+  let k = 0;
+  rowsN.forEach((m, r) => {
+    const cy = 70 - r * 19, x0 = 100 - (m - 1) * 11.5;
+    for (let c = 0; c < m; c++, k++) {
+      const cx = x0 + c * 23;
+      s += k < filled ? `<g transform="translate(${cx} ${cy}) scale(9.2)">${eggArt(eggKind(k + 7)[0], "b" + k)}</g>`
+        : `<g transform="translate(${cx} ${cy}) scale(9.2)"><path d="${EGG_D}" fill="none" stroke="var(--line-2)" stroke-width="0.08" stroke-dasharray="0.18 0.22" opacity=".55"/></g>`;
+    }
+  });
+  s += `<path d="M18 74h164l-14 42q-68 8 -136 0z" fill="#d9a66b" stroke="#a87440" stroke-width="1.5"/>`;
+  s += `<path d="M22 86h156M26 98h148M30 109h140" stroke="#b5834c" stroke-width="1.3" opacity=".8"/><path d="M44 75l4 40M70 75l2 43M100 75v44M130 75l-2 43M156 75l-4 40" stroke="#b5834c" stroke-width="1.1" opacity=".6"/>`;
+  if (target > 0 && target < 1) {
+    const rowAt = target * 3, y = 80 - rowAt * 19;
+    s += `<path d="M6 ${y}h188" stroke="var(--s4-ink)" stroke-width="1.3" stroke-dasharray="4 3"/><text x="194" y="${y - 4}" text-anchor="end" style="font-size:10px;fill:var(--s4-ink)">목표</text>`;
+  }
+  return s + "</svg>";
 }
