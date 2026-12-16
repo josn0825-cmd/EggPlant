@@ -215,12 +215,20 @@ def load_table(store: FileStateStore, unit_ids: list[str], table: str, filters: 
                columns: list[str] | None = None) -> pd.DataFrame:
     if table == "unit_stats":
         return load_stats(store, unit_ids, filters, columns)
-    frames = []
+    frames, empty = [], None
     for u in unit_ids:
         p = store.unit_dir(u, S2) / f"{table}.parquet"
         if p.exists():
-            frames.append(pd.read_parquet(p, filters=filters, columns=columns))
-    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+            f = pd.read_parquet(p, filters=filters, columns=columns)
+            if len(f):
+                frames.append(f)
+            elif empty is None:
+                empty = f
+    # an empty tray table (e.g. no gate failure in that tray) is stored with untyped columns;
+    # concatenating it would turn every numeric column into object, so it is left out
+    if not frames:
+        return empty if empty is not None else pd.DataFrame()
+    return pd.concat(frames, ignore_index=True)
 
 
 def json_default(o):

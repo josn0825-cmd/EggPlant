@@ -238,5 +238,6 @@ def compute_unit(frame: pd.DataFrame, labels: pd.Series, ctx: UnitContext, unit_
     stats = pd.DataFrame(stats_rows)
     assoc = pd.DataFrame(assoc_rows)
     first_fail = pd.DataFrame(ff_rows, columns=["tray_id", "group_grade", "gate_check_code", "n_first_fail"])
+    first_fail = first_fail.astype({"tray_id": str, "group_grade": str, "gate_check_code": str, "n_first_fail": np.int64})
     groups_df = pd.DataFrame({"tray_id": unit_id, "group_grade": groups, "n_elements": group_total})
     return {"unit_stats": stats, "unit_assoc": assoc, "first_fail": first_fail, "groups": groups_df}

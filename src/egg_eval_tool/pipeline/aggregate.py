@@ -121,6 +121,8 @@ def importance(m: pd.DataFrame, groups: pd.DataFrame | None, good: str, cases: p
 def first_fail_share(ff: pd.DataFrame, week: dict[str, str]) -> pd.DataFrame:
     if ff is None or ff.empty:
         return pd.DataFrame(columns=SCHEMAS["first_fail_share"])
+    ff = ff.assign(group_grade=ff["group_grade"].astype(str), gate_check_code=ff["gate_check_code"].astype(str),
+                   n_first_fail=pd.to_numeric(ff["n_first_fail"], errors="coerce").fillna(0).astype(np.int64))
     s = ff.groupby(["group_grade", "gate_check_code"])["n_first_fail"].sum().reset_index()
     s["share"] = s["n_first_fail"] / s.groupby("group_grade")["n_first_fail"].transform("sum")
     f = ff.assign(week=ff["tray_id"].map(week))
@@ -131,8 +133,11 @@ def first_fail_share(ff: pd.DataFrame, week: dict[str, str]) -> pd.DataFrame:
         wk["share"] = wk["n_first_fail"] / wk.groupby(["group_grade", "week"])["n_first_fail"].transform("sum")
         order = {w: i for i, w in enumerate(sorted(wk["week"].unique()))}
         wk["t"] = wk["week"].map(order).astype(float)
+        wk["share"] = pd.to_numeric(wk["share"], errors="coerce").astype(float)
         for key, d in wk.groupby(["group_grade", "gate_check_code"]):
-            slopes[key] = float(np.polyfit(d["t"], d["share"], 1)[0]) if d["t"].nunique() > 2 else 0.0
+            d = d[np.isfinite(d["share"])]
+            slopes[key] = (float(np.polyfit(d["t"].to_numpy(float), d["share"].to_numpy(float), 1)[0])
+                           if d["t"].nunique() > 2 else 0.0)
     s["trend_slope"] = [slopes.get((g, c), 0.0) for g, c in zip(s["group_grade"], s["gate_check_code"])]
     return s.sort_values(["group_grade", "share"], ascending=[True, False])
 
