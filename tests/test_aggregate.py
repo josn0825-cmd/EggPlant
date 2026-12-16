@@ -128,3 +128,24 @@ def test_ui_prefers_real_tables_and_excel(aggregated):
     sheets = pd.ExcelFile(p).sheet_names
     for s in ("README", "등급요약", "CASE1", "CASE3", "판정기여율", "CASE1_약함"):
         assert s in sheets
+
+
+def test_tray_without_gate_failures_does_not_break_s3(tmp_path):
+    """A tray with no gate failure writes an empty first_fail table; mixing it in must keep numbers numeric."""
+    from egg_eval_tool.pipeline.aggregate import first_fail_share
+    from egg_eval_tool.pipeline.statsio import load_table
+    from egg_eval_tool.pipeline.stages import S2
+    from egg_eval_tool.state import FileStateStore
+
+    st = FileStateStore(tmp_path)
+    rows = {"t1": [("t1", "g0010", "check_0001", 5)], "t2": [], "t3": [("t3", "g0010", "check_0001", 3)],
+            "t4": [("t4", "g0010", "check_0001", 9), ("t4", "g0010", "check_0002", 1)]}
+    for u, r in rows.items():
+        d = st.unit_dir(u, S2)
+        d.mkdir(parents=True)
+        pd.DataFrame(r, columns=["tray_id", "group_grade", "gate_check_code", "n_first_fail"]).to_parquet(d / "first_fail.parquet")
+    ff = load_table(st, list(rows), "first_fail")
+    assert ff["n_first_fail"].dtype.kind in "iu"
+    ff_obj = ff.astype({"n_first_fail": object})          # older committed trays may still give object columns
+    out = first_fail_share(ff_obj, {"t1": "2025-W01", "t2": "2025-W02", "t3": "2025-W03", "t4": "2025-W04"})
+    assert np.isfinite(out["trend_slope"]).all() and abs(out["share"].groupby(out["group_grade"]).sum().iloc[0] - 1) < 1e-9
