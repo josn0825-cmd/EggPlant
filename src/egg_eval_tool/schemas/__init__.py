@@ -31,7 +31,7 @@ SCHEMAS: dict[str, list[str]] = {
     "tradeoff": ["scenario_id", "check_1", "t1", "check_2", "t2", "grade_code", "metric", "value"],
 }
 
-CASE_TYPES = ("case1", "case2", "case3", "case1_weak")
+CASE_TYPES = ("case1", "case2", "case3", "case1_weak", "screened")
 
 
 def check_schema(name: str, df: pd.DataFrame) -> list[str]:

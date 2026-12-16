@@ -18,6 +18,7 @@ import json
 import shutil
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,7 +47,7 @@ output: {dir: "./out"}
 def collect(profile: str) -> dict:
     work = Path(tempfile.mkdtemp(prefix="egg_demo_"))
     try:
-        generate_dataset(work / "data", SynthSpec.profile(profile))
+        generate_dataset(work / "data", replace(SynthSpec.profile(profile), map_signals=True))   # planted map signals: see README, signal screening
         cfg = work / "sample.yaml"
         cfg.write_text(CONFIG, encoding="utf-8")
         run_job(cfg, workers=1)

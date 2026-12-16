@@ -46,6 +46,18 @@ DEFAULTS: dict[str, Any] = {
                        "min_val_trays": 3},   # groups shrink so each keeps >= 3 validation trays
         "sweetspot": {"hold_tolerance": 0.001, "side_effect_rel": 0.001, "objective": "max_good", "noise_z": 2.0},
         "rare_grade": {"min_n_unit": 30, "min_units_meta": 20, "min_n_total": 30},
+        # signal screening (pipeline.screen): 0/1-like checks, effects owed to extreme values with nothing
+        # in between, effects that vanish after smoothing over map neighbours, effects below min_effect
+        "screen": {
+            "enabled": True,
+            "backfill": False,          # True: trays committed without screening statistics are processed again
+            "body_sigma": 4.0, "extreme_sigma": 6.0, "min_good": 30,   # zones in robust sigmas of the good group
+            "min_effect": 0.05, "confidence_z": 1.645,
+            "tail_share_max": 0.5, "valley_min": 0.2, "mode_mass_max": 0.95,
+            "retention_min": 0.5, "halo_min": 0.5, "adjacent_min": 0.5,
+            "min_coverage": 0.5,        # share of trays with screening statistics needed to use them
+            "map": {"enabled": True, "eggs_per_tray": 10, "neighbors": 8, "min_elements": 50, "min_extremes": 20},
+        },
         "cluster": {"enabled": True},
         "stratify_by": [],
         "raw_recheck": {"enabled": False, "top_k": 100, "max_samples": 20000},
