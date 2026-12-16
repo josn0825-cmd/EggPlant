@@ -39,6 +39,12 @@ DEFAULTS: dict[str, Any] = {
             "top_n_critical": 50,
             "mash": False,
         },
+        # monitoring definitions on the sample cache: candidates per grade, the lines tried (good
+        # sigmas inside the limit), the share of unaffected eggs a definition may flag, and the
+        # part of the period used to choose a definition (the rest checks it)
+        "monitor": {"per_grade": 6, "max_checks": 150, "lines": [0.5, 1.0, 1.5, 2.0, 2.5, 3.0],
+                    "burden_target": 0.05, "min_eggs": 5, "discovery_share": 0.7, "body_sigma": 4.0,
+                     "extreme_sigma": 6.0, "valley_min": 0.2},
         "replay": {"sample_trays": 40, "max_candidate_checks": 100, "cluster_top_k": 30, "scenarios_top": 12,
                    "scenarios_2d": 3, "proposal_objective": "min_change",
                    "min_fidelity": 0.95},   # below: proposals are kept as 'review' (criteria table vs recorded grades)

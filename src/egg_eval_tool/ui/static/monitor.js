@@ -1,0 +1,299 @@
+/* Monitoring definitions: pick a grade, see the candidate items in four kinds, put a monitoring
+   line inside the limit and an alert level per egg, and keep the decision. The limits themselves
+   are never changed here. Every figure on the card is recomputed in the browser from the per-egg
+   marginal shares the server sends (one array per line position). */
+"use strict";
+
+const MON = { grade: null, key: null, data: null, det: null, k: null, alert: null, gen: 0 };
+const MTYPE = { new: ["신규 아이템", "판정항목이 아닌 항목", "c3"], tighten: ["기존 기준 강화", "이 등급의 판정항목 안쪽", "c1"],
+  other: ["타 아이템", "다른 등급의 판정항목", "c2"], mix: ["혼합", "여러 항목의 가중 합", "cw"] };
+const MSTAT = { candidate: ["후보", "st-c"], confirmed: ["확정", "st-ok"], hold: ["보류", "st-h"], excluded: ["제외", "st-x"] };
+const MNOTE = { no_limit: "그 방향에 판정 기준이 없어 선을 둘 수 없습니다", no_sigma: "산포를 알 수 없습니다",
+  few_eggs: "비교할 egg 수가 부족합니다", no_margin: "기준 근처에 값이 없습니다" };
+const mpc = (v, d = 0) => (v == null || !isFinite(v) ? "–" : (v * 100).toFixed(d) + "%");
+const mdig = (v) => (v < 0.01 ? 2 : v < 0.1 ? 1 : 0);
+const mpc1 = (v) => (v == null || !isFinite(v) ? "–" : (v * 100).toFixed(mdig(v)) + "%");
+const mkey = (r) => r.group_grade + "|" + r.check_code;
+
+async function loadMonitor() {
+  const d = await api.get("/api/monitor");
+  MON.data = d;
+  return d;
+}
+const statBadge = (s) => (s && MSTAT[s] ? `<span class="mst ${MSTAT[s][1]}">${MSTAT[s][0]}</span>` : "");
+
+/* capture, burden and lift of "value >= alert" among the eggs picked by `use` */
+function monRates(x, w, use, alert) {
+  let a = 0, b = 0, fa = 0, fb = 0;
+  for (let i = 0; i < x.length; i++) {
+    if (!use(i)) continue;
+    if (w[i]) { a++; if (x[i] >= alert) fa++; } else { b++; if (x[i] >= alert) fb++; }
+  }
+  const cap = a ? fa / a : NaN, bur = b ? fb / b : NaN;
+  const lift = fa + fb && a ? (fa / (fa + fb)) / (a / (a + b)) : NaN;
+  return { cap, bur, lift, a, b, fa, fb };
+}
+/* the alert level that keeps the burden at the target: first value actually exceeded */
+function monAlert(x, w, target) {
+  const o = []; for (let i = 0; i < x.length; i++) if (!w[i]) o.push(x[i]);
+  if (!o.length) return null;
+  o.sort((p, q) => p - q);
+  const q = o[Math.min(o.length - 1, Math.floor((1 - target) * (o.length - 1)))];
+  let best = null; for (let i = 0; i < x.length; i++) if (x[i] > q && (best == null || x[i] < best)) best = x[i];
+  return best;
+}
+
+/* how well a definition separates: capture beyond the burden it costs (the later period when it was measured) */
+const monGain = (r) => (r.capture == null ? -1 : (r.val_capture != null ? (r.capture + r.val_capture) / 2 : r.capture) - (r.burden || 0));
+const monBest = (rows) => rows.filter((r) => r.capture != null).sort((a, b) => monGain(b) - monGain(a))[0];
+
+async function viewMonitor(param) {
+  const d = await loadMonitor();
+  if (!d.available || !(d.rows || []).length) {
+    view(`<div class="card"><div class="empty"><b>모니터링 정의는 표본 tray의 원본 값으로 계산합니다</b><br>
+      실행을 마치거나 <a class="lnk" href="#run">실행</a>에서 '다시 집계'를 누르면 등급별 후보가 여기에 나옵니다</div></div>`);
+    return;
+  }
+  setSource("result");
+  const grades = [...new Set(d.rows.map((r) => r.group_grade))];
+  const [g, c] = (param || "").split("|");
+  MON.grade = grades.includes(g) ? g : (grades.includes(MON.grade) ? MON.grade : grades[0]);
+  const mine = d.rows.filter((r) => r.group_grade === MON.grade);
+  const first = monBest(mine) || mine[0];
+  const prev = MON.key;
+  MON.key = c && mine.some((r) => r.check_code === c) ? MON.grade + "|" + c : (mine.some((r) => mkey(r) === MON.key) ? MON.key : mkey(first));
+  if (MON.key !== prev) MON.k = MON.alert = null;      // another item: start from its own line and level
+  drawMonitor();
+}
+
+function drawMonitor() {
+  const d = MON.data, dec = d.decisions || {};
+  const grades = [...new Set(d.rows.map((r) => r.group_grade))];
+  const cnt = (g, s) => Object.keys(dec).filter((k) => k.startsWith(g + "|") && dec[k].status === s).length;
+  const chips = grades.map((g) => {
+    const n = d.rows.filter((r) => r.group_grade === g && r.capture != null).length, ok = cnt(g, "confirmed"), ca = cnt(g, "candidate");
+    return `<button class="mgc ${g === MON.grade ? "on" : ""}" data-g="${esc(g)}">${gdot(g)}<b class="mono">${esc(g)}</b>
+      <em>항목 ${n}${ok ? ` · 확정 ${ok}` : ""}${ca ? ` · 후보 ${ca}` : ""}</em></button>`;
+  }).join("");
+  const mine = d.rows.filter((r) => r.group_grade === MON.grade);
+  const top = Math.max(0.0001, ...mine.filter((r) => r.type !== "mix").map((r) => Math.max(r.share_with || 0, r.share_without || 0)));
+  const row = (r) => {
+    const k = mkey(r), off = r.capture == null, mix = r.type === "mix";
+    const bars = off ? `<span class="mrn">${esc(MNOTE[r.note] || "계산할 수 없음")}</span>`
+      : mix ? `<span class="mcap"><b>${mpc(r.capture)}</b> 포착 · 부담 ${mpc(r.burden)}</span>`
+        : `<span class="mshr"><i class="w" style="width:${(r.share_with / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_with)}</em></span>
+           <span class="mshr"><i class="o" style="width:${(r.share_without / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_without)}</em></span>`;
+    const sub = off ? "" : mix ? `항목 ${r.check_code.split(" + ").length}개의 가중 합` : `포착 ${mpc(r.capture)} · 부담 ${mpc(r.burden)}${r.position === "random" ? " · 산발형" : r.position === "region" ? " · 영역형" : ""}`;
+    return `<button class="mrow ${k === MON.key ? "on" : ""} ${off ? "off" : ""}" data-k="${esc(k)}">
+      <span class="mn"><b class="mono">${esc(mix ? r.check_code.replace(/check_/g, "") : r.check_code)}</b>${statBadge((dec[k] || {}).status)}<small>${sub}</small></span>
+      <span class="mbars">${bars}</span></button>`;
+  };
+  const groups = Object.keys(MTYPE).map((t) => {
+    const rs = mine.filter((r) => r.type === t).sort((a, b) => monGain(b) - monGain(a));
+    return `<div class="mgrp"><h4>${MTYPE[t][0]}<small>${MTYPE[t][1]}</small></h4>${rs.length ? rs.map(row).join("") : `<div class="mnone">후보 없음</div>`}</div>`;
+  }).join("");
+  view(`<div class="mgchips">${chips}</div>
+    <div class="mon">
+      <div class="card mlist"><div class="mlh"><span>후보 · 유형별</span><span>egg별 마지널 비율 <b class="w">등급 나온</b> / <b class="o">그 외</b></span></div>${groups}
+        <div class="mfoot">표본 tray ${d.trays}개의 원본 값 기준 · 판정 기준은 바꾸지 않습니다</div></div>
+      <div class="card mdet" id="mdet"><div class="empty loading"><span class="spin"></span>불러오는 중…</div></div>
+    </div>`);
+  $$(".mgc").forEach((b) => b.onclick = () => { location.hash = "#monitor/" + encodeURIComponent(b.dataset.g); });
+  $$(".mrow").forEach((b) => b.onclick = () => { MON.key = b.dataset.k; MON.k = MON.alert = null; drawMonitor(); });
+  loadMonDetail();
+}
+
+async function loadMonDetail() {
+  const gen = ++MON.gen, [g, c] = MON.key.split("|");
+  const r = MON.data.rows.find((x) => mkey(x) === MON.key), el = $("#mdet");
+  if (r.capture == null) { el.innerHTML = monHead(r) + `<div class="empty">${esc(MNOTE[r.note] || "계산할 수 없습니다")}</div>`; bindMonHead(r); return; }
+  let det;
+  try { det = await api.get(`/api/monitor_detail?grade=${encodeURIComponent(g)}&check=${encodeURIComponent(c)}`); }
+  catch (e) { if (gen === MON.gen) el.innerHTML = `<div class="bad-t">${esc(e.message)}</div>`; return; }
+  if (gen !== MON.gen || !$("#mdet")) return;
+  MON.det = det;
+  const saved = (MON.data.decisions || {})[MON.key] || {};
+  if (MON.k == null) MON.k = det.mix ? 0 : (saved.line_k != null ? +saved.line_k : +r.line_k);
+  if (MON.alert == null) MON.alert = saved.alert != null ? +saved.alert : +r.alert;
+  paintMon();
+}
+
+function monHead(r) {
+  const dec = (MON.data.decisions || {})[MON.key] || {}, t = MTYPE[r.type] || ["", "", ""];
+  const side = r.side === "upper" ? "판정 상한 쪽" : r.side === "lower" ? "판정 하한 쪽" : "";
+  const btn = (s) => `<button class="btn sm ${dec.status === s ? "pri" : ""}" data-st="${s}">${MSTAT[s][0]}</button>`;
+  return `<div class="mhd"><div class="mtt">${gdot(r.group_grade)}<b class="mono">${esc(r.group_grade)}</b><i>×</i><b class="mono">${esc(r.check_code)}</b>
+      <span class="tag ${t[2]}">${t[0]}</span>${side ? `<span class="tag side">${side}</span>` : ""}</div>
+    <div class="mact">${["candidate", "confirmed", "hold", "excluded"].map(btn).join("")}${dec.status ? `<button class="btn sm ghost" data-st="">지우기</button>` : ""}</div></div>
+    <input class="mmemo" id="mmemo" maxlength="300" placeholder="메모 (판단과 함께 저장됩니다)" value="${esc(dec.memo || "")}">`;
+}
+function bindMonHead(r, cur) {
+  $$("#mdet [data-st]").forEach((b) => b.onclick = async () => {
+    const body = { key: MON.key, status: b.dataset.st, memo: $("#mmemo").value, type: r.type, side: r.side || null, parts: r.parts || null, ...(cur || {}) };
+    try {
+      const out = await api.post("/api/decision", body);
+      MON.data.decisions = out.decisions;
+      notify(b.dataset.st ? `${MSTAT[b.dataset.st][0]}(으)로 담았습니다` : "판단을 지웠습니다", false);
+      drawMonitor(); navCount();
+    } catch (e) { notify(e.message); }
+  });
+}
+
+function paintMon() {
+  const det = MON.det, r = MON.data.rows.find((x) => mkey(x) === MON.key), el = $("#mdet");
+  const E = det.eggs, w = E.with, x = det.mix ? E.index : E.shares[String(MON.k)] || E.shares[(+MON.k).toFixed(1)];
+  const all = monRates(x, w, () => true, MON.alert), val = monRates(x, w, (i) => E.val[i] === 1, MON.alert);
+  const hasVal = val.a >= 3 && val.b >= 3;
+  const line = det.mix ? null : (det.side === "upper" ? det.limit - MON.k * det.sigma : det.limit + MON.k * det.sigma);
+  const cur = { line_k: det.mix ? null : MON.k, line, alert: MON.alert, capture: all.cap, burden: all.bur,
+    val_capture: hasVal ? val.cap : null, val_burden: hasVal ? val.bur : null };
+  const unit = det.mix ? "" : "%", shown = det.mix ? MON.alert.toFixed(2) : (MON.alert * 100).toFixed(mdig(MON.alert));
+  const ctl = det.mix
+    ? `<div class="mctl"><label>egg 주의 기준 <span class="mnum">혼합 지수 ≥ <input id="malert" type="number" step="0.1" value="${shown}"></span></label>
+        <button class="btn sm ghost" id="mauto">부담 ${mpc(det.burden_target)}에 맞추기</button></div>`
+    : `<div class="mctl"><label>모니터링 선 <span class="seg mini" id="mk">${det.lines.map((k) => `<button class="${k === MON.k ? "on" : ""}" data-k="${k}">${det.side === "upper" ? "상한 −" : "하한 +"}${k}σ</button>`).join("")}</span></label>
+        <label>egg 주의 기준 <span class="mnum">마지널 비율 ≥ <input id="malert" type="number" step="0.1" min="0" value="${shown}">%</span></label>
+        <button class="btn sm ghost" id="mauto">부담 ${mpc(det.burden_target)}에 맞추기</button></div>`;
+  const rule = det.with_rule === "above_median" ? "이 등급이 평소보다 많이 나온 egg" : `${esc(det.grade)} 나온 egg`;
+  const tiles = [
+    ["포착률", mpc(all.cap), `${rule} ${all.a}개 중 ${all.fa}개 주의${hasVal ? ` · 뒤 기간 ${mpc(val.cap)}` : ""}`],
+    ["부담률", mpc(all.bur), `그 외 egg ${all.b}개 중 ${all.fb}개 주의${hasVal ? ` · 뒤 기간 ${mpc(val.bur)}` : ""}`],
+    ["농축 배수", isFinite(all.lift) ? all.lift.toFixed(1) + "×" : "–", "주의 egg에서 이 등급이 나오는 비율 ÷ 전체에서의 비율"],
+    det.mix ? ["구성", det.parts.length + "개 항목", "각 항목의 마지널 비율을 그 외 egg 기준으로 맞춰 가중 합"]
+      : ["값 연속성", det.cut_off >= 0.00005 ? "끊김 " + mpc1(det.cut_off) : "모두 이어짐", `egg 분포와 끊긴 값만 제외 · 흩어진 점은 포함${r.position ? " · " + (r.position === "random" ? "산발형" : "영역형") : ""}`],
+  ].map(([k, v, s]) => `<div class="mtile"><small>${k}</small><b>${v}</b><span>${s}</span></div>`).join("");
+  const partsTbl = det.mix ? `<div class="mbox"><h4>혼합 구성<small>가중치는 각 항목이 등급 나온 egg를 가르는 정도에 비례</small></h4>
+      <div class="mparts">${det.parts.map((p) => `<div><b class="mono">${esc(p.check)}</b><span class="tag ${MTYPE[p.type][2]}">${MTYPE[p.type][0]}</span>
+        <span>${p.side === "upper" ? "상한 −" : "하한 +"}${p.line_k}σ 선</span><span class="mwt"><i style="width:${(p.weight * 100).toFixed(0)}%"></i></span><em class="mono">× ${p.weight.toFixed(2)}</em></div>`).join("")}</div></div>` : "";
+  el.innerHTML = monHead(r) + (det.mix ? partsTbl : `<div class="mtwo">
+      ${det.map ? `<div class="mbox"><h4>egg 한 장에서 본 모습<small>표본 중 이 등급이 나온 egg 하나</small></h4><div id="mmap"></div></div>` : ""}
+      <div class="mbox"><h4>모니터링 선<small>판정 기준은 그대로 두고 안쪽에 선을 더함</small></h4><div id="mhist"></div></div></div>`)
+    + ctl + `<div class="mbox"><h4>egg별 ${det.mix ? "혼합 지수" : "마지널 비율"}<small>egg 하나가 점 하나 · 주의 기준을 넘으면 오른쪽</small></h4><div id="mdots"></div></div>
+    <div class="mtiles">${tiles}</div>
+    <div class="mfoot">${hasVal ? "선과 주의 기준의 기본값은 앞 기간 egg로 정했고, '뒤 기간' 값은 나머지 egg에서 다시 잰 것입니다 · " : ""}egg ${x.length.toLocaleString()}개</div>`;
+  bindMonHead(r, cur);
+  if (!det.mix) { if (det.map) drawMonMap(det, line); drawMonHist(det, line); }
+  drawMonDots(det, x, w, unit);
+  $$("#mk button").forEach((b) => b.onclick = () => {
+    MON.k = +b.dataset.k;
+    const a = monAlert(E.shares[String(MON.k)] || E.shares[MON.k.toFixed(1)], w, det.burden_target); if (a != null) MON.alert = a;
+    paintMon();
+  });
+  $("#malert").onchange = (e) => { const v = +e.target.value; if (isFinite(v)) { MON.alert = det.mix ? v : v / 100; paintMon(); } };
+  $("#mauto").onclick = () => { const a = monAlert(x, w, det.burden_target); if (a != null) { MON.alert = a; paintMon(); } };
+}
+
+/* one egg: every element at its position, coloured by where its value sits */
+function drawMonMap(det, line) {
+  const m = det.map, n = m.x.length, up = det.side === "upper";
+  const xs = [...new Set(m.x)].sort((a, b) => a - b), ys = [...new Set(m.y)].sort((a, b) => a - b);
+  const step = (a) => { let s = Infinity; for (let i = 1; i < a.length; i++) s = Math.min(s, a[i] - a[i - 1]); return isFinite(s) && s > 0 ? s : 1; };
+  const sx = step(xs), sy = step(ys), nx = Math.round((xs[xs.length - 1] - xs[0]) / sx) + 1, ny = Math.round((ys[ys.length - 1] - ys[0]) / sy) + 1;
+  const W = 300, c = Math.max(2, Math.min(W / nx, W / ny)), pad = c > 4 ? 1 : 0.4;
+  let cells = "", nm = 0, nv = 0;
+  for (let i = 0; i < n; i++) {
+    const v = m.v[i], at = `x="${((m.x[i] - xs[0]) / sx * c).toFixed(1)}" y="${((ys[ys.length - 1] - m.y[i]) / sy * c).toFixed(1)}" width="${(c - pad).toFixed(1)}" height="${(c - pad).toFixed(1)}" rx="${c > 5 ? 1.5 : 0}"`;
+    if (v == null) { cells += `<rect class="${m.grade[i] ? "g" : "n"}" ${at}/>`; continue; } nv++;
+    const beyond = up ? v >= det.limit : v <= det.limit, marg = !beyond && !m.cut[i] && (up ? v >= line : v <= line);
+    if (marg) nm++;
+    const cls = m.grade[i] ? "g" : beyond ? "b" : m.cut[i] ? "x" : marg ? "m" : "s";
+    cells += `<rect class="${cls}" ${at}/>`;
+  }
+  $("#mmap").innerHTML = `<svg class="mmap" viewBox="0 0 ${(nx * c).toFixed(0)} ${(ny * c).toFixed(0)}" style="max-width:${W}px">${cells}</svg>
+    <div class="mleg"><span><i class="s"></i>안정범위</span><span><i class="m"></i>마지널</span><span><i class="g"></i>${esc(det.grade)} 원소</span><span><i class="b"></i>기준 밖</span><span><i class="x"></i>끊긴 값</span><span><i class="n"></i>측정 안 함</span></div>
+    <div class="mcap2">이 egg의 마지널 비율 <b>${mpc1(nm / Math.max(nv, 1))}</b> · 위치가 모여 있든 흩어져 있든 모두 셉니다</div>`;
+}
+
+function drawMonHist(det, line) {
+  const e = det.dist.edges, a = det.dist.all, g = det.dist.grade, W = 380, H = 230, L = 8, R = 8, T = 40, B = 24;
+  const X = scale(e[0], e[e.length - 1], L, W - R), ma = Math.max(1, ...a), mg = Math.max(1, ...g), Y = (v, m) => H - B - (v / m) * (H - B - T);
+  const stepPath = (arr, m) => arr.map((v, i) => `${i ? "L" : "M"}${X(e[i]).toFixed(1)},${Y(v, m).toFixed(1)}H${X(e[i + 1]).toFixed(1)}`).join("");
+  const up = det.side === "upper", x0 = X(Math.min(line, det.limit)), x1 = X(Math.max(line, det.limit));
+  const ticks = niceTicks(e[0], e[e.length - 1], 4).map((t) => `<text class="ax" x="${X(t).toFixed(1)}" y="${H - 8}" text-anchor="middle">${fmt(t, 2)}</text>`).join("");
+  const lx = X(line), mx = X(det.limit);
+  $("#mhist").innerHTML = `<svg class="mhist" viewBox="0 0 ${W} ${H}">
+    <rect class="zone" x="${x0.toFixed(1)}" y="${T}" width="${(x1 - x0).toFixed(1)}" height="${H - B - T}"/>
+    <path class="all" d="${stepPath(a, ma)}V${H - B}H${X(e[0]).toFixed(1)}Z"/>
+    <path class="grd" d="${stepPath(g, mg)}"/>
+    <line class="base" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
+    <line class="lim" x1="${mx.toFixed(1)}" x2="${mx.toFixed(1)}" y1="16" y2="${H - B}"/>
+    <line class="mline" x1="${lx.toFixed(1)}" x2="${lx.toFixed(1)}" y1="31" y2="${H - B}"/><circle class="mline" cx="${lx.toFixed(1)}" cy="33" r="3.5"/>
+    <text class="lb lim" x="${mx.toFixed(1)}" y="12" text-anchor="${mx > W * 0.7 ? "end" : mx < W * 0.3 ? "start" : "middle"}">판정 ${up ? "상한" : "하한"} ${fmt(det.limit, 3)}</text>
+    <text class="lb mline" x="${lx.toFixed(1)}" y="27" text-anchor="${lx > W * 0.7 ? "end" : lx < W * 0.3 ? "start" : "middle"}">모니터링 선 ${fmt(line, 3)}</text>
+    ${ticks}</svg>
+    <div class="mleg"><span><i class="s"></i>전체 원소</span><span><i class="gl"></i>${esc(det.grade)} 원소 (자체 높이)</span><span><i class="m"></i>마지널 구간</span></div>`;
+}
+
+/* eggs as stacked dots along the value axis, the two groups one above the other */
+function drawMonDots(det, x, w, unit) {
+  const W = 720, L = 128, R = 16, rowH = 80, B = 24, cols = 84;
+  const sorted = [...x].sort((p, q) => p - q), q99 = sorted[Math.floor(sorted.length * 0.99)] || 0;
+  const lo = det.mix ? Math.min(sorted[0], 0) : 0, hi = Math.max(q99, MON.alert * 1.6, lo + 1e-6);
+  const X = scale(lo, hi, L, W - R), bin = (v) => Math.max(0, Math.min(cols - 1, Math.floor((Math.min(v, hi) - lo) / (hi - lo) * (cols - 1))));
+  const cnt = [new Array(cols).fill(0), new Array(cols).fill(0)];
+  for (let i = 0; i < x.length; i++) cnt[w[i] ? 1 : 0][bin(x[i])]++;
+  const r = 3, cap = Math.floor((rowH - 22) / (2 * r + 1));
+  const tot = [cnt[0].reduce((s, v) => s + v, 0), cnt[1].reduce((s, v) => s + v, 0)];
+  const group = (gi, base, cls) => cnt[gi].map((n, c) => {
+    let s = ""; const k = Math.min(n, cap), cx = L + (c + 0.5) * (W - R - L) / cols;
+    for (let j = 0; j < k; j++) s += `<circle class="${cls}" cx="${cx.toFixed(1)}" cy="${(base - r - j * (2 * r + 1)).toFixed(1)}" r="${r}"/>`;
+    if (n > cap) s += `<text class="over" x="${cx.toFixed(1)}" y="${(base - cap * (2 * r + 1) - 4).toFixed(1)}" text-anchor="middle">${n}</text>`;   // taller than the row: the count instead
+    return s;
+  }).join("");
+  const y0 = rowH, y1 = rowH * 2 + 10, H = y1 + B, ax = X(MON.alert);
+  const ticks = niceTicks(lo, hi, 5).map((t) => `<text class="ax" x="${X(t).toFixed(1)}" y="${H - 6}" text-anchor="middle">${det.mix ? fmt(t, 1) : (t * 100).toFixed(hi < 0.05 ? 1 : 0) + "%"}</text>`).join("");
+  const other = det.with_rule === "above_median" ? "그 외 egg" : `${det.grade} 없는 egg`, withL = det.with_rule === "above_median" ? `${det.grade} 많은 egg` : `${det.grade} 나온 egg`;
+  $("#mdots").innerHTML = `<svg class="mdots" viewBox="0 0 ${W} ${H}">
+    <line class="base" x1="${L}" x2="${W - R}" y1="${y0}" y2="${y0}"/><line class="base" x1="${L}" x2="${W - R}" y1="${y1}" y2="${y1}"/>
+    ${group(0, y0, "o")}${group(1, y1, "w")}
+    <line class="alert" x1="${ax.toFixed(1)}" x2="${ax.toFixed(1)}" y1="6" y2="${y1 + 4}"/>
+    <text class="lb" x="${(ax + 6).toFixed(1)}" y="12" text-anchor="${ax > W * 0.75 ? "end" : "start"}" dx="${ax > W * 0.75 ? -12 : 0}">egg 주의 기준 ${det.mix ? MON.alert.toFixed(2) : (MON.alert * 100).toFixed(mdig(MON.alert)) + "%"} →</text>
+    <text class="gl o" x="0" y="${y0 - 26}">${esc(other)}</text><text class="gn" x="0" y="${y0 - 8}">${tot[0].toLocaleString()}개</text>
+    <text class="gl w" x="0" y="${y1 - 26}">${esc(withL)}</text><text class="gn" x="0" y="${y1 - 8}">${tot[1].toLocaleString()}개</text>
+    ${ticks}</svg>`;
+}
+
+/* ------------------------------------------------------------ decided list */
+async function viewDecided() {
+  const d = await loadMonitor(), dec = d.decisions || {}, keys = Object.keys(dec);
+  const grades = [...new Set((d.rows || []).map((r) => r.group_grade))];
+  const state = grades.map((g) => {
+    const ks = keys.filter((k) => k.startsWith(g + "|")), ok = ks.filter((k) => dec[k].status === "confirmed").length, ca = ks.filter((k) => dec[k].status === "candidate").length;
+    return `<a class="mgs ${ok ? "ok" : ca ? "ca" : ""}" href="#monitor/${encodeURIComponent(g)}">${gdot(g)}<b class="mono">${esc(g)}</b><em>${ok ? `확정 ${ok}` : ca ? `후보 ${ca}` : "정의 없음"}</em></a>`;
+  }).join("");
+  const done = grades.filter((g) => keys.some((k) => k.startsWith(g + "|") && dec[k].status === "confirmed")).length;
+  const order = ["confirmed", "candidate", "hold", "excluded"];
+  const rowsOf = (s) => keys.filter((k) => dec[k].status === s).sort().map((k) => {
+    const v = dec[k], [g, c] = k.split("|"), t = MTYPE[v.type] || ["", "", ""];
+    const def = v.type === "mix" ? `혼합 지수 ≥ ${(+v.alert).toFixed(2)}` : v.line_k != null ? `${v.side === "upper" ? "상한 −" : "하한 +"}${v.line_k}σ (${fmt(v.line, 3)}) · 마지널 비율 ≥ ${mpc1(v.alert)}` : "–";
+    return `<tr data-k="${esc(k)}"><td>${gdot(g)}<span class="mono">${esc(g)}</span></td><td><a class="lnk mono" href="#monitor/${encodeURIComponent(k)}">${esc(c)}</a></td>
+      <td><span class="tag ${t[2]}">${t[0]}</span></td><td>${def}</td><td class="num">${mpc(v.capture)}${v.val_capture != null ? `<small> · ${mpc(v.val_capture)}</small>` : ""}</td>
+      <td class="num">${mpc(v.burden)}${v.val_burden != null ? `<small> · ${mpc(v.val_burden)}</small>` : ""}</td><td class="memo">${esc(v.memo || "")}</td>
+      <td><select class="dsel">${order.map((o) => `<option value="${o}" ${o === s ? "selected" : ""}>${MSTAT[o][0]}</option>`).join("")}<option value="">지우기</option></select></td></tr>`;
+  }).join("");
+  const blocks = order.map((s) => { const r = rowsOf(s); return r ? `<h4 class="dh"><span class="mst ${MSTAT[s][1]}">${MSTAT[s][0]}</span>${keys.filter((k) => dec[k].status === s).length}건</h4>
+    <table class="dtbl"><colgroup><col style="width:92px"><col><col style="width:118px"><col style="width:30%"><col style="width:112px"><col style="width:112px"><col style="width:17%"><col style="width:96px"></colgroup><thead><tr><th>등급</th><th>항목</th><th>유형</th><th>정의</th><th class="num">포착률<small> · 뒤 기간</small></th><th class="num">부담률<small> · 뒤 기간</small></th><th>메모</th><th>판단</th></tr></thead><tbody>${r}</tbody></table>` : ""; }).join("");
+  view(`<div class="card"><h3>등급별 정의 현황<small>${grades.length ? `${grades.length}개 등급 중 ${done}개 확정` : ""}</small><span class="sp"></span>
+      <button class="btn sm" id="dxl">엑셀로 내보내기</button></h3><div class="mgsw">${state || `<span class="mnone">아직 후보가 계산되지 않았습니다</span>`}</div><div id="dmsg"></div></div>
+    <div class="card">${keys.length ? blocks : `<div class="empty">아직 담은 정의가 없습니다 · <a class="lnk" href="#monitor">모니터링 정의</a>에서 후보를 보고 후보 · 확정 · 보류 · 제외로 담으세요</div>`}</div>`);
+  $$(".dsel").forEach((s) => s.onchange = async () => {
+    const k = s.closest("tr").dataset.k;
+    try { await api.post("/api/decision", { ...dec[k], key: k, status: s.value }); navCount(); viewDecided(); } catch (e) { notify(e.message); }
+  });
+  $("#dxl").onclick = async () => {
+    try {
+      const r = await api.post("/api/export_excel");
+      $("#dmsg").innerHTML = r.ok === false ? `<span class="bad-t">${esc(r.message || "")}</span>` : `<span class="ok-t">내보냈습니다</span> <a class="lnk" href="/download/${encodeURIComponent(r.name || "")}">${esc(r.name || "")}</a> · '모니터링 정의'와 '확정 목록' 시트`;
+    } catch (e) { notify(e.message); }
+  };
+}
+
+/* confirmed count next to the menu entry */
+async function navCount() {
+  try {
+    const d = MON.data || await loadMonitor(), n = Object.values(d.decisions || {}).filter((v) => v.status === "confirmed").length;
+    const a = $('#nav a[href="#decided"]'); if (!a) return;
+    let b = a.querySelector(".nc"); if (!b) { b = document.createElement("span"); b.className = "nc"; a.appendChild(b); }
+    b.textContent = n || "";
+  } catch (e) { /* the list is optional */ }
+}

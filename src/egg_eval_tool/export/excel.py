@@ -70,6 +70,41 @@ def s7_sheets(res: Path) -> dict[str, pd.DataFrame]:
     return out
 
 
+MON_TYPE = {"new": "신규 아이템", "tighten": "기존 기준 강화", "other": "타 아이템", "mix": "혼합"}
+MON_STATUS = {"candidate": "후보", "confirmed": "확정", "hold": "보류", "excluded": "제외"}
+MON_COLS = {"group_grade": "등급", "check_code": "항목", "type": "유형", "side": "기준 쪽", "limit": "판정 기준",
+            "line_k": "선 위치(σ 안쪽)", "line": "모니터링 선", "alert": "egg 주의 기준(마지널 비율)", "eggs": "egg 수",
+            "eggs_with": "등급 나온 egg", "share_with": "마지널 비율(등급 나온 egg)", "share_without": "마지널 비율(그 외)",
+            "capture": "포착률", "burden": "부담률", "lift": "농축 배수", "val_capture": "검증 포착률",
+            "val_burden": "검증 부담률", "cut_off": "분포와 끊긴 값 비율", "position": "위치 유형", "note": "비고"}
+
+
+def monitor_sheets(job: Job) -> dict[str, pd.DataFrame]:
+    """Default monitoring definitions and the user's decisions (both only when they exist)."""
+    out: dict[str, pd.DataFrame] = {}
+    m = _read(job.out_dir / "results", "monitor_def")
+    if m is not None and len(m):
+        d = m.assign(type=m["type"].map(MON_TYPE).fillna(m["type"]),
+                     side=m["side"].map({"upper": "상한", "lower": "하한"}).fillna(""),
+                     position=m["position"].map({"region": "영역형", "random": "산발형"}).fillna(""),
+                     note=m["note"].map({"no_limit": "그 방향의 판정 기준 없음", "no_sigma": "산포를 알 수 없음",
+                                         "few_eggs": "egg 수 부족", "no_margin": "기준 근처 값이 없음"}).fillna(""))
+        out["모니터링 정의"] = d[[k for k in MON_COLS if k in d.columns]].rename(columns=MON_COLS)
+    dec = read_json(job.out_dir / "decisions.json", {}) or {}
+    if dec:
+        rows = []
+        for key, v in sorted(dec.items(), key=lambda kv: (list(MON_STATUS).index(kv[1].get("status", "hold")), kv[0])):
+            g, c = key.split("|", 1)
+            rows.append({"등급": g, "항목": c, "판단": MON_STATUS.get(v.get("status"), ""), "유형": MON_TYPE.get(v.get("type"), ""),
+                         "기준 쪽": {"upper": "상한", "lower": "하한"}.get(v.get("side"), ""), "선 위치(σ 안쪽)": v.get("line_k"),
+                         "모니터링 선": v.get("line"), "egg 주의 기준": v.get("alert"), "포착률": v.get("capture"),
+                         "부담률": v.get("burden"), "검증 포착률": v.get("val_capture"), "검증 부담률": v.get("val_burden"),
+                         "메모": v.get("memo", ""),
+                         "판단 시각": time.strftime("%Y-%m-%d %H:%M", time.localtime(v.get("updated", 0)))})
+        out["확정 목록"] = pd.DataFrame(rows)
+    return out
+
+
 def _fmt(df: pd.DataFrame, cols: dict[str, str]) -> pd.DataFrame:
     out = df[[c for c in cols if c in df.columns]].rename(columns=cols)
     return out
@@ -158,6 +193,7 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
                                      "share": "기여율", "trend_slope": "주별 추세", "trend_z": "추세 z", "trend_weeks": "추세 주 수"}),
         "전체 점수": _fmt(meta.sort_values("score", ascending=False), pair_cols),
     }
+    sheets.update(monitor_sheets(job))
     for k in S7_SHEETS:   # spec 10.1 order: proposals and risk after the CASE sheets
         if k in extra:
             sheets[k] = extra[k]
