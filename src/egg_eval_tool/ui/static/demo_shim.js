@@ -191,6 +191,7 @@
         return json({ source: D.tables.meta_assoc.source, meta: m || null, dist: null, trend: [] });
       }
     } else {
+      if (path === "/api/config_probe") return json({ ok: false, message: DEMO_MSG });
       if (["/api/aggregate", "/api/export_excel", "/api/storage/cleanup", "/api/storage/retire"].includes(path)) return json({ ok: false, message: DEMO_MSG });
       if (path === "/api/sweetspot") return body.checks ? json({ error: "데모에서는 항목 조합을 새로 계산하지 않습니다" }, 400) : search(body);
       if (path === "/api/criteria/parse") {
@@ -219,7 +220,12 @@
         saveSets(sets); return json({ sets });
       }
       if (path === "/api/control" || path === "/api/fixtures") return json({ error: DEMO_MSG }, 400);
-      if (path === "/api/config" || path === "/api/config_form") return json({ ok: false, message: DEMO_MSG });
+      if (path === "/api/config_form") {   // demo: show the saved message, keep values in this page only
+        const f = D.config.form || {}, ch = Object.entries(body.values || {}).filter(([k, v]) => (f[k] ?? null) !== v).map(([k]) => k);
+        Object.assign(f, body.values || {});
+        return json({ ok: true, saved_at: Date.now() / 1000, changed: ch, running: false, demo: true });
+      }
+      if (path === "/api/config") return json({ ok: false, message: DEMO_MSG });
       if (path === "/api/evidence") return json({ error: DEMO_MSG }, 400);
     }
     return json({ error: "not found" }, 404);

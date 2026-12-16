@@ -60,6 +60,64 @@ def dir_size(p: Path) -> int:
 SLOW_REQUEST_S = 1.0
 
 
+def _changed_keys(old: dict, new: dict, prefix: str = "") -> list[str]:
+    """Dotted keys whose values differ (for the 'saved' message)."""
+    out = []
+    for k in sorted(set(old) | set(new), key=str):
+        a, b = old.get(k), new.get(k)
+        key = f"{prefix}{k}"
+        if isinstance(a, dict) or isinstance(b, dict):
+            out += _changed_keys(a if isinstance(a, dict) else {}, b if isinstance(b, dict) else {}, key + ".")
+        elif a != b:
+            out.append(key)
+    return out
+
+
+def check_config_shape(cfg: dict) -> None:
+    """Fast checks without touching the data source: types, ranges, dates, adapter class paths."""
+    import datetime as _dt
+
+    from ..adapters.loader import load_class
+
+    d = cfg.get("data") or {}
+    days = {}
+    for k in ("date_from", "date_to"):
+        v = d.get(k)
+        if v in (None, ""):
+            continue
+        try:
+            days[k] = _dt.date.fromisoformat(str(v)[:10])
+        except ValueError:
+            raise ValueError(f"data.{k}: 날짜는 YYYY-MM-DD 형식이어야 합니다 ({v})") from None
+    if len(days) == 2 and days["date_from"] > days["date_to"]:
+        raise ValueError("분석 시작일이 종료일보다 늦습니다")
+    w = cfg.get("work") or {}
+    for k, lo in (("max_workers", 1), ("memory_budget_gb", 0.1)):
+        try:
+            if float(w.get(k)) < lo:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ValueError(f"work.{k}: {lo} 이상의 숫자여야 합니다") from None
+    dbm = (w.get("supervisor") or {}).get("db_max_concurrent", 0)
+    try:
+        if int(dbm or 0) < 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError("work.supervisor.db_max_concurrent: 0 이상의 정수여야 합니다") from None
+    if not (cfg.get("source") or {}).get("adapter_class"):
+        raise ValueError("source.adapter_class 가 필요합니다")
+    for sec in ("source", "criteria", "policy"):
+        path = (cfg.get(sec) or {}).get("adapter_class")
+        if path:
+            try:
+                load_class(path)   # import only: no connection is made
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError(f"{sec}.adapter_class 를 불러올 수 없습니다: {path} ({exc})") from None
+    for t in cfg.get("targets") or []:
+        if t.get("type") not in ("ratio", "count"):
+            raise ValueError(f"targets: type은 ratio 또는 count ({t})")
+
+
 class App:
     def __init__(self, config_path: str):
         self.config_path = Path(config_path).resolve()
@@ -188,24 +246,38 @@ class App:
         return self.config_path.read_text(encoding="utf-8")
 
     def save_config(self, text: str) -> dict:
+        """Check the file's shape and save it. No data-source or catalog access: the run's S0
+        lists the trays and validates everything again when 'start' / 'resume' is pressed."""
         try:
             raw = yaml.safe_load(text)
             if not isinstance(raw, dict):
-                raise ValueError("root must be a mapping")
+                raise ValueError("설정 최상위는 키: 값 형태여야 합니다")
             tmp = self.config_path.with_suffix(".check.yaml")
             tmp.write_text(text, encoding="utf-8")
-            cfg, base = load_config_dict(tmp)
-            tmp.unlink()
-            job = build_job(cfg, base)
-            n = len(job.checks())
-            units = len(job.source.list_units(job.config))
+            try:
+                cfg, _ = load_config_dict(tmp)
+            finally:
+                tmp.unlink(missing_ok=True)
+            check_config_shape(cfg)
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
+            return {"ok": False, "message": f"{type(exc).__name__}: {exc}" if not isinstance(exc, ValueError) else str(exc)}
+        old = yaml.safe_load(self.config_text()) or {}
         backup = self.config_path.with_suffix(f".bak.{int(time.time())}.yaml")
         shutil.copy2(self.config_path, backup)
         self.config_path.write_text(text, encoding="utf-8")
         self.reload()
-        return {"ok": True, "checks": n, "units": units, "backup": backup.name}
+        return {"ok": True, "backup": backup.name, "saved_at": time.time(), "changed": _changed_keys(old, raw),
+                "running": self.running()}
+
+    def config_probe(self) -> dict:
+        """On request only: read the catalog and list the trays of the saved date range."""
+        try:
+            t0 = time.time()
+            n = len(self.job.checks())
+            units = len(self.job.source.list_units(self.job.config))
+            return {"ok": True, "checks": n, "units": units, "seconds": round(time.time() - t0, 1)}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "message": f"{type(exc).__name__}: {exc}"}
 
     def post_running(self) -> bool:
         return getattr(self, "post_proc", None) is not None and self.post_proc.poll() is None
@@ -721,6 +793,8 @@ def make_handler(app: App):
                     return self._json(app.save_config_form(body.get("values") or {}))
                 if u.path == "/api/config":
                     return self._json(app.save_config(body.get("text", "")))
+                if u.path == "/api/config_probe":
+                    return self._json(app.config_probe())
                 if u.path == "/api/target_sets":
                     return self._json(app.save_target_set(body))
                 if u.path == "/api/aggregate":
