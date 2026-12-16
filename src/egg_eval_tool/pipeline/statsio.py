@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ..state.store import MARKER, FileStateStore, atomic_write_json, dir_checksum, read_json
+from ..state.store import MARKER, FileStateStore, atomic_write_json, dir_checksum, read_json, safe_replace
 
 S2 = "S2_unit_association"  # same as pipeline.stages.S2 (kept here to avoid an import cycle)
 SUM_COLS = ["n", "n_null", "n_reached", "sum", "sumsq", "n_out_low", "n_out_high", "n_margin_low", "n_margin_high"]
@@ -104,8 +104,8 @@ def _drop_stats_file(store: FileStateStore, unit_id: str, week: str) -> None:
     marker = {**marker, "checksum": dir_checksum(tmp), "stats_compacted": week}
     atomic_write_json(tmp / MARKER, marker)
     trash = d.with_name(f".trash-{d.name}-{time.time_ns()}")
-    os.replace(d, trash)
-    os.replace(tmp, d)
+    safe_replace(d, trash)
+    safe_replace(tmp, d)
     shutil.rmtree(trash, ignore_errors=True)
 
 
@@ -133,7 +133,7 @@ def compact_weeks(store: FileStateStore, units: list[dict], done: set[str]) -> l
             s.insert(0, "week", week)
             tmp = wdir / f".{week}.parquet.tmp"
             s.to_parquet(tmp, index=False, compression="zstd")
-            os.replace(tmp, wdir / f"{week}.parquet")
+            safe_replace(tmp, wdir / f"{week}.parquet")
             idx[week] = sorted(ids)
             atomic_write_json(wdir / "_index.json", idx)
             store.log("stats_week_merged", week=week, units=len(ids))
@@ -149,7 +149,7 @@ def compact_weeks(store: FileStateStore, units: list[dict], done: set[str]) -> l
                 s.insert(0, "week", week)
                 tmp = wdir / f".{week}.parquet.tmp"
                 s.to_parquet(tmp, index=False, compression="zstd")
-                os.replace(tmp, wp)
+                safe_replace(tmp, wp)
                 idx[week] = sorted(set(idx[week]) | set(late))
                 atomic_write_json(wdir / "_index.json", idx)
                 store.log("stats_week_merged", week=week, units=len(late), late=True)

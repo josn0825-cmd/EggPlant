@@ -43,6 +43,27 @@ def _payload(shared: dict) -> dict:
 
 def run_job(config_path: str | Path, max_units: int | None = None, workers: int | None = None,
             job: Job | None = None) -> dict:
+    """Run S0-S8. An unexpected error is written to the run log with where it happened, so the
+    screen shows why a run stopped (the UI then resumes it), before it is raised again."""
+    try:
+        return _run_job(config_path, max_units=max_units, workers=workers, job=job)
+    except BaseException as exc:
+        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+            raise
+        import traceback
+
+        try:
+            j = job or load_job(config_path)
+            tb = traceback.extract_tb(exc.__traceback__)[-4:]
+            FileStateStore(j.state_dir).log("job_crashed", error=f"{type(exc).__name__}: {exc}",
+                                            where=" < ".join(f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in reversed(tb)))
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+
+
+def _run_job(config_path: str | Path, max_units: int | None = None, workers: int | None = None,
+            job: Job | None = None) -> dict:
     job = job or load_job(config_path)
     cfg = job.config
     store = FileStateStore(job.state_dir)

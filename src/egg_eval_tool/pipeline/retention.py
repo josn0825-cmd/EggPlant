@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import Job
-from ..state.store import FileStateStore, atomic_write_json, read_json
+from ..state.store import FileStateStore, atomic_write_json, read_json, safe_replace
 from .statsio import weekly_dir, weekly_index, week_of
 
 GB = 1e9
@@ -124,7 +124,7 @@ def _merge_month(path: Path, new: pd.DataFrame) -> None:
     df = df.groupby(keys, dropna=False)[num].sum(min_count=1).reset_index()
     tmp = path.with_suffix(".tmp")
     df.to_parquet(tmp, index=False, compression="zstd")
-    os.replace(tmp, path)
+    safe_replace(tmp, path)
 
 
 def _done_by_week(store: FileStateStore) -> dict[str, list[str]]:
@@ -216,7 +216,7 @@ def snapshot_results(job: Job) -> dict:
         cur["snapshot_prev"] = prev[-1].name
         tmp = res / ".importance.parquet.tmp"
         cur.to_parquet(tmp, index=False)
-        os.replace(tmp, imp_p)
+        safe_replace(tmp, imp_p)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     d = snaps / stamp
     n = 1
@@ -228,7 +228,7 @@ def snapshot_results(job: Job) -> dict:
     for f in res.iterdir():
         if f.is_file() and (f.suffix == ".parquet" or f.name == "results_info.json") and not f.name.startswith("."):
             shutil.copy2(f, tmp / f.name)
-    os.replace(tmp, d)
+    safe_replace(tmp, d)
     keep = max(1, int(job.config["work"].get("snapshots_keep", 5)))
     all_s = sorted(p for p in snaps.glob("*") if p.is_dir() and not p.name.startswith("."))
     for p in all_s[:-keep]:
