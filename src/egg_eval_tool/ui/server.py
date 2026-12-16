@@ -758,7 +758,7 @@ class App:
         return {"source": src, "items": out}
 
     SIGNAL_COLS = ("score", "score_C", "score_raw", "screen", "screen_basis", "known_here", "theta_shrunk", "pi_stability",
-                   "lfsr", "margin_sigma", "margin_n", "retention", "halo", "tail_share", "valley_ratio", "moran", "mode_mass")
+                   "lfsr", "margin_sigma", "margin_n", "retention", "halo", "tail_share", "valley_ratio", "moran", "mode_mass", "position")
 
     def signals(self) -> dict:
         return self.memo(("signals",), self._signals)

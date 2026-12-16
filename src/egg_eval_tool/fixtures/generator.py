@@ -149,7 +149,7 @@ def _margin(m: pd.DataFrame, job: Job, stats: pd.DataFrame | None, profile: dict
 
 
 SCREEN_COLS = ["screen", "screen_basis", "score_raw", "core_theta", "tail_share", "ext_share", "valley_ratio",
-               "retention", "moran", "halo", "ext_adjacent", "mode_mass", "screen_trays"]
+               "retention", "moran", "halo", "ext_adjacent", "mode_mass", "screen_trays", "position"]
 
 
 def _screen_demo(m: pd.DataFrame, seed: int) -> pd.DataFrame:
@@ -168,10 +168,11 @@ def _screen_demo(m: pd.DataFrame, seed: int) -> pd.DataFrame:
     m["retention"] = r.uniform(0.75, 1.35, n)
     m["moran"] = r.uniform(0.08, 0.6, n)
     m["halo"], m["ext_adjacent"] = np.nan, np.nan
+    m["position"] = np.where(m["retention"] >= 0.9, "region", "random")
     m["mode_mass"] = r.uniform(0.08, 0.3, n)
     cand = np.flatnonzero((m["score"].to_numpy() > 0) & ~m["known_here"].to_numpy(bool))
     pick = cand[r.random(len(cand)) < 0.15]
-    why = r.choice(["discrete", "tail", "step", "scatter", "small"], size=len(pick), p=[0.25, 0.25, 0.1, 0.25, 0.15])
+    why = r.choice(["discrete", "tail", "step", "small"], size=len(pick), p=[0.3, 0.35, 0.15, 0.2])
     for i, w in zip(pick, why):
         m.loc[i, "screen"] = w
         if w == "discrete":
@@ -180,8 +181,6 @@ def _screen_demo(m: pd.DataFrame, seed: int) -> pd.DataFrame:
             m.loc[i, ["tail_share", "core_theta", "valley_ratio", "ext_share"]] = [
                 r.uniform(0.8, 1.0), th[i] * r.uniform(0, 0.05), r.uniform(0.0, 0.1), r.uniform(0.3, 0.9)]
             m.loc[i, ["halo", "ext_adjacent"]] = [r.uniform(0.0, 0.3), r.uniform(0.7, 1.0) if w == "step" else r.uniform(0, 0.2)]
-        elif w == "scatter":
-            m.loc[i, ["retention", "moran"]] = [r.uniform(0.0, 0.3), r.uniform(0.0, 0.04)]
         else:
             m.loc[i, "core_theta"] = np.sign(th[i]) * r.uniform(0.01, 0.045)
     out = (m["screen"] != "") & ~m["known_here"].astype(bool)

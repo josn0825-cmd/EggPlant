@@ -133,7 +133,7 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
 
     def screened_sheet():
         """Significant pairs set aside by the signal screening, with the reason and its evidence."""
-        names = {"discrete": "이산형", "tail": "극단값 주도", "step": "계단형", "scatter": "맵 비연속", "small": "효과 작음"}
+        names = {"discrete": "이산형", "tail": "극단값 주도", "step": "계단형", "small": "효과 작음"}
         c = cases[cases["case_type"] == "screened"][["group_grade", "check_code"]]
         c = c.join(full, on=["group_grade", "check_code"], rsuffix="_m").sort_values("score_raw", ascending=False)
         c["screen"] = c["screen"].map(names).fillna(c["screen"])

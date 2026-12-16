@@ -25,7 +25,8 @@ Planted signals
       halo    jumps to a far plateau inside, with a transition band -> wanted (abrupt, but continuous around)
       sharp   the same plateau with a sharp edge                    -> screened (step)
       binary  0 everywhere, 1 on isolated-grade elements            -> screened (discrete)
-      spike   +3 sd on isolated-grade elements only                 -> screened by the map (scatter)
+      spike   +3 sd on isolated-grade elements only                 -> wanted (random positions, values joined to the body)
+      jump    +14 sd on isolated-grade elements only                -> screened (tail: cut off from the distribution)
 """
 from __future__ import annotations
 
@@ -180,13 +181,13 @@ def build_catalog(spec: SynthSpec, rng: np.random.Generator) -> tuple[list[Check
         free = [c for c in late if c.check_code not in taken]
         plain = [c for c in checks if not c.is_gate and not c.is_composite and c.stage_code == "stage_b"
                  and dist[c.check_code]["kind"] == "normal" and c.check_code not in reserved_nongate]
-        if len(free) < 2 or len(plain) < 5:
+        if len(free) < 2 or len(plain) < 6:
             raise ValueError("map_signals needs a larger profile (more checks in the full-scan stage)")
         names = {}
         for gate, grade, key in ((free[0], "g0090", "regional"), (free[1], "g0091", "isolated")):
             checks[checks.index(gate)] = CheckMeta(**{**gate.to_dict(), "grade_code": grade})
             names[key + "_grade"], names[key + "_gate"] = grade, gate.check_code
-        for c, key in zip(plain[:5], ("ramp", "halo", "sharp", "binary", "spike")):
+        for c, key in zip(plain[:6], ("ramp", "halo", "sharp", "binary", "spike", "jump")):
             names[key] = c.check_code
         dist[names["binary"]] = {"kind": "binary", "mu": 0.0, "sd": 1.0}
         map_truth = names
@@ -331,6 +332,7 @@ def generate_tray(tray_no: int, spec: SynthSpec, checks: list[CheckMeta], truth:
         data[mp["sharp"]] = data[mp["sharp"]] + 8.0 * sd_("sharp") * inside
         data[mp["binary"]] = ((iso & (r3.random(n) < 0.6)) | (r3.random(n) < 0.0005)).astype(float)
         data[mp["spike"]] = data[mp["spike"]] + 3.0 * sd_("spike") * iso
+        data[mp["jump"]] = data[mp["jump"]] + 14.0 * sd_("jump") * iso
 
     # grading: first failing gate check in check order (competing structure)
     gates = [c for c in checks if c.is_gate]

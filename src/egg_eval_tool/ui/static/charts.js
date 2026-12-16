@@ -39,12 +39,12 @@ const GLOSS = {
   "효과 δ": "등급군과 정상군의 값 분포 차이 (2·AUC − 1). −1 ~ 1, 부호는 방향, 크기는 강도. 기간별 값을 합친 뒤 축소한 추정치",
   "δ": "효과 δ: 등급군과 정상군의 값 분포 차이 (−1 ~ 1). 부호는 방향, 크기는 강도",
   "score A": "설명력 점수 = |δ| × 안정성 π. lfsr ≥ 0.05 이거나 π < 0.6 이면 0",
-  "가비지 후보": "유의하게 나왔지만 찾으려는 신호가 아니라고 판정한 등급 × 평가항목. 0/1처럼 한 값에 몰린 항목, 효과가 극단값에서만 나오고 중간값이 없는 항목, 맵에서 점처럼 튀는 항목, 효과가 너무 작은 항목. 순위에서 빼고 따로 보여 줍니다. 해당 등급의 판정항목은 빼지 않고 표시만 합니다",
+  "가비지 후보": "유의하게 나왔지만 찾으려는 신호가 아니라고 판정한 등급 × 평가항목. 0/1처럼 한 값에 몰린 항목, 효과가 분포와 끊긴 극단값에서만 나오는 항목(급격한 이상치 · 계단형), 효과가 너무 작은 항목. 값이 분포와 이어져 있으면 맵에서 무작위 위치에 흩어져 있어도 빼지 않습니다. 순위에서 빼고 따로 보여 줍니다. 해당 등급의 판정항목은 빼지 않고 표시만 합니다",
   "몸통 효과": "정상 분포의 몸통(중앙값 ± 4 강건 σ) 안에 있는 부품끼리만 비교한 효과 크기. 극단값을 빼고도 차이가 남는지 봅니다",
   "꼬리 기여율": "전체 효과 중 몸통 밖 값이 만든 비율. 1에 가까우면 효과가 극단값에서만 나옵니다",
   "중간값 비율": "몸통과 극단 사이(4~6 강건 σ)에 있는 부품 수 ÷ 극단(6 σ 밖) 부품 수. 0에 가까우면 몸통과 극단 사이가 비어 있는 0/1형입니다",
-  "평활 유지율": "각 부품 값을 맵에서 이웃 8개와의 중앙값으로 바꾼 뒤 다시 계산한 효과 ÷ 원래 효과. 점처럼 튀는 신호는 0에 가깝고, 위치에 따라 연속적으로 변하는 신호는 1 안팎입니다",
-  "Moran's I": "맵에서 이웃한 부품끼리 값이 얼마나 비슷한지. 0이면 위치와 무관, 1에 가까울수록 연속적입니다 (참고용, 판정에는 평활 유지율을 씁니다)",
+  "평활 유지율": "각 부품 값을 맵에서 이웃 8개와의 중앙값으로 바꾼 뒤 다시 계산한 효과 ÷ 원래 효과. 무작위 위치에 흩어진 신호(산발형)는 0에 가깝고, 한 영역으로 모인 신호(영역형)는 1 안팎입니다. 유형 표시에만 쓰고 걸러내는 데는 쓰지 않습니다",
+  "Moran's I": "맵에서 이웃한 부품끼리 값이 얼마나 비슷한지. 0이면 위치와 무관, 1에 가까울수록 연속적입니다 (참고용)",
   "전이 띠": "극단값 부품에 맞닿은 일반 부품들의 값이 극단 쪽으로 얼마나 치우쳐 있는지 (강건 σ 단위). 0이면 경계가 칼로 자른 듯하고, 클수록 주변에 연속적인 흐름이 있습니다",
   "최소 효과": "효과 크기가 이 값보다 확실히 커야 유의로 봅니다 (효과 − 1.645 × 표준오차 > 최소 효과). 데이터가 아주 많으면 의미 없이 작은 효과도 0과는 구별되기 때문에 둡니다",
   "score C": "마지널 점수: 등급 원소가 기준선 바로 안쪽(마지널 구간)에 정상보다 몇 배 더 몰려 있는지. 기준선에 가까울수록 크게 반영. 구간 안 등급 원소가 10개 미만이면 0",
@@ -601,12 +601,14 @@ function mapGlyph(kind, size = 24) {
   }
   return s + "</svg>";
 }
-/* how a pair behaves on the map, from the screening columns of its result row */
+/* what kind of signal a pair is. Value continuity decides (abrupt outliers, 0/1 and sharp steps are
+   set aside); position is only a type: one region on the map, or anywhere on it. */
 function contOf(m) {
-  const R = { discrete: ["binary", "0/1형"], scatter: ["scatter", "비연속"], step: ["step", "계단형"], tail: ["scatter", "극단값 주도"], small: [null, "효과 작음"] }[m.screen];
+  const R = { discrete: ["binary", "0/1형"], step: ["step", "계단형"], tail: ["binary", "급격한 이상치"], small: [null, "효과 작음"] }[m.screen];
   if (R) return { kind: R[0], name: R[1], bad: true };
-  if (m.retention == null) return { kind: null, name: "–", none: true };
-  return m.tail_share > 0.5 ? { kind: "halo", name: "전이 띠" } : { kind: "smooth", name: "연속" };
+  const pos = m.screen === "scatter" ? "random" : m.position || (m.retention == null ? "" : m.retention >= 0.5 ? "region" : "random");
+  if (!pos) return { kind: null, name: "–", none: true };
+  return pos === "region" ? { kind: m.tail_share > 0.5 ? "halo" : "smooth", name: "영역형", pos } : { kind: "scatter", name: "산발형", pos };
 }
 /* where the grade group sits relative to the limit on the side it leans to */
 function distPos(dist, theta) {
