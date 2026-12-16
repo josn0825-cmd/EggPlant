@@ -3,9 +3,20 @@
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const GETC = new Map();
+let CASES_ALL = null;
 const api = {
-  async get(p) { const r = await fetch(p); const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j; },
-  async post(p, b) {
+  async get(p) {
+    // result tables and the overview only change when results are rebuilt: reuse them between screens
+    const cacheable = p.startsWith("/api/table/") || p === "/api/overview";
+    const gen = (STATUS && STATUS.results && STATUS.results.generated) || 0;
+    const hit = cacheable && GETC.get(p);
+    if (hit && hit.gen === gen && Date.now() - hit.t < 60000) return hit.v;
+    const v = (async () => { const r = await fetch(p); const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j; })();
+    if (cacheable) { GETC.set(p, { v, gen, t: Date.now() }); v.catch(() => GETC.delete(p)); if (GETC.size > 60) GETC.delete(GETC.keys().next().value); }
+    return v;
+  },
+  async post(p, b) { GETC.clear();
     const r = await fetch(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) });
     const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j;
   },
@@ -415,7 +426,8 @@ function workersCard(s, st) {
 const V = {
   async overview() {
     const [o, imp, meta, cases] = await Promise.all([api.get("/api/overview"), api.get("/api/table/importance?limit=400&sort=importance_volume"),
-      api.get("/api/table/meta_assoc?limit=100000&min_score=0.0000001"), api.get("/api/table/case_table?limit=100000")]);
+      api.get("/api/table/meta_assoc?limit=100000&min_score=0.0000001&cols=group_grade,check_code,score,theta_shrunk"),
+      api.get("/api/table/case_table?limit=100000&cols=group_grade,check_code,case_type,score,two_sided_dir")]);
     setSource(o.source);
     const s = (STATUS || {}).status || {};
     const cmap = new Map(cases.rows.map((r) => [r.group_grade + "|" + r.check_code, r.case_type]));
@@ -572,12 +584,13 @@ const V = {
 
   async cases(param) {
     const tab = param || "case3";
-    const [t, ov] = await Promise.all([api.get(`/api/table/case_table?limit=100000`), api.get("/api/overview")]);
+    const [t, ov] = await Promise.all([api.get(`/api/table/case_table?limit=100000&cols=group_grade,check_code,case_type,two_sided_dir,opposite_across_grades,score,score_C`), api.get("/api/overview")]);
     setSource(t.source);
     const gate = ov.gate_grade || {};
     const cnt = {}; t.rows.forEach((r) => { cnt[r.case_type] = (cnt[r.case_type] || 0) + 1; });
     const opp = t.rows.filter((r) => r.opposite_across_grades && r.case_type !== "case1_weak");
-    const rows = (tab === "opposite" ? opp : t.rows.filter((r) => r.case_type === tab)).sort((a, b) => (b.score || 0) - (a.score || 0));
+    const all = (tab === "opposite" ? opp : t.rows.filter((r) => r.case_type === tab)).sort((a, b) => (b.score || 0) - (a.score || 0));
+    const SHOW = 300, more = CASES_ALL === tab ? 0 : Math.max(all.length - SHOW, 0), rows = more ? all.slice(0, SHOW) : all;
     const max = Math.max(...rows.map((r) => r.score || 0), 1e-9);
     const tabs = [["case3", "신규 후보"], ["case2", "타 등급 판정"], ["case1", "판정항목"], ["case1_weak", "재검토"], ["opposite", "등급 간 반대"]];
     view(`<div class="bar"><div class="seg">${tabs.map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${term(n)}<b>${k === "opposite" ? opp.length : cnt[k] || 0}</b></button>`).join("")}</div></div>
@@ -586,8 +599,10 @@ const V = {
         ...(tab === "case2" ? [{ w: "90px", h: `<span class="term"${gtip("판정 등급")}>판정 등급</span>`, html: (r) => `<span class="mono">${esc(gate[r.check_code] || "–")}</span>` }] : []),
         { w: "80px", h: "방향", html: (r) => dirTag(r.two_sided_dir === "low" ? -1 : 1) },
         { w: "80px", h: term("score A"), r: 1, cls: "num", html: (r) => fmt(r.score, 3) }, { w: "80px", h: term("score C"), r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.score_C, 2)}</span>` }],
-      { fill: (r) => (r.score || 0) / max, color: (r) => r.two_sided_dir === "low" ? "var(--lo-bg)" : "var(--hi-bg)" })}</div>`);
-    $$("[data-t]").forEach((b) => b.onclick = () => { location.hash = "#cases/" + b.dataset.t; });
+      { fill: (r) => (r.score || 0) / max, color: (r) => r.two_sided_dir === "low" ? "var(--lo-bg)" : "var(--hi-bg)" })}
+      ${more ? `<div class="morebar"><span class="dim">점수 상위 ${SHOW}개 표시 · ${more.toLocaleString()}개 더 있음</span><button class="btn sm" id="caseall">모두 보기</button></div>` : ""}</div>`);
+    $$("[data-t]").forEach((b) => b.onclick = () => { CASES_ALL = null; location.hash = "#cases/" + b.dataset.t; });
+    const ca = $("#caseall"); if (ca) ca.onclick = () => { CASES_ALL = tab; V.cases(tab); };
     bindList($("#view"), rows, (r) => openDetail(r.group_grade, r.check_code));
   },
 
@@ -945,7 +960,7 @@ async function route() {
   const key = V[name] ? name : "overview";
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + key));
   $("#title").textContent = TITLES[key];
-  view(`<div class="empty">…</div>`);
+  view(`<div class="empty loading"><span class="spin"></span>불러오는 중…</div>`);
   try { await V[key](param ? decodeURIComponent(param) : undefined); } catch (e) { view(`<div class="card"><div class="bad-t">${esc(e.message)}</div></div>`); }
 }
 addEventListener("hashchange", route);
