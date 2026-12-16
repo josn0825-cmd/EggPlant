@@ -26,6 +26,8 @@ META_COLUMNS = [
     "position_edge",
     "position_x",      # map coordinates of the element on its egg (optional; enable the map screening)
     "position_y",
+    "grid_x",          # index of the square grid the element belongs to (optional; enables the grid views)
+    "grid_y",
     "farm_id",
 ]
 RESERVED_COLUMNS = KEY_COLUMNS + [LABEL_COLUMN] + META_COLUMNS

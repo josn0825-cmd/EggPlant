@@ -4,7 +4,9 @@
    marginal shares the server sends (one array per line position). */
 "use strict";
 
-const MON = { grade: null, key: null, data: null, det: null, k: null, alert: null, gen: 0 };
+const MON = { grade: null, key: null, data: null, det: null, k: null, alert: null, unit: "egg", gen: 0 };
+const GTYPE = { fixed: "고정 그리드형", inner: "그리드 내 위치형", whole: "그리드형" };
+const posName = (r) => GTYPE[r.grid_type] || (r.position === "random" ? "산발형" : r.position === "region" ? "영역형" : "");
 const MTYPE = { new: ["신규 아이템", "판정항목이 아닌 항목", "c3"], tighten: ["기존 기준 강화", "이 등급의 판정항목 안쪽", "c1"],
   other: ["타 아이템", "다른 등급의 판정항목", "c2"], mix: ["혼합", "여러 항목의 가중 합", "cw"] };
 const MSTAT = { candidate: ["후보", "st-c"], confirmed: ["확정", "st-ok"], hold: ["보류", "st-h"], excluded: ["제외", "st-x"] };
@@ -83,7 +85,8 @@ function drawMonitor() {
       : mix ? `<span class="mcap"><b>${mpc(r.capture)}</b> 포착 · 부담 ${mpc(r.burden)}</span>`
         : `<span class="mshr"><i class="w" style="width:${(r.share_with / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_with)}</em></span>
            <span class="mshr"><i class="o" style="width:${(r.share_without / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_without)}</em></span>`;
-    const sub = off ? "" : mix ? `항목 ${r.check_code.split(" + ").length}개의 가중 합` : `포착 ${mpc(r.capture)} · 부담 ${mpc(r.burden)}${r.position === "random" ? " · 산발형" : r.position === "region" ? " · 영역형" : ""}`;
+    const ug = r.unit === "grid";
+    const sub = off ? "" : mix ? `항목 ${r.check_code.split(" + ").length}개의 가중 합` : `포착 ${mpc(ug ? r.g_capture : r.capture)} · 부담 ${mpc(ug ? r.g_burden : r.burden)}${ug ? " · 그리드 단위" : ""}${posName(r) ? " · " + posName(r) : ""}`;
     return `<button class="mrow ${k === MON.key ? "on" : ""} ${off ? "off" : ""}" data-k="${esc(k)}">
       <span class="mn"><b class="mono">${esc(mix ? r.check_code.replace(/check_/g, "") : r.check_code)}</b>${statBadge((dec[k] || {}).status)}<small>${sub}</small></span>
       <span class="mbars">${bars}</span></button>`;
@@ -113,8 +116,13 @@ async function loadMonDetail() {
   if (gen !== MON.gen || !$("#mdet")) return;
   MON.det = det;
   const saved = (MON.data.decisions || {})[MON.key] || {};
-  if (MON.k == null) MON.k = det.mix ? 0 : (saved.line_k != null ? +saved.line_k : +r.line_k);
-  if (MON.alert == null) MON.alert = saved.alert != null ? +saved.alert : +r.alert;
+  const hasGrid = !det.mix && det.eggs.gshares && Object.keys(det.eggs.gshares).length > 0;
+  if (MON.k == null) {
+    MON.unit = hasGrid && (saved.unit || r.unit) === "grid" ? "grid" : "egg";
+    const g = MON.unit === "grid";
+    MON.k = det.mix ? 0 : (saved.line_k != null ? +saved.line_k : +(g ? r.g_line_k : r.line_k));
+    MON.alert = saved.alert != null ? +saved.alert : +(g ? r.g_alert : r.alert);
+  }
   paintMon();
 }
 
@@ -141,18 +149,21 @@ function bindMonHead(r, cur) {
 
 function paintMon() {
   const det = MON.det, r = MON.data.rows.find((x) => mkey(x) === MON.key), el = $("#mdet");
-  const E = det.eggs, w = E.with, x = det.mix ? E.index : E.shares[String(MON.k)] || E.shares[(+MON.k).toFixed(1)];
+  const E = det.eggs, w = E.with, byGrid = MON.unit === "grid", hasGrid = !det.mix && E.gshares && Object.keys(E.gshares).length > 0;
+  const pick = (k) => { const S = byGrid ? E.gshares : E.shares; return S[String(k)] || S[(+k).toFixed(1)]; };
+  const x = det.mix ? E.index : pick(MON.k);
   const all = monRates(x, w, () => true, MON.alert), val = monRates(x, w, (i) => E.val[i] === 1, MON.alert);
   const hasVal = val.a >= 3 && val.b >= 3;
   const line = det.mix ? null : (det.side === "upper" ? det.limit - MON.k * det.sigma : det.limit + MON.k * det.sigma);
-  const cur = { line_k: det.mix ? null : MON.k, line, alert: MON.alert, capture: all.cap, burden: all.bur,
+  const cur = { unit: det.mix ? null : MON.unit, line_k: det.mix ? null : MON.k, line, alert: MON.alert, capture: all.cap, burden: all.bur,
     val_capture: hasVal ? val.cap : null, val_burden: hasVal ? val.bur : null };
   const unit = det.mix ? "" : "%", shown = det.mix ? MON.alert.toFixed(2) : (MON.alert * 100).toFixed(mdig(MON.alert));
   const ctl = det.mix
     ? `<div class="mctl"><label>egg 주의 기준 <span class="mnum">혼합 지수 ≥ <input id="malert" type="number" step="0.1" value="${shown}"></span></label>
         <button class="btn sm ghost" id="mauto">부담 ${mpc(det.burden_target)}에 맞추기</button></div>`
     : `<div class="mctl"><label>모니터링 선 <span class="seg mini" id="mk">${det.lines.map((k) => `<button class="${k === MON.k ? "on" : ""}" data-k="${k}">${det.side === "upper" ? "상한 −" : "하한 +"}${k}σ</button>`).join("")}</span></label>
-        <label>egg 주의 기준 <span class="mnum">마지널 비율 ≥ <input id="malert" type="number" step="0.1" min="0" value="${shown}">%</span></label>
+        ${hasGrid ? `<label>세는 단위 <span class="seg mini" id="munit"><button class="${byGrid ? "" : "on"}" data-u="egg">egg 전체</button><button class="${byGrid ? "on" : ""}" data-u="grid">가장 나쁜 그리드</button></span></label>` : ""}
+        <label>egg 주의 기준 <span class="mnum">${byGrid ? "그 그리드의 " : ""}마지널 비율 ≥ <input id="malert" type="number" step="0.1" min="0" value="${shown}">%</span></label>
         <button class="btn sm ghost" id="mauto">부담 ${mpc(det.burden_target)}에 맞추기</button></div>`;
   const rule = det.with_rule === "above_median" ? "이 등급이 평소보다 많이 나온 egg" : `${esc(det.grade)} 나온 egg`;
   const tiles = [
@@ -160,7 +171,7 @@ function paintMon() {
     ["부담률", mpc(all.bur), `그 외 egg ${all.b}개 중 ${all.fb}개 주의${hasVal ? ` · 뒤 기간 ${mpc(val.bur)}` : ""}`],
     ["농축 배수", isFinite(all.lift) ? all.lift.toFixed(1) + "×" : "–", "주의 egg에서 이 등급이 나오는 비율 ÷ 전체에서의 비율"],
     det.mix ? ["구성", det.parts.length + "개 항목", "각 항목의 마지널 비율을 그 외 egg 기준으로 맞춰 가중 합"]
-      : ["값 연속성", det.cut_off >= 0.00005 ? "끊김 " + mpc1(det.cut_off) : "모두 이어짐", `egg 분포와 끊긴 값만 제외 · 흩어진 점은 포함${r.position ? " · " + (r.position === "random" ? "산발형" : "영역형") : ""}`],
+      : ["값 연속성", det.cut_off >= 0.00005 ? "끊김 " + mpc1(det.cut_off) : "모두 이어짐", `egg 분포와 끊긴 값만 제외 · 흩어진 점은 포함${posName(r) ? " · " + posName(r) : ""}`],
   ].map(([k, v, s]) => `<div class="mtile"><small>${k}</small><b>${v}</b><span>${s}</span></div>`).join("");
   const partsTbl = det.mix ? `<div class="mbox"><h4>혼합 구성<small>가중치는 각 항목이 등급 나온 egg를 가르는 정도에 비례</small></h4>
       <div class="mparts">${det.parts.map((p) => `<div><b class="mono">${esc(p.check)}</b><span class="tag ${MTYPE[p.type][2]}">${MTYPE[p.type][0]}</span>
@@ -168,15 +179,24 @@ function paintMon() {
   el.innerHTML = monHead(r) + (det.mix ? partsTbl : `<div class="mtwo">
       ${det.map ? `<div class="mbox"><h4>egg 한 장에서 본 모습<small>표본 중 이 등급이 나온 egg 하나</small></h4><div id="mmap"></div></div>` : ""}
       <div class="mbox"><h4>모니터링 선<small>판정 기준은 그대로 두고 안쪽에 선을 더함</small></h4><div id="mhist"></div></div></div>`)
-    + ctl + `<div class="mbox"><h4>egg별 ${det.mix ? "혼합 지수" : "마지널 비율"}<small>egg 하나가 점 하나 · 주의 기준을 넘으면 오른쪽</small></h4><div id="mdots"></div></div>
+    + ctl + `${det.grid ? `<div class="mbox"><h4>그리드로 본 모습<small>기본 선(${det.side === "upper" ? "상한 −" : "하한 +"}${det.grid.k}σ) 기준 · 표본 egg 전체를 겹침</small></h4><div id="mgrid"></div></div>` : ""}
+    <div class="mbox"><h4>egg별 ${det.mix ? "혼합 지수" : byGrid ? "가장 나쁜 그리드의 마지널 비율" : "마지널 비율"}<small>egg 하나가 점 하나 · 주의 기준을 넘으면 오른쪽</small></h4><div id="mdots"></div></div>
     <div class="mtiles">${tiles}</div>
     <div class="mfoot">${hasVal ? "선과 주의 기준의 기본값은 앞 기간 egg로 정했고, '뒤 기간' 값은 나머지 egg에서 다시 잰 것입니다 · " : ""}egg ${x.length.toLocaleString()}개</div>`;
   bindMonHead(r, cur);
-  if (!det.mix) { if (det.map) drawMonMap(det, line); drawMonHist(det, line); }
+  if (!det.mix) { if (det.map) drawMonMap(det, line); drawMonHist(det, line); if (det.grid) drawMonGrid(det); }
+  $$("#munit button").forEach((b) => b.onclick = () => {
+    if (b.dataset.u === MON.unit) return;
+    MON.unit = b.dataset.u;
+    const g = MON.unit === "grid", k0 = g ? r.g_line_k : r.line_k, a0 = g ? r.g_alert : r.alert;
+    if (k0 != null) { MON.k = +k0; MON.alert = +a0; }
+    else { const a = monAlert((g ? E.gshares : E.shares)[String(MON.k)] || [], w, det.burden_target); if (a != null) MON.alert = a; }
+    paintMon();
+  });
   drawMonDots(det, x, w, unit);
   $$("#mk button").forEach((b) => b.onclick = () => {
     MON.k = +b.dataset.k;
-    const a = monAlert(E.shares[String(MON.k)] || E.shares[MON.k.toFixed(1)], w, det.burden_target); if (a != null) MON.alert = a;
+    const a = monAlert(pick(MON.k), w, det.burden_target); if (a != null) MON.alert = a;
     paintMon();
   });
   $("#malert").onchange = (e) => { const v = +e.target.value; if (isFinite(v)) { MON.alert = det.mix ? v : v / 100; paintMon(); } };
@@ -190,7 +210,16 @@ function drawMonMap(det, line) {
   const step = (a) => { let s = Infinity; for (let i = 1; i < a.length; i++) s = Math.min(s, a[i] - a[i - 1]); return isFinite(s) && s > 0 ? s : 1; };
   const sx = step(xs), sy = step(ys), nx = Math.round((xs[xs.length - 1] - xs[0]) / sx) + 1, ny = Math.round((ys[ys.length - 1] - ys[0]) / sy) + 1;
   const W = 300, c = Math.max(2, Math.min(W / nx, W / ny)), pad = c > 4 ? 1 : 0.4;
-  let cells = "", nm = 0, nv = 0;
+  let cells = "", nm = 0, nv = 0, edges = "";
+  if (m.grid) {     // a line wherever the neighbour to the right or below belongs to another grid
+    const at = new Map(); const X = (i) => Math.round((m.x[i] - xs[0]) / sx), Y = (i) => Math.round((ys[ys.length - 1] - m.y[i]) / sy);
+    for (let i = 0; i < n; i++) at.set(X(i) * 4096 + Y(i), i);
+    for (let i = 0; i < n; i++) {
+      const cx = X(i), cy = Y(i), rt = at.get((cx + 1) * 4096 + cy), dn = at.get(cx * 4096 + cy + 1), o = pad / 2;
+      if (rt != null && m.grid[rt] !== m.grid[i]) edges += `M${((cx + 1) * c - o).toFixed(1)},${(cy * c - o).toFixed(1)}v${c.toFixed(1)}`;
+      if (dn != null && m.grid[dn] !== m.grid[i]) edges += `M${(cx * c - o).toFixed(1)},${((cy + 1) * c - o).toFixed(1)}h${c.toFixed(1)}`;
+    }
+  }
   for (let i = 0; i < n; i++) {
     const v = m.v[i], at = `x="${((m.x[i] - xs[0]) / sx * c).toFixed(1)}" y="${((ys[ys.length - 1] - m.y[i]) / sy * c).toFixed(1)}" width="${(c - pad).toFixed(1)}" height="${(c - pad).toFixed(1)}" rx="${c > 5 ? 1.5 : 0}"`;
     if (v == null) { cells += `<rect class="${m.grade[i] ? "g" : "n"}" ${at}/>`; continue; } nv++;
@@ -199,8 +228,8 @@ function drawMonMap(det, line) {
     const cls = m.grade[i] ? "g" : beyond ? "b" : m.cut[i] ? "x" : marg ? "m" : "s";
     cells += `<rect class="${cls}" ${at}/>`;
   }
-  $("#mmap").innerHTML = `<svg class="mmap" viewBox="0 0 ${(nx * c).toFixed(0)} ${(ny * c).toFixed(0)}" style="max-width:${W}px">${cells}</svg>
-    <div class="mleg"><span><i class="s"></i>안정범위</span><span><i class="m"></i>마지널</span><span><i class="g"></i>${esc(det.grade)} 원소</span><span><i class="b"></i>기준 밖</span><span><i class="x"></i>끊긴 값</span><span><i class="n"></i>측정 안 함</span></div>
+  $("#mmap").innerHTML = `<svg class="mmap" viewBox="0 0 ${(nx * c).toFixed(0)} ${(ny * c).toFixed(0)}" style="max-width:${W}px">${cells}${edges ? `<path class="ge" d="${edges}"/>` : ""}</svg>
+    <div class="mleg"><span><i class="s"></i>안정범위</span><span><i class="m"></i>마지널</span><span><i class="g"></i>${esc(det.grade)} 원소</span><span><i class="b"></i>기준 밖</span><span><i class="x"></i>끊긴 값</span><span><i class="n"></i>측정 안 함</span>${m.grid ? `<span><i class="gb"></i>그리드 경계</span>` : ""}</div>
     <div class="mcap2">이 egg의 마지널 비율 <b>${mpc1(nm / Math.max(nv, 1))}</b> · 위치가 모여 있든 흩어져 있든 모두 셉니다</div>`;
 }
 
@@ -222,6 +251,39 @@ function drawMonHist(det, line) {
     <text class="lb mline" x="${lx.toFixed(1)}" y="27" text-anchor="${lx > W * 0.7 ? "end" : lx < W * 0.3 ? "start" : "middle"}">모니터링 선 ${fmt(line, 3)}</text>
     ${ticks}</svg>
     <div class="mleg"><span><i class="s"></i>전체 원소</span><span><i class="gl"></i>${esc(det.grade)} 원소 (자체 높이)</span><span><i class="m"></i>마지널 구간</span></div>`;
+}
+
+/* the marginal elements of every sample egg laid over each other: by grid (same grid on every egg)
+   and folded into one grid (same place in every grid). Colour = marginal rate, dot = where the grade occurs */
+function drawMonGrid(det) {
+  const g = det.grid, r = MON.data.rows.find((x) => mkey(x) === MON.key);
+  const heat = (h, title, note, cell) => {
+    if (!h) return "";
+    // colour and dots are relative to the average place: an even spread stays pale, a place at 4x the average is darkest
+    const tot = h.n.reduce((a, b) => a + b, 0) || 1, avg = (arr) => Math.max(1e-9, arr.reduce((a, v, i) => a + v * h.n[i], 0) / tot);
+    const am = avg(h.marg), ag = avg(h.grade), W = h.nx * cell, H = h.ny * cell, nmax = Math.max(...h.n);
+    let out = "";
+    for (let ix = 0; ix < h.nx; ix++) for (let iy = 0; iy < h.ny; iy++) {
+      const i = ix * h.ny + iy; if (!h.n[i]) continue;
+      if (h.n[i] < 0.25 * nmax) {   // a grid cut by the edge of the egg: too few elements to read a rate from
+        out += `<rect x="${ix * cell + 0.5}" y="${(h.ny - 1 - iy) * cell + 0.5}" width="${cell - 1}" height="${cell - 1}" rx="2" fill="none" stroke="var(--line-2)" stroke-dasharray="2 2"><title>원소가 적어 제외</title></rect>`;
+        continue;
+      }
+      const t = Math.max(0, Math.min(1, (h.marg[i] / am - 1) / 3)), gr = h.grade[i] / ag, x = ix * cell, y = (h.ny - 1 - iy) * cell;
+      out += `<rect x="${x + 0.5}" y="${y + 0.5}" width="${cell - 1}" height="${cell - 1}" rx="2" fill="${mixHex("#f3e3d3", "#c86a00", t)}"><title>마지널 ${mpc1(h.marg[i])} · 등급 ${mpc1(h.grade[i])}</title></rect>`;
+      if (gr >= 2) out += `<circle cx="${x + cell / 2}" cy="${y + cell / 2}" r="${Math.min(cell * 0.3, 1.5 + gr * 0.5).toFixed(1)}" fill="var(--lo)"/>`;
+    }
+    return `<div class="mgh"><b>${title}</b><svg viewBox="0 0 ${W} ${H}" style="width:${Math.min(W, 230)}px">${out}</svg><small>${note}</small></div>`;
+  };
+  const lift = (v) => (v != null && isFinite(v) ? v.toFixed(1) + "배" : "–");
+  const mate = g.mate_with != null && g.mate_expected != null
+    ? `<div class="mcap2">등급이 나온 그리드의 <b>나머지 원소</b> 마지널 비율 <b>${mpc1(g.mate_with)}</b> · 같은 자리의 등급 없는 그리드 <b>${mpc1(g.mate_expected)}</b>${g.mate_expected > 0 ? ` (${(g.mate_with / g.mate_expected).toFixed(1)}배)` : ""}</div>` : "";
+  $("#mgrid").innerHTML = `<div class="mghw">
+      ${heat(g.stack, "egg를 겹쳐 그리드별로", `한 칸 = 그리드 하나 · 몇 곳에 몰린 정도 ${lift(g.stack_lift)}`, Math.max(12, Math.min(30, Math.floor(220 / Math.max(g.stack.nx, g.stack.ny)))))}
+      ${heat(g.fold, "그리드를 겹쳐 한 장으로", `한 칸 = 그리드 안의 한 자리 · 몰린 정도 ${lift(g.fold_lift)}`, g.fold ? Math.max(12, Math.min(34, Math.floor(220 / Math.max(g.fold.nx, g.fold.ny)))) : 0)}
+      <div class="mgt"><span class="tag side">${GTYPE[g.grid_type] || (r && posName(r)) || "그리드와 무관"}</span>
+        <small>칸 색 = 마지널 비율이 평균보다 높은 정도 · 점 = ${esc(det.grade)} 원소가 평균의 2배 넘게 나온 곳<br>이웃끼리 같이 마지널인 정도: 그리드 안이 경계 너머의 ${g.align_ratio != null && isFinite(g.align_ratio) ? g.align_ratio.toFixed(1) + "배" : "–"}</small></div>
+    </div>${mate}`;
 }
 
 /* eggs as stacked dots along the value axis, the two groups one above the other */
@@ -265,7 +327,7 @@ async function viewDecided() {
   const order = ["confirmed", "candidate", "hold", "excluded"];
   const rowsOf = (s) => keys.filter((k) => dec[k].status === s).sort().map((k) => {
     const v = dec[k], [g, c] = k.split("|"), t = MTYPE[v.type] || ["", "", ""];
-    const def = v.type === "mix" ? `혼합 지수 ≥ ${(+v.alert).toFixed(2)}` : v.line_k != null ? `${v.side === "upper" ? "상한 −" : "하한 +"}${v.line_k}σ (${fmt(v.line, 3)}) · 마지널 비율 ≥ ${mpc1(v.alert)}` : "–";
+    const def = v.type === "mix" ? `혼합 지수 ≥ ${(+v.alert).toFixed(2)}` : v.line_k != null ? `${v.side === "upper" ? "상한 −" : "하한 +"}${v.line_k}σ (${fmt(v.line, 3)}) · ${v.unit === "grid" ? "가장 나쁜 그리드의 " : ""}마지널 비율 ≥ ${mpc1(v.alert)}` : "–";
     return `<tr data-k="${esc(k)}"><td>${gdot(g)}<span class="mono">${esc(g)}</span></td><td><a class="lnk mono" href="#monitor/${encodeURIComponent(k)}">${esc(c)}</a></td>
       <td><span class="tag ${t[2]}">${t[0]}</span></td><td>${def}</td><td class="num">${mpc(v.capture)}${v.val_capture != null ? `<small> · ${mpc(v.val_capture)}</small>` : ""}</td>
       <td class="num">${mpc(v.burden)}${v.val_burden != null ? `<small> · ${mpc(v.val_burden)}</small>` : ""}</td><td class="memo">${esc(v.memo || "")}</td>

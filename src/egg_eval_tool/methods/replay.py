@@ -70,7 +70,7 @@ def replay_unit_frame(frame: pd.DataFrame, gates: list[CheckMeta], candidates: l
     out = pd.DataFrame({"key": element_keys(frame), "egg": egg, "label": pd.Categorical(label), "fixed": label != replayed,
                         "stopped": stopped})
     cols = {f"ff{i + 1}": ff[:, i] for i in range(K_FAIL)}
-    for src, dst in (("position_x", "px"), ("position_y", "py")):   # element position on the egg, when the adapter gives it
+    for src, dst in (("position_x", "px"), ("position_y", "py"), ("grid_x", "gx"), ("grid_y", "gy")):   # element position on the egg, when the adapter gives it
         if src in frame.columns:
             cols[dst] = pd.to_numeric(frame[src], errors="coerce").to_numpy(np.float32)
     for c in candidates:

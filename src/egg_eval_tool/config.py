@@ -43,7 +43,9 @@ DEFAULTS: dict[str, Any] = {
         # part of the period used to choose a definition (the rest checks it)
         "monitor": {"per_grade": 6, "max_checks": 150, "lines": [0.5, 1.0, 1.5, 2.0, 2.5, 3.0],
                     "burden_target": 0.05, "min_eggs": 5, "discovery_share": 0.7, "body_sigma": 4.0,
-                     "extreme_sigma": 6.0, "valley_min": 0.2},
+                    "extreme_sigma": 6.0, "valley_min": 0.2,
+                    # grids: how much the marginal elements must pile up (lift) or agree inside a grid (align)
+                    "grid_lift_min": 3.0, "grid_align_min": 2.0},
         "replay": {"sample_trays": 40},   # trays whose raw values are kept for the monitoring definitions
         "rare_grade": {"min_n_unit": 30, "min_units_meta": 20, "min_n_total": 30},
         # signal screening (pipeline.screen): 0/1-like checks, effects owed to extreme values with nothing

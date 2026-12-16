@@ -870,3 +870,7 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .mnum input::-webkit-outer-spin-button, .mnum input::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .mdots text.over { font: 600 10px var(--mono); fill: var(--ink-2); }
 .dtbl { table-layout: fixed; } .dtbl td { overflow-wrap: anywhere; }
+.mmap .ge { fill: none; stroke: var(--ink); stroke-width: .9; opacity: .6; } .mleg i.gb { width: 12px; height: 0; border-top: 2px solid var(--ink); border-radius: 0; background: none; opacity: .6; vertical-align: 4px; }
+.mghw { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-start; } .mgh b { display: block; font-size: 12.5px; margin-bottom: 6px; } .mgh svg { display: block; height: auto; }
+.mgh small, .mgt small { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.5; } .mgt { flex: 1; min-width: 220px; }
+.mleg span { white-space: nowrap; }
