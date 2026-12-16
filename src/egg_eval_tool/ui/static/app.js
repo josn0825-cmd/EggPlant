@@ -530,11 +530,11 @@ const V = {
       const s = st.status || {}, p = s.units_total ? (s.units_done || 0) / s.units_total : 0;
       const stg = s.stages || {}, ph = s.phase || "";
       const step = (code, name, done, now) => { const k = done ? "done" : now ? "now" : "wait";
-        const ic = { done: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`, now: "", wait: "" }[k];
+        const ic = stepEgg(code.slice(0, 2)) + (k === "done" ? `<i class="ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i>` : "");
         return `<div class="step ${k}"><span class="si">${ic}</span><div class="sx"><div class="t">${code}<span class="ss">${{ done: "완료", now: "진행 중", wait: "대기" }[k]}</span></div><div class="n">${name}</div></div></div>`; };
       if (!location.hash.startsWith("#run") || !$("#run-top")) return;
       $("#run-top").innerHTML = (`<div class="grid"><div class="card s12" style="display:flex;gap:32px;align-items:center;flex-wrap:wrap">
-          ${ring(p, fmt(p * 100, 0) + "%", `${s.units_done ?? 0} / ${s.units_total ?? "–"} tray`)}
+          ${eggPile(p, fmt(p * 100, 0) + "%", `${s.units_done ?? 0} / ${s.units_total ?? "–"} tray`, s.units_total)}
           <div style="flex:1;min-width:280px">
             <div class="bar">
               <button class="btn pri" data-cmd="start" ${st.worker_alive ? "disabled" : ""}><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5l12 7-12 7z"/></svg>시작</button>

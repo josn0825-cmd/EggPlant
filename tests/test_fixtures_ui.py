@@ -89,7 +89,7 @@ def test_ui_api_smoke_and_evidence_has_no_element_values(ran):
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     try:
         with urllib.request.urlopen(base + "/", timeout=10) as r:
-            assert b"egg_eval_tool" in r.read()
+            assert b"<title>Egg Plant</title>" in r.read()
         st = _get(base + "/api/status")
         assert st["status"]["state"] == "completed"
         for name in ("meta_assoc", "case_table", "importance", "first_fail_share", "criteria_proposal", "validation",
