@@ -28,7 +28,7 @@ DEFAULTS: dict[str, Any] = {
     "analysis": {
         "item_pairs": {"enabled": False, "top_k": 50},
         "stats": {"hist_bins": 20, "compaction": "weekly"},
-        "margin": {"k_sigma": 2.0, "data_edge": True},
+        "margin": {"k_sigma": 2.0, "data_edge": True, "min_count": 10},   # score C needs >= min_count grade elements in the band
         "score": {
             "lfsr_max": 0.05,
             "stability_blocks": 10,

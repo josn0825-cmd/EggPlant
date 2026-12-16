@@ -26,7 +26,7 @@ from ..config import Job
 from ..methods.meta import ash, hanley_mcneil_se, pooled_auc, reml_hksj, weighted_slope
 from ..schemas import SCHEMAS, check_schema
 from ..state.store import FileStateStore, atomic_write_json
-from .statsio import compact_weeks, dense_hist, load_table, sum_stats_streaming, week_of
+from .statsio import compact_weeks, dense_hist, load_table, sum_stats, sum_stats_streaming, week_of
 
 S3 = "S3_aggregate"
 KEYS = ["group_grade", "stage_code", "check_code"]
@@ -142,21 +142,59 @@ def first_fail_share(ff: pd.DataFrame, week: dict[str, str]) -> pd.DataFrame:
     return s.sort_values(["group_grade", "share"], ascending=[True, False])
 
 
+def _band_weights(c, edges: list[float], sd: float, k: float, lo_v: float, hi_v: float) -> np.ndarray | None:
+    """Per-histogram-bin weight of the margin band(s) of a check.
+
+    The band is the passing side within ``k`` good-group sigmas of a limit. Weight falls
+    linearly from 1 at the limit to 0 at the band's inner edge; values are taken as spread
+    evenly inside a bin, so a bin counts with the average weight of its overlap with the band.
+    Open-ended outer bins are closed with the observed min / max of the check."""
+    e = np.asarray(edges, dtype=float)
+    if not len(e) or not sd or not np.isfinite(sd) or sd <= 0:
+        return None
+    lo = np.r_[min(lo_v, e[0]) if np.isfinite(lo_v) else e[0], e]
+    hi = np.r_[e, max(hi_v, e[-1]) if np.isfinite(hi_v) else e[-1]]
+    width = hi - lo
+    w = np.zeros(len(lo))
+    bands = []
+    if c.lower is not None and c.direction in ("range", "above"):
+        bands.append((c.lower, c.lower + k * sd, lambda x: 1 - (x - c.lower) / (k * sd)))
+    if c.upper is not None and c.direction in ("range", "below"):
+        bands.append((c.upper - k * sd, c.upper, lambda x: 1 - (c.upper - x) / (k * sd)))
+    for b0, b1, wf in bands:
+        a_, b_ = np.maximum(lo, b0), np.minimum(hi, b1)
+        ov = np.clip(b_ - a_, 0, None)
+        frac = np.where(width > 0, ov / np.where(width > 0, width, 1), ((lo >= b0) & (lo <= b1)).astype(float))
+        avg = np.where(ov > 0, (wf(a_) + wf(b_)) / 2, np.where(width == 0, np.clip(wf(lo), 0, 1), 0))
+        w += frac * np.clip(avg, 0, 1)
+    return w if bands else None
+
+
 def _margin(m: pd.DataFrame, job: Job, stats: pd.DataFrame, profile: dict, score_cfg: dict) -> pd.DataFrame:
-    """margin_sigma (spec 5.14) and score_C = shrunk log lift of the margin-zone rate x pi."""
+    """margin_sigma (spec 5.14) and score_C.
+
+    score_C: how much more the grade group than the good group sits just inside a limit
+    (the margin band, ``k_sigma`` good sigmas wide), each element weighted by its closeness to
+    the limit (1 at the limit, 0 at the band's inner edge). Shrunk log ratio of the weighted
+    band rates x stability. Zero unless at least ``margin.min_count`` grade elements are in the
+    band (a handful of elements must not give a large ratio)."""
     by = {c.check_code: c for c in job.checks()}
     good = job.policy.good_grade()
     sigma = profile.get("sigma_good", {})
-    s = stats.groupby(["group_grade", "check_code"], observed=True).agg(
-        n=("n", "sum"), sm=("sum", "sum"), ml=("n_margin_low", "sum"), mh=("n_margin_high", "sum")).reset_index()
-    s["x"] = s["ml"] + s["mh"]
-    gs = s[s["group_grade"] == good].set_index("check_code")
+    edges_all = profile.get("bin_edges", {})
+    mcfg = job.config["analysis"].get("margin", {})
+    k = float(profile.get("k_sigma") or mcfg.get("k_sigma", 2.0))
+    min_count = int(mcfg.get("min_count", 10))
+    st2 = sum_stats(stats.assign(group_grade=stats["group_grade"].astype(str),
+                                 check_code=stats["check_code"].astype(str)), keys=["group_grade", "check_code"])
+    st2["x"] = st2["n_margin_low"] + st2["n_margin_high"]
+    gs = st2[st2["group_grade"] == good].set_index("check_code")
     dist = {}
     for code, row in gs.iterrows():
         c, sd = by.get(code), sigma.get(code)
         if c is None or not sd or not np.isfinite(sd) or row["n"] == 0:
             continue
-        mean = row["sm"] / row["n"]
+        mean = row["sum"] / row["n"]
         d = []
         if c.lower is not None and c.direction in ("range", "above"):
             d.append((mean - c.lower) / sd)
@@ -165,20 +203,41 @@ def _margin(m: pd.DataFrame, job: Job, stats: pd.DataFrame, profile: dict, score
         if d:
             dist[code] = float(min(d))
     m["margin_sigma"] = m["check_code"].map(dist)
-    lift = s[s["group_grade"] != good].merge(gs[["x", "n"]].rename(columns={"x": "x0", "n": "n0"}),
-                                             left_on="check_code", right_index=True)
-    lift = lift[lift["check_code"].isin(dist.keys()) & (lift["n"] > 0) & (lift["n0"] > 0)]
-    lift["ll"] = np.log((lift["x"] + 0.5) / (lift["n"] + 1)) - np.log((lift["x0"] + 0.5) / (lift["n0"] + 1))
-    lift["se"] = np.sqrt((1 / (lift["x"] + 0.5) - 1 / (lift["n"] + 1)).clip(lower=0)
-                         + (1 / (lift["x0"] + 0.5) - 1 / (lift["n0"] + 1)).clip(lower=0)).clip(lower=1e-3)
-    a = ash(lift["ll"].to_numpy(), lift["se"].to_numpy())
-    lift["llc"], lift["lfsr_c"] = a.post_mean, a.lfsr
-    m = m.merge(lift[["group_grade", "check_code", "llc", "lfsr_c"]], on=["group_grade", "check_code"], how="left")
-    ok = (m["llc"] > 0) & (m["lfsr_c"] < score_cfg["lfsr_max"]) & (m["pi_stability"] >= score_cfg["pi_min"])
+    # distance-weighted band counts from the stored histograms (no new data access)
+    st2["wx"] = np.nan
+    for code, idx in st2.groupby("check_code").groups.items():
+        c = by.get(code)
+        if c is None or code not in dist:
+            continue
+        sub = st2.loc[idx]
+        wv = _band_weights(c, edges_all.get(code, []), sigma.get(code), k, float(sub["min"].min()),
+                           float(sub["max"].max()))
+        if wv is None:
+            continue
+        dense = dense_hist(sub)
+        nb = min(dense.shape[1], len(wv))
+        st2.loc[idx, "wx"] = dense[:, :nb] @ wv[:nb]
+    gw = st2[st2["group_grade"] == good].set_index("check_code")
+    lift = st2[st2["group_grade"] != good].merge(
+        gw[["wx", "n"]].rename(columns={"wx": "wx0", "n": "n0"}), left_on="check_code", right_index=True)
+    lift = lift[lift["check_code"].isin(dist.keys()) & (lift["n"] > 0) & (lift["n0"] > 0) & lift["wx"].notna()]
+    lift["ll"] = np.log((lift["wx"] + 0.5) / (lift["n"] + 1)) - np.log((lift["wx0"] + 0.5) / (lift["n0"] + 1))
+    lift["se"] = np.sqrt((1 / (lift["wx"] + 0.5) - 1 / (lift["n"] + 1)).clip(lower=0)
+                         + (1 / (lift["wx0"] + 0.5) - 1 / (lift["n0"] + 1)).clip(lower=0)).clip(lower=1e-3)
+    if len(lift):
+        a = ash(lift["ll"].to_numpy(), lift["se"].to_numpy())
+        lift["llc"], lift["lfsr_c"] = a.post_mean, a.lfsr
+    else:
+        lift["llc"], lift["lfsr_c"] = [], []
+    lift["margin_n"] = lift["x"].astype(float)
+    lift["margin_lift"] = ((lift["wx"] / lift["n"]) / (lift["wx0"] / lift["n0"]).replace(0, np.nan))
+    m = m.merge(lift[["group_grade", "check_code", "llc", "lfsr_c", "margin_n", "margin_lift"]],
+                on=["group_grade", "check_code"], how="left")
+    ok = ((m["llc"] > 0) & (m["lfsr_c"] < score_cfg["lfsr_max"]) & (m["pi_stability"] >= score_cfg["pi_min"])
+          & (m["margin_n"].fillna(0) >= min_count))
     m["score_C"] = np.where(ok, m["llc"].fillna(0) * m["pi_stability"], 0.0)
     m["data_margin_edge"] = np.nan   # optional data-driven edge: reported as missing (not enough support yet)
     return m.drop(columns=["llc", "lfsr_c"])
-
 
 def compute_meta(job: Job, a: pd.DataFrame, st: pd.DataFrame, profile: dict, n_units: int) -> pd.DataFrame:
     """``a``: unit effects with integer ``ord`` (time order) and categorical keys;
@@ -339,7 +398,7 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
     m = meta_for_units(job, store, ids, order, profile, groups)
     for k in ("group_grade", "check_code", "stage_code"):
         m[k] = m[k].astype(str)
-    meta = m[SCHEMAS["meta_assoc"]].sort_values("score", ascending=False)
+    meta = m[SCHEMAS["meta_assoc"] + [c for c in ("margin_n", "margin_lift") if c in m.columns]].sort_values("score", ascending=False)
     cases = case_table(m)
     imp = importance(m, groups, job.policy.good_grade(), cases)
     ffs = first_fail_share(ff, week)
