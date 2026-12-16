@@ -36,6 +36,9 @@ def run_post(job: Job, phase=None, log=None, build_replay: bool = True) -> dict:
         from .propose import S7, run_propose
 
         step(S7, lambda: run_propose(job, build=build_replay, log=log))
+        from .monitor import run_monitor
+
+        step("S7_monitor", lambda: run_monitor(job, log=log))
     from .validate import S8, run_validate
 
     step(S8, lambda: run_validate(job, log=log))

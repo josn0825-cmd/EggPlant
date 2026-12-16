@@ -7,7 +7,7 @@ const GETC = new Map();
 const api = {
   async get(p) {
     // result tables and the overview only change when results are rebuilt: reuse them between screens
-    const cacheable = p.startsWith("/api/table/") || p === "/api/overview" || p === "/api/signals";
+    const cacheable = p.startsWith("/api/table/") || p === "/api/overview" || p === "/api/signals" || p.startsWith("/api/monitor_detail");
     const gen = (STATUS && STATUS.results && STATUS.results.generated) || 0;
     const hit = cacheable && GETC.get(p);
     if (hit && hit.gen === gen && Date.now() - hit.t < 60000) return hit.v;
@@ -20,7 +20,7 @@ const api = {
     const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j;
   },
 };
-const TITLES = { overview: "요약", run: "실행", signals: "신호 탐색", proposals: "기준 제안", sweetspot: "스윗스팟", evidence: "근거 패키지", storage: "저장소", config: "설정" };
+const TITLES = { overview: "요약", run: "실행", signals: "신호 탐색", monitor: "모니터링 정의", decided: "확정 목록", proposals: "기준 제안", sweetspot: "스윗스팟", evidence: "근거 패키지", storage: "저장소", config: "설정" };
 /* screens that were merged into the signal explorer: old links keep working */
 const MOVED = { ranking: () => "#signals", grade: (p) => "#signals/grade" + (p ? "/" + encodeURIComponent(p) : ""), firstfail: (p) => "#signals/fail" + (p ? "/" + encodeURIComponent(p) : ""),
   cases: (p) => "#signals" + (p && p !== "opposite" ? "?c=" + p : "") };
@@ -509,6 +509,8 @@ function workersCard(s, st) {
 
 /* ------------------------------------------------------------ views */
 const V = {
+  monitor: (p) => viewMonitor(p),
+  decided: () => viewDecided(),
   overview: () => viewOverview(),
   signals: () => viewSignals(),
 
@@ -950,7 +952,7 @@ const V = {
 async function route() {
   if (TIMER) { clearInterval(TIMER); TIMER = null; }
   closeDrawer();
-  const [name, param] = (location.hash || "#overview").slice(1).split("?")[0].split("/");
+  const [name, ...rest] = (location.hash || "#overview").slice(1).split("?")[0].split("/"), param = rest.join("/");
   if (MOVED[name]) { location.replace(MOVED[name](param ? decodeURIComponent(param) : "")); return; }
   const key = V[name] ? name : "overview";
   const navKey = key === "storage" ? "evidence" : key;   // one menu entry for sharing and storage
@@ -980,5 +982,5 @@ addEventListener("hashchange", route);
   });
 })();
 addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
-refreshHeader().then(route);
+refreshHeader().then(route).then(() => navCount());
 setInterval(refreshHeader, 4000);

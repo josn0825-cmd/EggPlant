@@ -64,6 +64,11 @@ def pick_candidates(job: Job, results_dir: Path, limit: int, extra_top: int = 0)
     if extra_top and rank:
         non_gate = [c for c, _ in sorted(rank.items(), key=lambda kv: -kv[1]) if c not in set(gate_codes)]
         extra = non_gate[: int(extra_top)]
+    # checks of the monitoring candidates: their raw values are needed per egg
+    from .monitor import pick_pairs
+
+    mon = [c for c in pick_pairs(job, results_dir)["check_code"].unique() if c not in set(cand)]
+    extra = list(dict.fromkeys(extra + mon))
     return cand, extra
 
 
@@ -104,6 +109,10 @@ def _add_cols(cfg: dict, base_dir: str, unit: dict, cols: list[str], out_path: s
     for c in cols:
         v = frame[c].to_numpy(np.float32, na_value=np.nan)
         add[f"v:{c}"] = np.where(pos >= 0, v[np.clip(pos, 0, None)], np.float32(np.nan)).astype(np.float32)
+    for src, dst in (("position_x", "px"), ("position_y", "py")):   # trays cached before positions were kept
+        if dst not in old.columns and src in frame.columns:
+            v = pd.to_numeric(frame[src], errors="coerce").to_numpy(np.float32)
+            add[dst] = np.where(pos >= 0, v[np.clip(pos, 0, None)], np.float32(np.nan)).astype(np.float32)
     df = pd.concat([old.drop(columns=[k for k in add if k in old.columns]), pd.DataFrame(add)], axis=1)
     tmp = out_path + ".tmp"
     df.to_parquet(tmp, index=False, compression="zstd")

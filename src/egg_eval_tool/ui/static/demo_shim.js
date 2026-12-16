@@ -185,6 +185,11 @@
         const keys = (q.get("keys") || "").split(",").filter(Boolean);
         return json({ source: D.evidence_keys.source, items: keys.map((k) => ({ key: k, ...(D.details[k] || { meta: null, dist: null, trend: [] }) })) });
       }
+      if (path === "/api/monitor") return json({ ...D.monitor, decisions: loadDec() });
+      if (path === "/api/monitor_detail") {
+        const k = q.get("grade") + "|" + q.get("check");
+        return D.monitor_details[k] ? json(D.monitor_details[k]) : json({ error: "데모에 없는 항목입니다" }, 404);
+      }
       if (path === "/api/detail") {
         const k = q.get("grade") + "|" + q.get("check");
         if (D.details[k]) return json(D.details[k]);
@@ -192,6 +197,12 @@
         return json({ source: D.tables.meta_assoc.source, meta: m || null, dist: null, trend: [] });
       }
     } else {
+      if (path === "/api/decision") {   // demo: decisions live in this page only
+        const d = loadDec();
+        if (!body.status) delete d[body.key]; else { const { key, ...rest } = body; d[key] = { ...rest, updated: Date.now() / 1000 }; }
+        DEC = d;
+        return json({ ok: true, decisions: d });
+      }
       if (path === "/api/config_probe") return json({ ok: false, message: DEMO_MSG });
       if (["/api/aggregate", "/api/export_excel", "/api/storage/cleanup", "/api/storage/retire"].includes(path)) return json({ ok: false, message: DEMO_MSG });
       if (path === "/api/sweetspot") return body.checks ? json({ error: "데모에서는 항목 조합을 새로 계산하지 않습니다" }, 400) : search(body);
@@ -236,6 +247,8 @@
 
   /* demo: environment criteria tables live in memory (same rules as the server parser) */
   const CR = { envs: [] };
+  let DEC = null;
+  const loadDec = () => DEC || (DEC = {});
   const ALI = { grade: ["grade", "gradecode", "등급", "그레이드", "판정등급"], item: ["item", "check", "checkcode", "아이템", "항목", "평가항목", "테스트", "test"],
     lower: ["lower", "lsl", "low", "min", "하한", "하한값", "최소"], upper: ["upper", "usl", "high", "max", "상한", "상한값", "최대"], unit: ["unit", "단위"] };
   const aliasOf = (c) => { const k = String(c || "").trim().replace(/[\s_]/g, "").toLowerCase(); return Object.keys(ALI).find((a) => ALI[a].includes(k)); };

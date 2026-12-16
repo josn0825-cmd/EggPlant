@@ -1,0 +1,396 @@
+"""Monitoring definitions on the sample cache.
+
+The judgement limits stay as they are. A monitoring definition adds, for one grade and one
+check, a line inside the limit and an alert level per egg:
+
+* an element is *marginal* when its value lies between the line and the limit and it is not an
+  abrupt outlier of its own egg (cut off from the egg's distribution: beyond ``extreme_sigma``
+  robust sigmas of the egg with next to nothing in the zone before it). Where the element sits
+  on the map does not matter;
+* an egg's *marginal share* is the share of its measured elements that are marginal;
+* an egg is on *alert* when that share reaches the alert level.
+
+What ties a check to a grade: eggs in which the grade occurs carry a larger marginal share.
+``capture`` is the share of those eggs on alert, ``burden`` the share of the other eggs on
+alert. Line and level are chosen on the earlier part of the period and checked on the rest.
+Everything here is computed on the sample trays of the replay cache.
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from ..config import Job
+from ..methods.replay import ReplayCache, _safe
+from ..state.store import FileStateStore, atomic_write_json, read_json, safe_replace
+
+TYPES = {"case3": "new", "case1": "tighten", "case2": "other"}
+COLS = ["group_grade", "check_code", "type", "side", "limit", "sigma", "line_k", "line", "alert", "eggs", "eggs_with",
+        "with_rule", "share_with", "share_without", "rho", "capture", "burden", "lift", "val_capture", "val_burden",
+        "cut_off", "score", "position", "note", "parts"]
+MIX_MAX, MIX_GAIN = 3, 0.03          # parts in a mixed index; capture a further part has to add
+
+
+def mcfg(job: Job) -> dict:
+    from ..config import DEFAULTS
+
+    return {**DEFAULTS["analysis"]["monitor"], **(job.config["analysis"].get("monitor") or {})}
+
+
+def pick_pairs(job: Job, results_dir: Path) -> pd.DataFrame:
+    """Candidates: per grade the strongest unscreened pairs, a grade's own gate checks included."""
+    cols = ["group_grade", "check_code", "type", "score", "theta", "position"]
+    mp, cp = Path(results_dir) / "meta_assoc.parquet", Path(results_dir) / "case_table.parquet"
+    if not mp.exists() or not cp.exists():
+        return pd.DataFrame(columns=cols)
+    P = mcfg(job)
+    m = pd.read_parquet(mp)
+    c = pd.read_parquet(cp, columns=["group_grade", "check_code", "case_type"])
+    j = c[c["case_type"].isin(list(TYPES))].merge(m, on=["group_grade", "check_code"])
+    j = j[j["score"] > 0].sort_values("score", ascending=False)
+    j["type"] = j["case_type"].map(TYPES)
+    j["theta"] = j["theta_shrunk"]
+    if "position" not in j.columns:
+        j["position"] = ""
+    top = j.groupby("group_grade", sort=False).head(int(P["per_grade"]))
+    keep, seen = [], set()
+    for r in top.itertuples(index=False):          # strongest first, within the column budget
+        if r.check_code in seen or len(seen) < int(P["max_checks"]):
+            seen.add(r.check_code)
+            keep.append(r)
+    return pd.DataFrame(keep, columns=top.columns)[cols].reset_index(drop=True) if keep else pd.DataFrame(columns=cols)
+
+
+class Sample:
+    """Per-element arrays of the cache that the monitoring statistics need."""
+
+    def __init__(self, job: Job, rc: ReplayCache):
+        self.job, self.rc = job, rc
+        self.P = mcfg(job)
+        self.egg, self.n_eggs = rc.egg, int(rc.egg.max()) + 1 if rc.n else 0
+        self.egg_tray = np.zeros(self.n_eggs, np.int32)
+        self.egg_tray[rc.egg] = rc.tray
+        self.sigma = (FileStateStore(job.state_dir).read_global("s1_profile", {}) or {}).get("sigma_good", {})
+        self.checks = {c.check_code: c for c in job.checks()}
+        # discovery / validation by time: the sample trays are stored in time order
+        nt = len(rc.units)
+        cut = max(1, int(round(nt * float(self.P["discovery_share"])))) if nt > 3 else nt
+        self.egg_val = self.egg_tray >= cut
+        self._pos = None
+        self.kept: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}   # (grade, check) -> share, usable eggs
+
+    def side(self, check: str, theta: float) -> tuple[str, float] | None:
+        """The limit the grade leans to (upper for higher values); None when the check has none there."""
+        c = self.checks.get(check)
+        if c is None:
+            return None
+        want = "upper" if theta >= 0 else "lower"
+        for s in (want, "lower" if want == "upper" else "upper"):
+            L = c.upper if s == "upper" else c.lower
+            if L is not None and np.isfinite(L):
+                return (s, float(L)) if s == want else None
+        return None
+
+    def sd(self, check: str) -> float | None:
+        s = self.sigma.get(check)
+        if s and np.isfinite(s) and s > 0:
+            return float(s)
+        v = self.rc.values(check)[self.rc.label == self.rc.good_i]
+        v = v[np.isfinite(v)]
+        return float(np.std(v)) if len(v) > 10 and np.std(v) > 0 else None
+
+    def cut_off(self, v: np.ndarray, side: str) -> np.ndarray:
+        """Elements that are abrupt outliers of their own egg on the limit's side."""
+        ok = np.isfinite(v)
+        s = pd.Series(np.where(ok, v, np.nan))
+        q = s.groupby(self.egg).quantile([0.16, 0.5, 0.84]).unstack()
+        q = q.reindex(range(self.n_eggs))
+        med, sr = q[0.5].to_numpy(), ((q[0.84] - q[0.16]) / 2).to_numpy()
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = (v - med[self.egg]) / sr[self.egg] * (1 if side == "upper" else -1)
+        t = np.where(ok, np.where(np.isfinite(t), t, np.where(v == med[self.egg], 0.0, np.inf)), -np.inf)
+        ext, bridge = t > float(self.P["extreme_sigma"]), (t > float(self.P["body_sigma"])) & (t <= float(self.P["extreme_sigma"]))
+        n_ext = np.bincount(self.egg[ext], minlength=self.n_eggs)
+        n_br = np.bincount(self.egg[bridge], minlength=self.n_eggs)
+        lone = (n_ext > 0) & (n_br < float(self.P["valley_min"]) * n_ext)     # nothing leads up to them
+        return ext & lone[self.egg]
+
+    def shares(self, check: str, side: str, limit: float, sd: float) -> dict:
+        """Per egg, for every line: the marginal share. Plus measured counts and the cut-off share."""
+        v = self.rc.values(check).astype(np.float64)
+        ok = np.isfinite(v)
+        out_el = self.cut_off(v, side)
+        n = np.bincount(self.egg[ok], minlength=self.n_eggs).astype(float)
+        res = {}
+        for k in self.P["lines"]:
+            line = limit - k * sd if side == "upper" else limit + k * sd
+            band = ok & ~out_el & ((v >= line) & (v < limit) if side == "upper" else (v <= line) & (v > limit))
+            res[float(k)] = np.bincount(self.egg[band], minlength=self.n_eggs) / np.maximum(n, 1)
+        beyond = ok & ((v >= limit) if side == "upper" else (v <= limit))
+        return {"n": n, "shares": res, "cut": float(out_el.sum() / max(ok.sum(), 1)),
+                "beyond": np.bincount(self.egg[beyond], minlength=self.n_eggs) / np.maximum(n, 1), "v": v, "out_el": out_el}
+
+    def grade_eggs(self, grade: str) -> tuple[np.ndarray, np.ndarray, str]:
+        """Per egg: the grade's element count, whether the egg counts as affected, and the rule used."""
+        gi = self.rc.grades.index(grade) if grade in self.rc.grades else -1
+        cnt = np.bincount(self.egg[self.rc.label == gi], minlength=self.n_eggs)
+        w = cnt >= 1
+        if w.mean() > 0.6:     # the grade is in nearly every egg: compare eggs with more of it than usual
+            return cnt, cnt > np.median(cnt), "above_median"
+        return cnt, w, "present"
+
+    def positions(self) -> tuple[np.ndarray, np.ndarray] | None:
+        if self._pos is None:
+            import pyarrow.parquet as pq
+
+            xs, ys = [], []
+            for u in self.rc.units:
+                p = self.rc.dir / f"{_safe(u)}.parquet"
+                if not {"px", "py"} <= set(pq.read_schema(p).names):
+                    self._pos = False
+                    return None
+                t = pd.read_parquet(p, columns=["px", "py"])
+                xs.append(t["px"].to_numpy(np.float32))
+                ys.append(t["py"].to_numpy(np.float32))
+            self._pos = (np.concatenate(xs), np.concatenate(ys))
+        return self._pos or None
+
+
+def rates(share: np.ndarray, w: np.ndarray, use: np.ndarray, alert: float) -> tuple[float, float, float]:
+    """capture, burden and lift of 'share >= alert' among the eggs in ``use``."""
+    a, b = use & w, use & ~w
+    if not a.any() or not b.any():
+        return np.nan, np.nan, np.nan
+    flag = share >= alert
+    cap, bur = float(flag[a].mean()), float(flag[b].mean())
+    tot = flag[use].sum()
+    lift = float((flag[a].sum() / tot) / w[use].mean()) if tot and w[use].any() else np.nan
+    return cap, bur, lift
+
+
+def choose(sh: dict, w: np.ndarray, use: np.ndarray, P: dict) -> tuple[float, float]:
+    """Line and alert level: the alert level that keeps the burden at the target, then the line
+    with the highest capture (the narrower band on a tie)."""
+    best = (None, None, -1.0)
+    for k, share in sh.items():
+        other = share[use & ~w]
+        if not len(other):
+            continue
+        alert = float(np.quantile(other, 1 - float(P["burden_target"])))
+        pos = share[share > alert]
+        alert = float(pos.min()) if len(pos) else alert          # the first level that is actually exceeded
+        if alert <= 0:
+            continue
+        cap = rates(share, w, use, alert)[0]
+        if np.isfinite(cap) and cap > best[2] + 1e-9:
+            best = (k, alert, cap)
+    return best[0], best[1]
+
+
+def define(sm: Sample, grade: str, check: str, theta: float) -> dict:
+    """One candidate's default definition and its figures (NaN where the sample is too thin)."""
+    row = {c: np.nan for c in COLS}
+    row.update(group_grade=grade, check_code=check, side="", with_rule="", note="", parts="")
+    sl = sm.side(check, theta)
+    sd = sm.sd(check)
+    if sl is None or sd is None:
+        row["note"] = "no_limit" if sl is None else "no_sigma"
+        return row
+    side, limit = sl
+    S = sm.shares(check, side, limit, sd)
+    cnt, w, rule = sm.grade_eggs(grade)
+    use = S["n"] >= 30
+    row.update(side=side, limit=limit, sigma=sd, eggs=int(use.sum()), eggs_with=int((use & w).sum()), with_rule=rule,
+               cut_off=S["cut"])
+    P = sm.P
+    if (use & w).sum() < int(P["min_eggs"]) or (use & ~w).sum() < int(P["min_eggs"]):
+        row["note"] = "few_eggs"
+        return row
+    disc = use & ~sm.egg_val if (use & ~sm.egg_val & w).sum() >= int(P["min_eggs"]) else use
+    k, alert = choose(S["shares"], w, disc, P)
+    if k is None:
+        row["note"] = "no_margin"      # nothing sits between any line and the limit
+        return row
+    share = S["shares"][k]
+    sm.kept[(grade, check)] = (share, use)
+    cap, bur, lift = rates(share, w, use, alert)
+    vcap, vbur, _ = rates(share, w, use & sm.egg_val, alert) if disc is not use else (np.nan, np.nan, np.nan)
+    rate = cnt / np.maximum(S["n"], 1)
+    rho = float(pd.Series(rate[use]).corr(pd.Series(share[use]), method="spearman")) if use.sum() > 5 else np.nan
+    row.update(line_k=k, line=limit - k * sd if side == "upper" else limit + k * sd, alert=alert,
+               share_with=float(share[use & w].mean()), share_without=float(share[use & ~w].mean()), rho=rho,
+               capture=cap, burden=bur, lift=lift, val_capture=vcap, val_burden=vbur)
+    return row
+
+
+def _alert_at(x: np.ndarray, w: np.ndarray, use: np.ndarray, P: dict) -> float | None:
+    other = x[use & ~w]
+    if not len(other):
+        return None
+    a = float(np.quantile(other, 1 - float(P["burden_target"])))
+    above = x[use & (x > a)]
+    return float(above.min()) if len(above) else None
+
+
+def mix_index(sm: Sample, grade: str, parts: list[dict]) -> tuple[np.ndarray, np.ndarray]:
+    """Weighted sum of the parts' marginal shares, each on the scale of the unaffected eggs."""
+    _, w, _ = sm.grade_eggs(grade)
+    use = np.ones(sm.n_eggs, bool)
+    x = np.zeros(sm.n_eggs)
+    for p in parts:
+        share, u = sm.kept[(grade, p["check"])]
+        use &= u
+        x += p["weight"] * (share - p["center"]) / p["scale"]
+    return x, use
+
+
+def mix(sm: Sample, grade: str, rows: list[dict]) -> dict | None:
+    """A mixed index for one grade: the single definitions that separate the affected eggs best,
+    weighted by how well each does, added one at a time while the capture keeps rising."""
+    P = sm.P
+    _, w, rule = sm.grade_eggs(grade)
+    cand = []
+    for r in rows:
+        if (grade, r["check_code"]) not in sm.kept:
+            continue
+        share, use = sm.kept[(grade, r["check_code"])]
+        disc = use & ~sm.egg_val
+        o, a = share[disc & ~w], share[disc & w]
+        if len(o) < int(P["min_eggs"]) or len(a) < int(P["min_eggs"]) or o.std() <= 0:
+            continue
+        d = float((a.mean() - o.mean()) / o.std())
+        if d > 0:
+            cand.append({"check": r["check_code"], "type": r["type"], "line_k": r["line_k"], "side": r["side"],
+                         "center": float(o.mean()), "scale": float(o.std()), "d": d})
+    cand.sort(key=lambda c: -c["d"])
+    if len(cand) < 2:
+        return None
+
+    def score(parts):
+        tot = sum(p["d"] for p in parts)
+        for p in parts:
+            p["weight"] = round(p["d"] / tot, 3)
+        x, use = mix_index(sm, grade, parts)
+        disc = use & ~sm.egg_val
+        a = _alert_at(x, w, disc, P)
+        return (rates(x, w, disc, a)[0] if a is not None else -1.0), a, x, use
+
+    parts = [cand[0]]
+    best, alert, x, use = score(parts)
+    single = best
+    for c in cand[1:]:
+        if len(parts) >= MIX_MAX:
+            break
+        cap, a, x2, u2 = score(parts + [c])
+        if cap >= best + MIX_GAIN:
+            parts, best, alert, x, use = parts + [c], cap, a, x2, u2
+        else:
+            score(parts)                       # restore the weights of the kept parts
+    if len(parts) < 2 or alert is None or best < single + MIX_GAIN:
+        return None
+    import json
+
+    row = {c: np.nan for c in COLS}
+    cap, bur, lift = rates(x, w, use, alert)
+    vcap, vbur, _ = rates(x, w, use & sm.egg_val, alert)
+    row.update(group_grade=grade, check_code=" + ".join(p["check"] for p in parts), type="mix", side="", with_rule=rule,
+               note="", position="", alert=alert, eggs=int(use.sum()), eggs_with=int((use & w).sum()),
+               share_with=float(x[use & w].mean()), share_without=float(x[use & ~w].mean()), capture=cap, burden=bur,
+               lift=lift, val_capture=vcap, val_burden=vbur, score=max(r["score"] for r in rows),
+               parts=json.dumps([{k: p[k] for k in ("check", "type", "weight", "line_k", "side", "center", "scale")}
+                                 for p in parts]))
+    return row
+
+
+def run_monitor(job: Job, out_dir: Path | None = None, log=None) -> dict:
+    """Default definitions for every candidate pair -> ``monitor_def``."""
+    from .replay import replay_dir
+
+    t0 = time.time()
+    out_dir = Path(out_dir) if out_dir else job.out_dir / "results"
+    pairs = pick_pairs(job, out_dir)
+    rows = []
+    if len(pairs):
+        sm = Sample(job, ReplayCache(replay_dir(job)))
+        have = set(sm.rc.manifest.get("columns") or [])
+        for r in pairs.itertuples(index=False):
+            if r.check_code not in have:
+                continue
+            d = define(sm, r.group_grade, r.check_code, float(r.theta))
+            d.update(type=r.type, score=float(r.score), position=r.position or "")
+            rows.append(d)
+        for g in dict.fromkeys(r["group_grade"] for r in rows):
+            m = mix(sm, g, [r for r in rows if r["group_grade"] == g])
+            if m:
+                rows.append(m)
+    df = pd.DataFrame(rows, columns=COLS) if rows else pd.DataFrame(columns=COLS)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tmp = out_dir / ".monitor_def.parquet.tmp"
+    df.to_parquet(tmp, index=False)
+    safe_replace(tmp, out_dir / "monitor_def.parquet")
+    info_p = out_dir / "results_info.json"
+    info = read_json(info_p, {}) or {}
+    s = {"seconds": round(time.time() - t0, 2), "pairs": int(len(df)), "defined": int(df["capture"].notna().sum()) if len(df) else 0,
+         "grades": int(df["group_grade"].nunique()) if len(df) else 0}
+    info["monitor"] = s
+    info["tables"] = sorted(set(info.get("tables", [])) | {"monitor_def"})
+    atomic_write_json(info_p, info)
+    FileStateStore(job.state_dir).log("stage_done", stage="S7_monitor", **s)
+    if log:
+        log(s)
+    return s
+
+
+def detail_mix(sm: Sample, grade: str, parts: list[dict]) -> dict:
+    """Per egg the mixed index (the parts' definitions are recomputed from the cache)."""
+    for p in parts:
+        c = sm.checks[p["check"]]
+        limit = c.upper if p["side"] == "upper" else c.lower
+        S = sm.shares(p["check"], p["side"], float(limit), sm.sd(p["check"]))
+        sm.kept[(grade, p["check"])] = (S["shares"][float(p["line_k"])], S["n"] >= 30)
+    x, use = mix_index(sm, grade, parts)
+    cnt, w, rule = sm.grade_eggs(grade)
+    u = np.flatnonzero(use)
+    return {"grade": grade, "check": " + ".join(p["check"] for p in parts), "mix": True, "parts": parts, "with_rule": rule,
+            "burden_target": float(sm.P["burden_target"]),
+            "eggs": {"with": w[u].astype(int).tolist(), "val": sm.egg_val[u].astype(int).tolist(),
+                     "grade_n": cnt[u].astype(int).tolist(), "index": np.round(x[u], 5).tolist()}}
+
+
+def detail(sm: Sample, grade: str, check: str, theta: float) -> dict:
+    """Everything the definition card needs to recompute its figures in the browser: per egg the
+    marginal share for every line, whether the grade occurs, which part of the period it is in;
+    the pooled distribution; one affected egg drawn on the map."""
+    sl, sd = sm.side(check, theta), sm.sd(check)
+    if sl is None or sd is None:
+        return {"grade": grade, "check": check, "note": "no_limit" if sl is None else "no_sigma"}
+    side, limit = sl
+    S = sm.shares(check, side, limit, sd)
+    cnt, w, rule = sm.grade_eggs(grade)
+    use = np.flatnonzero(S["n"] >= 30)
+    v, gi = S["v"], sm.rc.grades.index(grade) if grade in sm.rc.grades else -1
+    ok = np.isfinite(v)
+    lo, hi = np.quantile(v[ok], [0.002, 0.998]) if ok.any() else (0.0, 1.0)
+    far = max(float(k) for k in sm.P["lines"]) * sd
+    lo, hi = (min(lo, limit - far * 1.3), max(hi, limit + sd)) if side == "upper" else (min(lo, limit - sd), max(hi, limit + far * 1.3))
+    edges = np.linspace(lo, hi, 61)
+    out = {"grade": grade, "check": check, "side": side, "limit": limit, "sigma": sd, "lines": [float(k) for k in sm.P["lines"]],
+           "with_rule": rule, "cut_off": S["cut"], "burden_target": float(sm.P["burden_target"]),
+           "eggs": {"with": w[use].astype(int).tolist(), "val": sm.egg_val[use].astype(int).tolist(),
+                    "grade_n": cnt[use].astype(int).tolist(),
+                    "shares": {str(k): np.round(s[use], 5).tolist() for k, s in S["shares"].items()}},
+           "dist": {"edges": np.round(edges, 6).tolist(), "all": np.histogram(v[ok], edges)[0].tolist(),
+                    "grade": np.histogram(v[ok & (sm.rc.label == gi)], edges)[0].tolist()}, "map": None}
+    pos = sm.positions()
+    if pos is not None and len(use):
+        k0 = sorted(S["shares"])[len(S["shares"]) // 2]
+        cand = use[w[use]] if w[use].any() else use
+        e = int(cand[np.argsort(S["shares"][k0][cand])[int(len(cand) * 0.75) if len(cand) > 3 else -1]])   # a clear but typical affected egg
+        el = np.flatnonzero(sm.egg == e)
+        out["map"] = {"x": np.round(pos[0][el], 3).tolist(), "y": np.round(pos[1][el], 3).tolist(),
+                      "v": [None if not np.isfinite(x) else round(float(x), 5) for x in v[el]],
+                      "grade": (sm.rc.label[el] == gi).astype(int).tolist(), "cut": S["out_el"][el].astype(int).tolist()}
+    return out

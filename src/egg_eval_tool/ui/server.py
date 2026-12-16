@@ -29,7 +29,7 @@ from ..config import build_job, load_config_dict, load_job
 from ..export.evidence import export_evidence
 from ..export.results import RESULT_TABLES, ResultSource
 from ..methods.sweetspot import search
-from ..state.store import read_json, FileStateStore
+from ..state.store import FileStateStore, atomic_write_json, read_json
 
 STATIC = Path(__file__).parent / "static"
 mimetypes.add_type("font/woff2", ".woff2")
@@ -143,6 +143,7 @@ class App:
     def __init__(self, config_path: str):
         self.config_path = Path(config_path).resolve()
         self.lock = threading.Lock()
+        self.mon_lock = threading.RLock()   # sample cache and decisions
         self.proc: subprocess.Popen | None = None
         self.restarts: list[float] = []
         self.reload()
@@ -781,6 +782,77 @@ class App:
         return {"source": source, "total_pairs": int(len(meta)), "significant": sig, "columns": list(j.columns),
                 "rows": [[_clean(v) for v in r] for r in j.itertuples(index=False, name=None)]}
 
+    # ------------------------------------------------------------ monitoring definitions
+    DECISIONS = ("candidate", "confirmed", "hold", "excluded")
+
+    def _decisions_path(self) -> Path:
+        return self.job.out_dir / "decisions.json"
+
+    def decisions(self) -> dict:
+        return read_json(self._decisions_path(), {}) or {}
+
+    def save_decision(self, body: dict) -> dict:
+        """Keep (or drop, with an empty status) the user's decision on one grade x item definition."""
+        key, status = str(body.get("key") or ""), str(body.get("status") or "")
+        if "|" not in key or (status and status not in self.DECISIONS):
+            raise ValueError("bad decision")
+        with self.mon_lock:
+            d = self.decisions()
+            if not status:
+                d.pop(key, None)
+            else:
+                keep = {k: body.get(k) for k in ("type", "side", "line_k", "line", "alert", "capture", "burden",
+                                                 "val_capture", "val_burden", "parts") if body.get(k) is not None}
+                d[key] = {**keep, "status": status, "memo": str(body.get("memo") or "")[:500], "updated": time.time()}
+            self.job.out_dir.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(self._decisions_path(), d)
+        return {"ok": True, "decisions": d}
+
+    def monitor(self) -> dict:
+        p = self.job.out_dir / "results" / "monitor_def.parquet"
+        if not p.exists():
+            return {"available": False, "decisions": self.decisions()}
+        df = self.src._read(p)
+        info = (read_json(self.job.out_dir / "results" / "results_info.json", {}) or {}).get("monitor", {})
+        from ..pipeline.replay import replay_dir
+
+        man = read_json(replay_dir(self.job) / "_manifest.json", {}) or {}
+        num = df.select_dtypes("number").columns
+        df = df.assign(**{c: df[c].astype(float).round(5) for c in num})
+        return {"available": True, "rows": df_records(df), "decisions": self.decisions(), "info": info,
+                "trays": len(man.get("units", [])), "burden_target": float(self._mon_cfg()["burden_target"])}
+
+    def _mon_cfg(self) -> dict:
+        from ..pipeline.monitor import mcfg
+
+        return mcfg(self.job)
+
+    def monitor_detail(self, grade: str, check: str) -> dict:
+        import json as _json
+
+        from ..methods.replay import ReplayCache
+        from ..pipeline.monitor import Sample, detail, detail_mix
+        from ..pipeline.replay import replay_dir
+
+        man_p = replay_dir(self.job) / "_manifest.json"
+        if not man_p.exists():
+            raise ValueError("표본 캐시가 없습니다. 실행(또는 다시 집계)을 먼저 하세요")
+        sig = (read_json(man_p, {}).get("signature"), man_p.stat().st_mtime)
+        with self.mon_lock:
+            if getattr(self, "_mon_sig", None) != sig:
+                self._mon = Sample(self.job, ReplayCache(replay_dir(self.job)))
+                self._mon_sig = sig
+            sm = self._mon
+            df = self.src._read(self.job.out_dir / "results" / "monitor_def.parquet")
+            row = df[(df["group_grade"] == grade) & (df["check_code"] == check)]
+            if len(row) and row.iloc[0]["type"] == "mix":
+                return detail_mix(sm, grade, _json.loads(row.iloc[0]["parts"]))
+            meta, _ = self.src.table("meta_assoc")
+            m = meta[(meta["group_grade"] == grade) & (meta["check_code"] == check)]
+            if not len(m):
+                raise ValueError("unknown pair")
+            return detail(sm, grade, check, float(m.iloc[0]["theta_shrunk"]))
+
     def detail(self, grade: str, check: str) -> dict:
         cache, src = self.src.evidence_cache()
         it = cache.item(f"{grade}|{check}") if cache else None
@@ -888,6 +960,10 @@ def make_handler(app: App):
                     return self._json(app.evidence_keys())
                 if u.path == "/api/evidence_items":
                     return self._json(app.evidence_items([k for k in q.get("keys", "").split(",") if k], q.get("cached") == "1"))
+                if u.path == "/api/monitor":
+                    return self._json(app.monitor())
+                if u.path == "/api/monitor_detail":
+                    return self._json(app.monitor_detail(q["grade"], q["check"]))
                 if u.path == "/api/detail":
                     return self._json(app.detail(q["grade"], q["check"]))
                 return self._json({"error": "not found"}, 404)
@@ -925,6 +1001,8 @@ def make_handler(app: App):
                     return self._json(app.criteria_save(body))
                 if u.path == "/api/criteria/clear":
                     return self._json(app.criteria_clear())
+                if u.path == "/api/decision":
+                    return self._json(app.save_decision(body))
                 if u.path == "/api/sweetspot":
                     return self._json(app.sweetspot(body))
                 if u.path == "/api/evidence":
