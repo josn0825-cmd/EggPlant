@@ -46,11 +46,17 @@ def build_evidence_cache(job: Job, meta: pd.DataFrame, cases: pd.DataFrame, out_
     good = job.policy.good_grade()
     by = {c.check_code: c for c in job.checks()}
     sel = meta[meta["score"] > 0].sort_values("score", ascending=False).head(top_n).copy()
+    sel["screened"] = False
+    if "score_raw" in meta.columns:   # pairs set aside by the signal screening: kept so they can be checked by eye
+        out = meta[(meta["score"] <= 0) & (meta["score_raw"] > 0) & (meta["screen"].fillna("") != "")]
+        out = out.sort_values("score_raw", ascending=False).head(max(top_n // 2, 1)).copy()
+        out["screened"] = True
+        sel = pd.concat([sel, out], ignore_index=True)
     sel["key"] = sel["group_grade"] + "|" + sel["check_code"]
     ctype = cases.set_index(["group_grade", "check_code"])["case_type"].to_dict()
     idx = pd.DataFrame({
         "key": sel["key"], "group_grade": sel["group_grade"], "check_code": sel["check_code"],
-        "rank": np.arange(1, len(sel) + 1),
+        "rank": np.arange(1, len(sel) + 1), "screened": sel["screened"].to_numpy(bool),
         "case_type": [ctype.get((g, c)) for g, c in zip(sel["group_grade"], sel["check_code"])],
         "theta_shrunk": sel["theta_shrunk"], "score": sel["score"], "score_C": sel["score_C"], "lfsr": sel["lfsr"],
         "pi_stability": sel["pi_stability"], "n_total": sel["n_total"], "n_eff_total": sel["n_eff_total"],
@@ -143,6 +149,11 @@ class EvidenceCache:
         self._load()
         return list(self.index)
 
+    def ranked_keys(self) -> list[str]:
+        """Keys of the findings in the ranking (pairs set aside by the screening are left out)."""
+        self._load()
+        return [k for k, r in self.index.items() if not r.get("screened")]
+
     def item(self, key: str) -> dict | None:
         self._load()
         m = self.index.get(key)
@@ -175,7 +186,7 @@ def bundle_bytes(cache: "EvidenceCache") -> bytes:
     """
     import json
 
-    keys = sorted(cache.keys(), key=lambda k: cache.index[k]["rank"])
+    keys = sorted(cache.ranked_keys(), key=lambda k: cache.index[k]["rank"])
     meta_fields = ("group_grade", "check_code", "rank", "case_type", "theta_shrunk", "score", "lfsr", "pi_stability",
                    "n_total", "n_eff_total", "lower", "upper", "sigma_good", "k_sigma", "good_grade")
 

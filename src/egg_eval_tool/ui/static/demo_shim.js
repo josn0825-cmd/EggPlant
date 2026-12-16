@@ -178,6 +178,7 @@
       if (path === "/api/overview") return json(D.overview);
       if (path.startsWith("/api/table/")) return table(path.split("/").pop(), q);
       if (path === "/api/evidence_keys") return json(D.evidence_keys);
+      if (path === "/api/signals") return json(D.signals);
       if (path === "/api/target_sets" && method === "GET") return json({ sets: loadSets() });
       if (path === "/api/criteria" && method === "GET") return json(critStatus());
       if (path === "/api/evidence_items") {

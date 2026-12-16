@@ -4,11 +4,10 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const GETC = new Map();
-let CASES_ALL = null;
 const api = {
   async get(p) {
     // result tables and the overview only change when results are rebuilt: reuse them between screens
-    const cacheable = p.startsWith("/api/table/") || p === "/api/overview";
+    const cacheable = p.startsWith("/api/table/") || p === "/api/overview" || p === "/api/signals";
     const gen = (STATUS && STATUS.results && STATUS.results.generated) || 0;
     const hit = cacheable && GETC.get(p);
     if (hit && hit.gen === gen && Date.now() - hit.t < 60000) return hit.v;
@@ -21,8 +20,10 @@ const api = {
     const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j;
   },
 };
-const TITLES = { overview: "대시보드", run: "실행", ranking: "중요 항목", grade: "등급별 분석", cases: "항목 분류", firstfail: "불합격 원인",
-  proposals: "기준 제안", sweetspot: "스윗스팟", evidence: "근거 패키지", storage: "저장소", config: "설정" };
+const TITLES = { overview: "요약", run: "실행", signals: "신호 탐색", proposals: "기준 제안", sweetspot: "스윗스팟", evidence: "근거 패키지", storage: "저장소", config: "설정" };
+/* screens that were merged into the signal explorer: old links keep working */
+const MOVED = { ranking: () => "#signals", grade: (p) => "#signals/grade" + (p ? "/" + encodeURIComponent(p) : ""), firstfail: (p) => "#signals/fail" + (p ? "/" + encodeURIComponent(p) : ""),
+  cases: (p) => "#signals" + (p && p !== "opposite" ? "?c=" + p : "") };
 const STATE = { running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패", idle: "대기" };
 const CASE = { case1: ["판정항목", "c1"], case2: ["타 등급 판정", "c2"], case3: ["신규 후보", "c3"], case1_weak: ["재검토", "cw"], screened: ["가비지 후보", "cg"] };
 /* why a pair was set aside by the signal screening */
@@ -34,25 +35,10 @@ const SCREEN = {
   small: ["효과 작음", "효과 크기가 최소 효과 기준을 넘지 못합니다"],
 };
 const screenTag = (x) => x && SCREEN[x] ? `<span class="tag sg term"${tip(SCREEN[x][1])}>${SCREEN[x][0]}</span>` : "";
-let SCRF = "";   // reason filter on the screened tab
 let STATUS = null, TIMER = null, SRC = "";
 
 
 function gtip(k) { const t = GLOSS[k]; return t ? ` data-tip="<b>${esc(k)}</b><br>${esc(t)}"` : ""; }
-/* filter by classification on every list with a 분류 column; choice kept per screen */
-const CASEF = {};
-const caseOf = (get) => (r) => get(r) || "none";
-function caseSeg(page, rows, get) {
-  const cnt = {}; rows.forEach((r) => { const c = caseOf(get)(r); cnt[c] = (cnt[c] || 0) + 1; });
-  const keys = [...Object.keys(CASE).filter((k) => cnt[k]), ...(cnt.none ? ["none"] : [])], cur = CASEF[page] || "";
-  if (keys.length < 2 && !cur) return "";
-  const b = (k, label, n) => `<button data-c="${k}" class="${k === cur ? "on" : ""}">${label}<b>${n}</b></button>`;
-  return `<div class="seg mini casef" data-cf="${page}">${b("", "전체", rows.length)}${keys.map((k) => b(k, k === "none" ? "미분류" : CASE[k][0], cnt[k])).join("")}</div>`;
-}
-const caseFilt = (page, rows, get) => CASEF[page] ? rows.filter((r) => caseOf(get)(r) === CASEF[page]) : rows;
-function bindCaseSeg(root, page, redraw) {
-  root.querySelectorAll(`[data-cf="${page}"] button`).forEach((x) => x.onclick = (e) => { e.stopPropagation(); CASEF[page] = x.dataset.c; redraw(); });
-}
 function caseTag(c) { const v = CASE[c]; return v ? `<span class="tag term ${v[1]}"${gtip(v[0])}>${v[0]}</span>` : ""; }
 function dirTag(theta) { return theta < 0 ? `<span class="tag term cw"${gtip("낮음 ▼")}>낮음 ▼</span>` : `<span class="tag term c3"${gtip("높음 ▲")}>높음 ▲</span>`; }
 function notify(msg, err = true) {
@@ -189,36 +175,6 @@ function gatePill(gate) {
     return gs.length ? gs.map((g) => `<span class="gpill term"${tip(`판정항목 · 불합격하면 <b>${esc(g)}</b> 등급`)}>${gdot(g)}${esc(g)}</span>`).join("") : "";
   };
 }
-function closeDrawer() { $("#drawer").classList.remove("open"); $("#scrim").classList.remove("on"); }
-async function openDetail(grade, check) {
-  $("#drawer").classList.add("open"); $("#scrim").classList.add("on");
-  $("#drawer-body").innerHTML = `<div class="empty loading"><span class="spin"></span>불러오는 중…</div>`;
-  try {
-    const [d, cs] = await Promise.all([
-      api.get(`/api/detail?grade=${encodeURIComponent(grade)}&check=${encodeURIComponent(check)}`),
-      api.get(`/api/table/case_table?group_grade=${encodeURIComponent(grade)}&check_code=${encodeURIComponent(check)}&limit=1`)]);
-    const m = d.meta || {};
-    const c = cs.rows[0];
-    const st = [["효과 δ", m.theta_shrunk], ["score A", m.score], ["lfsr", m.lfsr], ["안정성 π", m.pi_stability],
-      ["n", m.n_total], ["n_eff", m.n_eff_total], ["τ²", m.tau2], ["마지널 σ", m.margin_sigma], ["꼬리 거리 σ", m.margin_tail_sigma]];
-    // signal screening: shown when the result carries it
-    const sc = m.screen_basis ? [["몸통 효과", m.core_theta], ["꼬리 기여율", m.tail_share], ["중간값 비율", m.valley_ratio],
-      ["평활 유지율", m.retention], ["Moran's I", m.moran], ["전이 띠", m.halo]].filter(([, v]) => v != null) : [];
-    const why = m.screen && SCREEN[m.screen] ? `<div class="scrbar"><b>가비지 후보 · ${SCREEN[m.screen][0]}</b> ${SCREEN[m.screen][1]}
-        ${m.known_here ? " · 이 등급의 판정항목이라 순위에서는 빼지 않았습니다" : m.score_raw > 0 ? ` · 걸러지기 전 score A ${fmt(m.score_raw, 3)}` : ""}
-        <span class="dim">${m.screen_basis === "raw" ? `tray ${m.screen_trays || 0}개의 정밀 통계 기준` : "저장된 구간 개수 기준 (근사)"}</span></div>` : "";
-    $("#drawer-body").innerHTML = `<h2>${esc(grade)} <em>×</em> ${esc(check)}</h2>
-      <div class="bar">${caseTag(c && c.case_type)} ${m.theta_shrunk != null ? dirTag(m.theta_shrunk) : ""} ${screenTag(m.screen)}</div>
-      ${why}
-      <div class="stats compact">${st.map(([k, v]) => `<div class="stat"><div class="k">${term(k)}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div>
-      ${sc.length ? `<div class="stats compact scr">${sc.map(([k, v]) => `<div class="stat"><div class="k">${term(k)}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div>` : ""}
-      <div class="card" style="margin-bottom:14px"><h3>분포</h3><div id="d-hist"></div></div>
-      <div class="card"><h3>${term("기간별 효과")}</h3><div id="d-trend"></div></div>`;
-    histCompare($("#d-hist"), d.dist);
-    trendChart($("#d-trend"), d.trend);
-  } catch (e) { $("#drawer-body").innerHTML = `<div class="empty bad">${esc(e.message)}</div>`; }
-}
-
 /* run view: current criteria tables per evaluation environment.
    The card shows only the state and two inputs; pasting happens in a spreadsheet-like popup. */
 const CRIT = { grid: [[], []], msg: null };
@@ -454,7 +410,7 @@ function screenLine(R) {
   const why = Object.keys(SCREEN).filter((k) => S.by_reason[k]).map((k) => `${SCREEN[k][0]} ${S.by_reason[k]}`).join(" · ");
   const cov = S.units ? `정밀 통계 tray ${S.trays_with_stats}/${S.units}` : "";
   const t = `유의 ${S.scored_before}쌍 중 ${S.screened}쌍을 가비지 후보로 분류${why ? "<br>" + why : ""}<br>${cov}${S.trays_with_stats < S.units ? " · 나머지는 저장된 구간 개수로 근사" : ""}${S.map_pairs ? `<br>맵 지표가 있는 쌍 ${S.map_pairs}` : "<br>맵 좌표 없음: 맵 연속성 판정은 하지 않음"}`;
-  return ` · <a class="lnk term" href="#cases/screened"${tip(t)}>가비지 후보 ${S.screened}쌍 제외</a>`;
+  return ` · <a class="lnk term" href="#signals?c=screened"${tip(t)}>가비지 후보 ${S.screened}쌍 제외</a>`;
 }
 function postLine(s, st) {
   const R = st.results, P = s.post || {};
@@ -527,73 +483,8 @@ function workersCard(s, st) {
 
 /* ------------------------------------------------------------ views */
 const V = {
-  async overview() {
-    const [o, imp, meta, cases] = await Promise.all([api.get("/api/overview"), api.get("/api/table/importance?limit=400&sort=importance_volume"),
-      api.get("/api/table/meta_assoc?limit=100000&min_score=0.0000001&cols=group_grade,check_code,score,theta_shrunk"),
-      api.get("/api/table/case_table?limit=100000&cols=group_grade,check_code,case_type,score,two_sided_dir")]);
-    setSource(o.source);
-    const s = (STATUS || {}).status || {};
-    const cmap = new Map(cases.rows.map((r) => [r.group_grade + "|" + r.check_code, r.case_type]));
-    const case3 = cases.rows.filter((r) => r.case_type === "case3").sort((a, b) => b.score - a.score);
-    const perGrade = o.per_grade.filter((g) => g.n_first_fail).sort((a, b) => b.n_first_fail - a.n_first_fail);
-    const nsig = meta.rows.length;
-    const kpi = (k, v, sub, color, m, href) => `<a class="card kpi s3 link" href="${href}"><div class="glow" style="background:${color}"></div><div class="k"><i style="background:${color}"></i>${k}<span class="go">›</span></div><div class="v">${v}${sub ? `<small>${sub}</small>` : ""}</div>${m != null ? `<div class="m"><div style="width:${(m * 100).toFixed(1)}%"></div></div>` : ""}</a>`;
-    view(`<div class="grid">
-        ${kpi("처리 tray", s.units_done ?? 0, "/ " + (s.units_total ?? "–"), "var(--accent)", s.units_total ? s.units_done / s.units_total : 0, "#run")}
-        ${kpi("분석 등급", o.grades.length, "", "var(--s3)", null, "#grade")}
-        ${kpi(term("유의 신호"), nsig, "쌍", "var(--s4)", null, "#ranking")}
-        ${kpi(term("신규 후보"), case3.length, "항목", "var(--lo)", null, "#cases/case3")}
-      </div>
-      <div class="grid">
-        <div class="card s8"><h3>신호 맵<small id="mapn"></small><span class="sp"></span><span class="legend" style="margin:0"><span><i style="background:${C.tealRamp[5]}"></i>등급군 높음</span><span><i style="background:${C.coralRamp[5]}"></i>등급군 낮음</span></span></h3><div id="map"></div><div class="maphint dim">물량이 큰 등급 순. 항목은 등급마다 점수 상위를 고루 뽑아 가장 강한 등급별로 묶음. 칸에 마우스를 올리면 점수, 누르면 상세</div></div>
-        <div class="card s4"><h3>등급별 불합격<span class="sp"></span><small>${perGrade.reduce((a, r) => a + r.n_first_fail, 0).toLocaleString()}</small></h3><div id="grades"></div></div>
-      </div>
-      <div class="grid">
-        <div class="card s6"><h3>중요 항목 Top 10<span class="sp"></span><a class="lnk" href="#ranking">전체 보기 ›</a></h3><div id="topf" class="topf"></div><div id="top"></div></div>
-        <div class="card s6"><h3>신규 기준 후보<span class="sp"></span><a class="lnk" href="#cases/case3">전체 보기 ›</a></h3><div id="new"></div></div>
-      </div>`);
-    // signal map: the 12 largest grades × 60 representative checks.
-    // Checks are picked round-robin by score within each shown grade so every grade gets its
-    // strongest items, then grouped by the grade where each is strongest (reads as blocks).
-    const MAP_G = 12, MAP_C = 60;
-    const mapCells = meta.rows.filter((r) => r.score > 0).map((r) => ({ g: r.group_grade, c: r.check_code, score: r.score, dir: r.theta_shrunk, case: (CASE[cmap.get(r.group_grade + "|" + r.check_code)] || [""])[0] }));
-    const gAll = perGrade.map((g) => g.group_grade).filter((g) => mapCells.some((c) => c.g === g));
-    const mapGrades = gAll.slice(0, MAP_G);
-    const byG = new Map(mapGrades.map((g) => [g, mapCells.filter((c) => c.g === g).sort((x, y) => y.score - x.score)]));
-    const pick = new Set();
-    for (let k = 0; pick.size < MAP_C && mapGrades.some((g) => byG.get(g).length > k); k++)
-      for (const g of mapGrades) { const c = byG.get(g)[k]; if (c && pick.size < MAP_C) pick.add(c.c); }
-    const inMap = mapCells.filter((c) => pick.has(c.c) && byG.has(c.g)), best = new Map();
-    inMap.forEach((c) => { const b0 = best.get(c.c); if (!b0 || c.score > b0.score) best.set(c.c, c); });
-    const mapChecks = [...pick].sort((x, y) => mapGrades.indexOf(best.get(x).g) - mapGrades.indexOf(best.get(y).g) || best.get(y).score - best.get(x).score);
-    signalMap($("#map"), inMap, mapGrades, mapChecks, openDetail);
-    const nChecks = new Set(mapCells.map((c) => c.c)).size;
-    $("#mapn").textContent = `등급 ${mapGrades.length} × 대표 항목 ${mapChecks.length} (전체 ${gAll.length} × ${nChecks})`;
-    const gmax = Math.max(...perGrade.map((r) => r.n_first_fail), 1);
-    const gRows = perGrade.slice(0, 11);
-    $("#grades").innerHTML = list(gRows, [{ w: "70px", html: (r) => `<span class="nm">${gname(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="dim">${term("유의 항목")} ${r.n_sig}</span>` },
-      { w: "70px", r: 1, cls: "num", html: (r) => r.n_first_fail.toLocaleString() }], { head: false, fill: (r) => r.n_first_fail / gmax, color: () => "var(--s3-bg)" });
-    bindList($("#grades"), gRows, (r) => { location.hash = "#grade/" + r.group_grade; });
-    const impAll = imp.rows.filter((r) => r.importance_volume > 0).map((r, i) => ({ ...r, _rank: i + 1 }));
-    const gp = gatePill(o.gate_grade || {});
-    const drawTop = () => {
-    const top = caseFilt("overview", impAll, (r) => r.case_type).slice(0, 10), tmax = Math.max(...top.map((r) => r.importance_volume), 1e-9);
-    const oneCase = new Set(top.map((r) => r.case_type)).size <= 1 && !CASEF.overview;
-    $("#topf").innerHTML = caseSeg("overview", impAll, (r) => r.case_type);
-    bindCaseSeg($("#topf"), "overview", drawTop);
-    $("#top").innerHTML = list(top, [{ w: "28px", h: "#", html: (r) => `<span class="dim mono">${r._rank}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>${gp(r.check_code)}` },
-      { w: "78px", h: "최강 등급", html: (r) => `<span class="dim mono">${gname(r.best_grade)}</span>` }, ...(oneCase ? [] : [{ w: "90px", h: "분류", html: (r) => caseTag(r.case_type) }]),
-      { w: "70px", h: term("점수", "물량 기준"), r: 1, cls: "num", html: (r) => fmt(r.importance_volume, 3) }],
-    { fill: (r) => r.importance_volume / tmax });
-    bindList($("#top"), top, (r) => openDetail(r.best_grade, r.check_code));
-    };
-    drawTop();
-    const nw = case3.slice(0, 10), nmax = Math.max(...nw.map((r) => r.score), 1e-9);
-    $("#new").innerHTML = list(nw, [{ w: "70px", h: "등급", html: (r) => `<span class="nm">${gname(r.group_grade)}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
-      { w: "70px", h: "방향", html: (r) => dirTag(r.two_sided_dir === "low" ? -1 : 1) }, { w: "64px", h: term("score A"), r: 1, cls: "num", html: (r) => fmt(r.score, 3) }],
-    { fill: (r) => r.score / nmax, color: (r) => r.two_sided_dir === "low" ? "var(--lo-bg)" : "var(--hi-bg)" });
-    bindList($("#new"), nw, (r) => openDetail(r.group_grade, r.check_code));
-  },
+  overview: () => viewOverview(),
+  signals: () => viewSignals(),
 
   async run() {
     setSource("");
@@ -678,104 +569,6 @@ const V = {
     };
     await draw();
     TIMER = setInterval(() => draw().catch(() => {}), 2000);
-  },
-
-  async ranking(param) {
-    const mode = param === "critical" ? "critical" : "volume", key = "importance_" + mode;
-    const [t, ov] = await Promise.all([api.get(`/api/table/importance?limit=400&sort=${key}`), api.get("/api/overview")]);
-    setSource(t.source);
-    const gp = gatePill(ov.gate_grade || {});
-    const all = t.rows.filter((r) => r[key] > 0).map((r, i) => ({ ...r, _rank: i + 1 }));
-    const rows = caseFilt("ranking", all, (r) => r.case_type), max = Math.max(...rows.map((r) => r[key]), 1e-9);
-    view(`<div class="bar"><div class="seg"><button data-m="volume" class="${mode === "volume" ? "on" : ""}">${term("물량 기준")}</button><button data-m="critical" class="${mode === "critical" ? "on" : ""}">${term("강한 신호")}</button></div>
-        ${caseSeg("ranking", all, (r) => r.case_type)}</div>
-      <div class="card">${list(rows, [{ w: "36px", h: "#", html: (r) => `<span class="dim mono">${r._rank}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>${gp(r.check_code)}` },
-        { w: "90px", h: "최강 등급", html: (r) => `<span class="mono dim">${gname(r.best_grade)}</span>` }, { w: "110px", h: "분류", html: (r) => caseTag(r.case_type) },
-        { w: "90px", h: mode === "volume" ? "강한 신호" : "물량", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r[mode === "volume" ? "importance_critical" : "importance_volume"], 3)}</span>` },
-        { w: "90px", h: mode === "volume" ? "물량" : "강한 신호", r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
-    $$("[data-m]").forEach((b) => b.onclick = () => { location.hash = "#ranking/" + b.dataset.m; });
-    bindCaseSeg($("#view"), "ranking", () => V.ranking(param));
-    bindList($("#view"), rows, (r) => openDetail(r.best_grade, r.check_code));
-  },
-
-  async grade(param) {
-    const o = await api.get("/api/overview");
-    const g = param || o.per_grade.slice().sort((a, b) => (b.n_first_fail || 0) - (a.n_first_fail || 0))[0].group_grade;
-    const mode = new URLSearchParams(location.hash.split("?")[1] || "").get("m") || "A", key = mode === "A" ? "score" : "score_C";
-    const [t, cs] = await Promise.all([api.get(`/api/table/meta_assoc?group_grade=${encodeURIComponent(g)}&limit=500&sort=${key}`),
-      api.get(`/api/table/case_table?group_grade=${encodeURIComponent(g)}&limit=500`)]);
-    setSource(t.source);
-    const cmap = Object.fromEntries(cs.rows.map((r) => [r.check_code, r.case_type]));
-    const allRows = t.rows.filter((r) => r[key] > 0), rows = caseFilt("grade", allRows, (r) => cmap[r.check_code]);
-    const max = Math.max(...rows.map((r) => r[key]), 1e-9);
-    const grades = o.per_grade.slice().sort((a, b) => (b.n_first_fail || 0) - (a.n_first_fail || 0));
-    const thMax = Math.max(...rows.map((r) => Math.abs(r.theta_shrunk || 0)), 1e-9);
-    const div = (th) => { const w = Math.min(Math.abs(th) / thMax, 1) * 100; return `<span class="div2"><span class="neg">${th < 0 ? `<b style="width:${w}%"></b>` : ""}</span><i></i><span class="pos">${th >= 0 ? `<b style="width:${w}%"></b>` : ""}</span><em class="${th < 0 ? "bad-t" : "ok-t"}">${fmt(th, 2)}</em></span>`; };
-    const gItems = grades.map((x) => ({ g: x.group_grade, n: x.n_sig, ff: x.n_first_fail || 0 }));
-    view(`${gradePicker(gItems, g, null, { label: (x) => `유의 항목 ${x.n} · 불합격 ${x.ff.toLocaleString()}` })}
-      <div class="bar"><div class="seg"><button data-m="A" class="${mode === "A" ? "on" : ""}">${term("설명력 A")}</button><button data-m="C" class="${mode === "C" ? "on" : ""}">${term("마지널 위험 C")}</button></div>
-        ${caseSeg("grade", allRows, (r) => cmap[r.check_code])}</div>
-      <div class="card">${list(rows, [{ w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
-        { w: "260px", h: `<span class="div2h"><span>낮음 ▼</span>${term("효과 δ")}<span>높음 ▲</span></span>`, html: (r) => div(r.theta_shrunk) },
-        { w: "100px", h: "분류", html: (r) => caseTag(cmap[r.check_code]) }, { w: "56px", h: term("π"), r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.pi_stability, 2)}</span>` },
-        { w: "80px", h: term(mode === "A" ? "score A" : "score C"), r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
-    bindGradePicker($("#view"), gItems, (x) => `#grade/${x}?m=${mode}`);
-    $$("[data-m]").forEach((b) => b.onclick = () => { location.hash = `#grade/${g}?m=${b.dataset.m}`; });
-    bindCaseSeg($("#view"), "grade", () => V.grade(param));
-    bindList($("#view"), rows, (r) => openDetail(g, r.check_code));
-  },
-
-  async cases(param) {
-    const tab = param || "case3";
-    const [t, ov] = await Promise.all([api.get(`/api/table/case_table?limit=100000&cols=group_grade,check_code,case_type,two_sided_dir,opposite_across_grades,score,score_C,screen,score_raw`), api.get("/api/overview")]);
-    setSource(t.source);
-    const gate = ov.gate_grade || {};
-    const cnt = {}; t.rows.forEach((r) => { cnt[r.case_type] = (cnt[r.case_type] || 0) + 1; });
-    const scr = tab === "screened", sv = (r) => (scr ? r.score_raw : r.score) || 0;
-    const opp = t.rows.filter((r) => r.opposite_across_grades && r.case_type !== "case1_weak" && r.case_type !== "screened");
-    const tabRows = (tab === "opposite" ? opp : t.rows.filter((r) => r.case_type === tab)).sort((a, b) => sv(b) - sv(a));
-    const rc = {}; if (scr) tabRows.forEach((r) => { rc[r.screen] = (rc[r.screen] || 0) + 1; });
-    if (scr && SCRF && !rc[SCRF]) SCRF = "";
-    const all = tab === "opposite" ? caseFilt("opposite", tabRows, (r) => r.case_type) : scr && SCRF ? tabRows.filter((r) => r.screen === SCRF) : tabRows;
-    const SHOW = 300, more = CASES_ALL === tab ? 0 : Math.max(all.length - SHOW, 0), rows = more ? all.slice(0, SHOW) : all;
-    const max = Math.max(...rows.map(sv), 1e-9);
-    const tabs = [["case3", "신규 후보"], ["case2", "타 등급 판정"], ["case1", "판정항목"], ["case1_weak", "재검토"], ["opposite", "등급 간 반대"],
-      ...(cnt.screened ? [["screened", "가비지 후보"]] : [])];
-    const rseg = scr ? `<div class="seg mini casef"><button data-r="" class="${SCRF ? "" : "on"}">전체<b>${tabRows.length}</b></button>${Object.keys(SCREEN).filter((k) => rc[k]).map((k) =>
-      `<button data-r="${k}" class="${SCRF === k ? "on" : ""}">${SCREEN[k][0]}<b>${rc[k]}</b></button>`).join("")}</div>` : "";
-    view(`<div class="bar"><div class="seg">${tabs.map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${term(n)}<b>${k === "opposite" ? opp.length : cnt[k] || 0}</b></button>`).join("")}</div>
-        ${tab === "opposite" ? caseSeg("opposite", tabRows, (r) => r.case_type) : ""}${rseg}</div>
-      ${scr ? `<div class="scrnote dim">유의하게 나왔지만 찾으려는 신호가 아니라고 판정해 순위에서 뺀 항목입니다. 눌러서 근거를 확인할 수 있고, 판정 기준은 설정에서 바꿉니다.</div>` : ""}
-      <div class="card">${list(rows, [{ w: "80px", h: "등급", html: (r) => `<span class="nm">${gname(r.group_grade)}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
-        ...(tab === "opposite" ? [{ w: "100px", h: "분류", html: (r) => caseTag(r.case_type) }] : []),
-        ...(scr ? [{ w: "110px", h: term("걸러진 이유", "가비지 후보"), html: (r) => screenTag(r.screen) }] : []),
-        ...(tab === "case2" ? [{ w: "90px", h: `<span class="term"${gtip("판정 등급")}>판정 등급</span>`, html: (r) => `<span class="mono">${esc(gate[r.check_code] || "–")}</span>` }] : []),
-        { w: "80px", h: "방향", html: (r) => dirTag(r.two_sided_dir === "low" ? -1 : 1) },
-        ...(scr ? [{ w: "110px", h: `<span class="term"${tip("걸러지기 전의 score A")}>이전 score A</span>`, r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.score_raw, 3)}</span>` }]
-          : [{ w: "80px", h: term("score A"), r: 1, cls: "num", html: (r) => fmt(r.score, 3) }, { w: "80px", h: term("score C"), r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.score_C, 2)}</span>` }])],
-      { fill: (r) => sv(r) / max, color: (r) => scr ? "var(--line)" : r.two_sided_dir === "low" ? "var(--lo-bg)" : "var(--hi-bg)" })}
-      ${more ? `<div class="morebar"><span class="dim">점수 상위 ${SHOW}개 표시 · ${more.toLocaleString()}개 더 있음</span><button class="btn sm" id="caseall">모두 보기</button></div>` : ""}</div>`);
-    $$("[data-t]").forEach((b) => b.onclick = () => { CASES_ALL = null; location.hash = "#cases/" + b.dataset.t; });
-    const ca = $("#caseall"); if (ca) ca.onclick = () => { CASES_ALL = tab; V.cases(tab); };
-    bindCaseSeg($("#view"), "opposite", () => V.cases(tab));
-    $$("[data-r]").forEach((b) => b.onclick = () => { SCRF = b.dataset.r; V.cases(tab); });
-    bindList($("#view"), rows, (r) => openDetail(r.group_grade, r.check_code));
-  },
-
-  async firstfail(param) {
-    const t = await api.get(`/api/table/first_fail_share?limit=100000`);
-    setSource(t.source);
-    const tot = {}; t.rows.forEach((r) => { tot[r.group_grade] = (tot[r.group_grade] || 0) + r.n_first_fail; });
-    const grades = Object.keys(tot).sort((a, b) => tot[b] - tot[a]);
-    const g = param || grades[0];
-    const rows = t.rows.filter((r) => r.group_grade === g).sort((a, b) => b.share - a.share);
-    const gItems = grades.map((x) => ({ g: x, n: tot[x] }));
-    view(`${gradePicker(gItems, g, null, { count: (x) => x.n.toLocaleString(), label: (x) => `불합격 ${x.n.toLocaleString()}` })}
-      <div class="card"><h3>${gname(g)}<span class="sp"></span><small>판정항목 ${rows.length} · 불합격 ${tot[g].toLocaleString()}</small></h3>
-      ${list(rows, [{ w: "minmax(120px,1fr)", h: "판정항목", html: (r) => `<span class="nm">${esc(r.gate_check_code)}</span>` }, { w: "90px", h: "건수", r: 1, cls: "num", html: (r) => `<span class="dim">${r.n_first_fail.toLocaleString()}</span>` },
-        { w: "80px", h: term("기여율"), r: 1, cls: "num", html: (r) => pct(r.share) },
-        { w: "96px", h: term("주별 추세"), r: 1, html: (r) => trendTag(r) }], { fill: (r) => r.share, color: () => "var(--s3-bg)" })}</div>`);
-    bindGradePicker($("#view"), gItems, (x) => "#firstfail/" + x);
   },
 
   async proposals(param) {
@@ -1065,7 +858,7 @@ const V = {
           ${fld("work.max_workers", "최대 워커", "number", "CPU 수 이하", 'min="1" max="64"')}${fld("work.memory_budget_gb", "메모리 한도 (GB)", "number", "", 'min="1" step="0.5"')}
           ${fld("work.supervisor.db_max_concurrent", "DB 동시 조회 상한", "number", "0 = 제한 없음", 'min="0"')}
         </div>
-        <div class="tgth"><b>${term("가비지 판정 기준", "가비지 후보")}</b><a class="lnk" href="#cases/screened">걸러진 항목 보기 ›</a></div>
+        <div class="tgth"><b>${term("가비지 판정 기준", "가비지 후보")}</b><a class="lnk" href="#signals?c=screened">걸러진 항목 보기 ›</a></div>
         <div class="fgrid">
           ${fld("analysis.screen.min_effect", "최소 효과", "number", "이보다 작은 효과는 제외", 'min="0" max="1" step="0.01"')}
           ${fld("analysis.screen.tail_share_max", "꼬리 기여율 상한", "number", "넘으면 극단값 주도", 'min="0" max="1" step="0.05"')}
@@ -1127,9 +920,12 @@ async function route() {
   if (TIMER) { clearInterval(TIMER); TIMER = null; }
   closeDrawer();
   const [name, param] = (location.hash || "#overview").slice(1).split("?")[0].split("/");
+  if (MOVED[name]) { location.replace(MOVED[name](param ? decodeURIComponent(param) : "")); return; }
   const key = V[name] ? name : "overview";
-  $$("#nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + key));
+  const navKey = key === "storage" ? "evidence" : key;   // one menu entry for sharing and storage
+  $$("#nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + navKey));
   $("#title").textContent = TITLES[key];
+  $("#subnav").innerHTML = navKey === "evidence" ? `<div class="seg mini"><a class="${key === "evidence" ? "on" : ""}" href="#evidence">근거 패키지</a><a class="${key === "storage" ? "on" : ""}" href="#storage">저장소</a></div>` : "";
   view(`<div class="empty loading"><span class="spin"></span>불러오는 중…</div>`);
   try { await V[key](param ? decodeURIComponent(param) : undefined); } catch (e) { view(`<div class="card"><div class="bad-t">${esc(e.message)}</div></div>`); }
 }
