@@ -93,3 +93,29 @@ def test_initial_target_fits_memory(monkeypatch):
     s = _sup(monkeypatch, 0.0)
     monkeypatch.setattr(sysmem, "system", lambda: (32.0, 5.5))
     assert s._initial_target() == min(4, s.n_max)
+
+
+def test_regrow_in_steps_and_memory_stops_are_not_crashes(monkeypatch):
+    s = _sup(monkeypatch, 0.50)
+    s.n_max, s.target = 8, 2
+    for i in range(10):
+        s.queue.append({"unit_id": f"u{i}"})
+    # 80 % used: between resume (75 %) and pause (85 %) -> hold, and say why
+    monkeypatch.setattr(sysmem, "system", lambda: (32.0, 32.0 * 0.20))
+    s._govern(); assert s.target == 2 and "75%" in s.grow_wait
+    # plenty of room: grows by more than one at a time, capped at half again (at least 2)
+    monkeypatch.setattr(sysmem, "system", lambda: (32.0, 20.0))
+    s._calm_since = s.last_change = time.time() - 1
+    s._govern(); assert s.target == 4
+    s._calm_since = s.last_change = time.time() - 1
+    s._govern(); assert s.target == 6
+    # a worker the governor stopped for memory is not a crash: no back-off growth, no grow hold
+    slot = s.slots[0]
+    slot.proc = type("P", (), {"poll": lambda self: -9, "returncode": -9, "join": lambda self, t=None: None,
+                               "is_alive": lambda self: False, "exitcode": -9})()
+    slot.state, slot.unit, slot.kill_reason = "busy", {"unit_id": "u0"}, "memory"
+    slot.conn = None
+    s._reap()
+    assert slot.state == "empty" and slot.last_exit == "memory"
+    assert not s.crashes and slot.crash_streak == 0 and slot.restarts == 0
+    assert list(s.queue)[0]["unit_id"] == "u0"   # its tray goes back to the front

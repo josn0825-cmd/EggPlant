@@ -228,7 +228,7 @@ S2는 감독(supervisor) 프로세스가 워커를 하나씩 직접 띄워 관�
 | 기능 | 동작 | 주요 설정 (기본값) |
 |---|---|---|
 | 시작 워커 수 | (여유 메모리 − 예비분) ÷ tray당 예상 메모리, 상한 이내 | `reserve_gb` 1.5 |
-| 메모리 조절 | 사용률 85% 신규 투입 보류 · 90% 목표 −1 · 95% 메모리를 가장 많이 쓰는 작업 정지 후 재대기 · 75% 이하로 60초 유지 시 목표 +1 | `mem_pause` `mem_shrink` `mem_kill` `mem_resume` `grow_after_s` |
+| 메모리 조절 | 사용률 85% 신규 투입 보류 · 90% 목표 −1 · 95% 메모리를 가장 많이 쓰는 작업 정지 후 재대기 · 75% 이하로 30초 유지 시 여유 메모리가 허용하는 만큼 증설(한 번에 현재의 절반까지) · 메모리로 멈춘 워커는 비정상 종료로 세지 않음 · 증설을 기다리는 이유는 워커 카드에 표시 | `mem_pause` `mem_shrink` `mem_kill` `mem_resume` `grow_after_s` |
 | 투입 조건 | 여유 메모리 − 예비분 ≥ tray당 예상 메모리(관측값 상위 10%) | — |
 | 비정상 종료 복구 | 해당 tray만 재대기, 워커는 2→4→…→60초 간격으로 재시작, tray당 3회 실패 시 실패 처리, 5분에 5회 이상 종료 시 목표 −1 | `max_attempts` `backoff_base_s` `backoff_max_s` `crash_window_s` `crash_limit` |
 | 멈춤 감지 | 응답 없음 120초 또는 tray 처리 시간이 max(30분, 중앙값×4) 초과 시 강제 종료 후 재대기 | `hb_timeout_s` `unit_timeout_min_s` `unit_timeout_factor` |

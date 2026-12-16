@@ -12,7 +12,9 @@ What the supervisor does (every option lives in ``work.supervisor``):
   ``mem_pause``  -> no new units are started,
   ``mem_shrink`` -> target - 1 (the next worker that becomes idle is retired),
   ``mem_kill``   -> the busiest worker by memory is terminated and its unit re-queued,
-  ``mem_resume`` -> after ``grow_after_s`` seconds at or below it, target + 1.
+  ``mem_resume`` -> after ``grow_after_s`` seconds at or below it, the target grows by as many
+  workers as the free memory holds (at most half again at a time). Workers the governor stops
+  are not counted as crashes.
   A unit only starts when available memory minus ``reserve_gb`` covers the
   estimated per-unit peak (learned from observed worker memory).
 * crash fallback: a dead worker's unit is re-queued (``max_attempts`` per unit, then the
@@ -42,7 +44,7 @@ from . import sysmem
 
 SUP_DEFAULTS = {
     "mem_pause": 0.85, "mem_shrink": 0.90, "mem_kill": 0.95, "mem_resume": 0.75,
-    "grow_after_s": 60, "shrink_cooldown_s": 15, "reserve_gb": 1.5,
+    "grow_after_s": 30, "shrink_cooldown_s": 15, "reserve_gb": 1.5,
     "max_units_per_worker": 20, "max_attempts": 3,
     "backoff_base_s": 2, "backoff_max_s": 60, "crash_window_s": 300, "crash_limit": 5,
     "hb_interval_s": 5, "hb_timeout_s": 120,
@@ -50,6 +52,11 @@ SUP_DEFAULTS = {
     "db_max_concurrent": 0, "low_priority": True, "order": "largest_first",
     "status_interval_s": 1.0, "governor_interval_s": 2.0,
 }
+
+
+def admission_idle(sup) -> bool:
+    """True when a worker sits idle below the target (so the wait is about memory, not work)."""
+    return any(x.state == "idle" for x in sup.slots) and len(sup._busy()) < sup.target
 
 
 def sup_options(cfg: dict) -> dict:
@@ -165,6 +172,7 @@ class Supervisor:
         self._t_status = self._t_gov = 0.0
         self._last_shrink = 0.0
         self._calm_since = None
+        self.grow_wait = None
 
     # ---------------------------------------------------------------- helpers
     def _est(self) -> float:
@@ -288,15 +296,23 @@ class Supervisor:
                 s.state = "empty"
                 s.last_exit = s.last_exit or "retired"
                 continue
-            # abnormal exit
-            s.restarts += 1
-            s.crash_streak += 1
-            s.last_exit = reason or f"exit {code}"
-            delay = min(float(self.opts["backoff_max_s"]), float(self.opts["backoff_base_s"]) * 2 ** (s.crash_streak - 1))
-            s.state, s.backoff_until = "backoff", now + delay
-            self.crashes.append(now)
-            self.event("worker_exit", f"W{s.idx} 종료 ({s.last_exit}) · {delay:.0f}초 후 재시작",
-                       slot=s.idx, unit=unit and unit["unit_id"], exitcode=code)
+            if reason == "memory":
+                # stopped on purpose by the memory governor: not a crash, so no growing back-off,
+                # no 'frequent exits' shrink and no hold on growing back
+                s.last_exit = "memory"
+                s.state = "empty"   # the target was lowered with it; it is spawned again when memory allows
+                self.event("worker_exit", f"W{s.idx} 메모리 정지 · 여유가 생기면 다시 투입", slot=s.idx,
+                           unit=unit and unit["unit_id"], exitcode=code)
+            else:
+                # abnormal exit
+                s.restarts += 1
+                s.crash_streak += 1
+                s.last_exit = reason or f"exit {code}"
+                delay = min(float(self.opts["backoff_max_s"]), float(self.opts["backoff_base_s"]) * 2 ** (s.crash_streak - 1))
+                s.state, s.backoff_until = "backoff", now + delay
+                self.crashes.append(now)
+                self.event("worker_exit", f"W{s.idx} 종료 ({s.last_exit}) · {delay:.0f}초 후 재시작",
+                           slot=s.idx, unit=unit and unit["unit_id"], exitcode=code)
             if unit is not None:
                 uid = unit["unit_id"]
                 if reason == "memory":
@@ -366,16 +382,33 @@ class Supervisor:
             self.admission = "mem_pause"
         else:
             self.admission = "ok"
+        self.grow_wait = None
+        want_more = self.target < self.n_max and len(self.queue) > 0
+        fit = int(max(avail - float(o["reserve_gb"]), 0) // max(self._est(), 1e-6))
         if used <= o["mem_resume"]:
             self._calm_since = self._calm_since or now
             recent_crash = self.crashes and now - self.crashes[-1] < o["grow_after_s"]
-            if (self.target < self.n_max and now - self._calm_since >= o["grow_after_s"]
-                    and now - self.last_change >= o["grow_after_s"] and not recent_crash and self.queue):
-                self.target += 1
+            wait = max(o["grow_after_s"] - (now - self._calm_since), o["grow_after_s"] - (now - self.last_change), 0)
+            if want_more and recent_crash:
+                self.grow_wait = f"최근 워커 비정상 종료 · {o['grow_after_s'] - (now - self.crashes[-1]):.0f}초 뒤 증설 검토"
+            elif want_more and wait > 0:
+                self.grow_wait = f"메모리 안정 확인 중 · {wait:.0f}초 뒤 증설"
+            elif want_more and fit < 1:
+                self.grow_wait = (f"여유 {avail:.1f} GB < tray당 예상 {self._est():.1f} GB + 예약 {float(o['reserve_gb']):.1f} GB")
+            elif want_more:
+                # as many as the free memory holds, at most half again of the current target
+                step = max(1, min(fit, self.n_max - self.target, max(2, -(-self.target // 2)), len(self.queue)))
+                self.target += step
                 self.last_change = now
-                self.event("mem_grow", f"메모리 {used:.0%} · 목표 {self.target}")
+                self.event("mem_grow", f"메모리 {used:.0%} · 여유 {avail:.1f} GB · 목표 +{step} → {self.target}")
         else:
             self._calm_since = None
+            if want_more and used < o["mem_pause"]:
+                self.grow_wait = f"증설 대기 · 메모리 {used:.0%} ({o['mem_resume']:.0%} 이하에서 증설)"
+            elif want_more:
+                self.grow_wait = f"메모리 {used:.0%} · 새 tray 투입 보류"
+        if not self.grow_wait and self.queue and admission_idle(self) and not self._can_admit():
+            self.grow_wait = f"새 tray 투입 대기 · 여유 {avail:.1f} GB < tray당 예상 {self._est():.1f} GB + 예약 {float(o['reserve_gb']):.1f} GB"
 
     def _can_admit(self) -> bool:
         if self.admission != "ok":
@@ -402,7 +435,7 @@ class Supervisor:
                 "target": self.target, "max": self.n_max, "cpu": os.cpu_count(), "busy": len(self._busy()),
                 "mem_total_gb": round(total, 2) if total else None, "mem_avail_gb": round(avail, 2) if avail else None,
                 "mem_used": round(1 - avail / total, 3) if total else None, "est_unit_gb": round(self._est(), 3),
-                "admission": self.admission, "queue": len(self.queue),
+                "admission": self.admission, "queue": len(self.queue), "grow_wait": self.grow_wait,
                 "db_limit": self.db_limit or None, "db_in_use": sum(1 for s in self.slots if s.db_held),
                 "thresholds": {k: self.opts[k] for k in ("mem_pause", "mem_shrink", "mem_kill", "mem_resume")},
                 "events": list(self.events)[-12:],
