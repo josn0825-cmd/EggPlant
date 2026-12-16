@@ -25,7 +25,7 @@ import pandas as pd
 from ..config import Job
 from ..methods.meta import ash, hanley_mcneil_se, pooled_auc, reml_hksj, weighted_slope
 from ..schemas import SCHEMAS, check_schema
-from ..state.store import FileStateStore, atomic_write_json
+from ..state.store import FileStateStore, atomic_write_json, safe_replace
 from .statsio import compact_weeks, dense_hist, load_table, sum_stats, sum_stats_streaming, week_of
 
 S3 = "S3_aggregate"
@@ -467,7 +467,7 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
             raise AssertionError(f"{name} missing columns {missing}")
         tmp = out_dir / f".{name}.parquet.tmp"
         df.to_parquet(tmp, index=False)
-        os.replace(tmp, out_dir / f"{name}.parquet")
+        safe_replace(tmp, out_dir / f"{name}.parquet")
         written.append(name)
     build_evidence_cache(job, m, cases, out_dir)
     info = {"generated": time.time(), "seconds": round(time.time() - t0, 2), "units": len(ids),

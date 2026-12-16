@@ -404,7 +404,8 @@ function etaStat(s, st) {
 }
 let LOGF = "main";
 const EVT = {
-  job_start: ["실행 시작", "info"], aggregate_without_failed: ["실패 tray 빼고 집계", "warn"], job_end: ["실행 종료", "info"], job_failed: ["실행 실패", "err"], job_auto_resume: ["자동 재개", "warn"],
+  job_start: ["실행 시작", "info"], aggregate_without_failed: ["실패 tray 빼고 집계", "warn"], job_crashed: ["실행 중단 (오류)", "err"],
+  status_write_skipped: ["상태 저장 건너뜀", "warn"], job_end: ["실행 종료", "info"], job_failed: ["실행 실패", "err"], job_auto_resume: ["자동 재개", "warn"],
   stage_done: ["단계 완료", "info"], stage_failed: ["단계 실패", "err"], stats_week_merged: ["주 단위 병합", "info"], unit_committed: ["tray 완료", "done"], unit_failed: ["tray 실패", "err"],
   s1_sample: ["S1 표본", "done"], cleanup_incomplete: ["미완료 정리", "warn"], unit_marked_incomplete: ["재계산 표시", "warn"], config_changed: ["설정 변경", "info"],
   supervisor_start: ["워커 시작", "info"], supervisor_worker_exit: ["워커 종료", "warn"], supervisor_unit_retry: ["재시도", "warn"],
@@ -420,7 +421,7 @@ function logCard(log) {
   const f = LOGFILTERS[LOGF] || LOGFILTERS.main, shown = rows.filter((r) => f[1](r.kind));
   const nDone = rows.filter((r) => r.kind === "done").length, nTray = rows.filter((r) => r.l.event === "unit_committed").length;
   const det = (l) => [l.unit, l.week, l.stage, l.msg, l.error, l.event === "ui_slow" ? `${l.path} ${l.seconds}초` : "", l.attempt ? `${l.attempt}회째` : "", l.units && l.week ? `tray ${l.units}` : "",
-    l.scored != null ? `유의 ${l.scored}` : ""].filter(Boolean).map(esc).join(" · ");
+    l.scored != null ? `유의 ${l.scored}` : "", l.where ? `위치 ${l.where}` : "", l.exitcode != null ? `종료 코드 ${l.exitcode}` : ""].filter(Boolean).map(esc).join(" · ");
   return `<div class="grid"><div class="card s12"><h3>로그<span class="sp"></span><div class="seg mini" id="logf">${Object.entries(LOGFILTERS).map(([k, [n]]) =>
     `<button data-lf="${k}" class="${k === LOGF ? "on" : ""}">${n}</button>`).join("")}</div></h3>
     <div class="log">${shown.map(({ l, lab, kind }) => `<div><b>${new Date(l.ts * 1000).toLocaleTimeString()}</b><span class="lk ${kind}">${kind === "err" ? eggIcon("cracked", 13) : ""}${lab}</span>${det(l)}</div>`).join("") || `<div class="dim">해당 로그 없음</div>`}</div>

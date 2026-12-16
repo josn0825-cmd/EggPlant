@@ -20,7 +20,7 @@ from ..config import Job
 from ..methods.replay import Move, ReplayCache, tidy_grid
 from ..methods.sweetspot import search
 from ..schemas import SCHEMAS, check_schema
-from ..state.store import FileStateStore, atomic_write_json, read_json
+from ..state.store import FileStateStore, atomic_write_json, read_json, safe_replace
 from .replay import build_replay, replay_dir
 
 S7 = "S7_proposal"
@@ -231,7 +231,7 @@ def _write(out_dir: Path, name: str, df: pd.DataFrame) -> None:
             raise AssertionError(f"{name} missing columns {missing}")
     tmp = out_dir / f".{name}.parquet.tmp"
     df.to_parquet(tmp, index=False)
-    os.replace(tmp, out_dir / f"{name}.parquet")
+    safe_replace(tmp, out_dir / f"{name}.parquet")
 
 
 def run_propose(job: Job, out_dir: Path | None = None, build: bool = True, log=None) -> dict:

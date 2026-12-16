@@ -19,7 +19,7 @@ import pandas as pd
 from ..adapters.base import CheckMeta, UnitRef, validate_wide_frame
 from ..config import Job
 from ..methods.replay import _safe, cache_signature, ordered_gates, replay_unit_frame
-from ..state.store import FileStateStore, atomic_write_json, read_json
+from ..state.store import FileStateStore, atomic_write_json, read_json, safe_replace
 
 S7_CACHE = "S7_replay_cache"
 
@@ -83,7 +83,7 @@ def _build_one(cfg: dict, base_dir: str, unit: dict, gates: list[dict], cols: li
     del frame
     tmp = out_path + ".tmp"
     df.to_parquet(tmp, index=False, compression="zstd")
-    os.replace(tmp, out_path)
+    safe_replace(tmp, out_path)
     return {"unit_id": unit["unit_id"], "rows": n, "seconds": round(time.time() - t0, 2),
             "load_seconds": round(t_load, 2)}
 
@@ -107,7 +107,7 @@ def _add_cols(cfg: dict, base_dir: str, unit: dict, cols: list[str], out_path: s
     df = pd.concat([old.drop(columns=[k for k in add if k in old.columns]), pd.DataFrame(add)], axis=1)
     tmp = out_path + ".tmp"
     df.to_parquet(tmp, index=False, compression="zstd")
-    os.replace(tmp, out_path)
+    safe_replace(tmp, out_path)
     return {"unit_id": unit["unit_id"], "rows": len(df), "added": len(cols), "seconds": round(time.time() - t0, 2),
             "load_seconds": round(t_load, 2)}
 

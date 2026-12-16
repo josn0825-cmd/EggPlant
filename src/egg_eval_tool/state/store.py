@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import time
 from enum import Enum
 from pathlib import Path
@@ -38,26 +39,59 @@ def _safe(name: str) -> str:
     return "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in str(name))
 
 
-def atomic_write_text(path: Path, text: str) -> None:
+_SHARING = (5, 32, 33)   # Windows: access denied / file in use by another process / locked region
+
+
+def safe_replace(src, dst, tries: int = 40) -> None:
+    """``os.replace`` that waits out a reader. On Windows a file (or a folder holding a file)
+    that another process has open cannot be replaced: the screen reading status.json or a
+    result table at that moment made the run crash. Retries for about 6 s, then raises."""
+    delay = 0.02
+    for i in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as exc:
+            if not isinstance(exc, PermissionError) and getattr(exc, "winerror", None) not in _SHARING:
+                raise
+            if i == tries - 1:
+                raise
+        time.sleep(delay)
+        delay = min(delay * 1.5, 0.25)
+
+
+def atomic_write_text(path: Path, text: str, durable: bool = True) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+        if durable:
+            f.flush()
+            os.fsync(f.fileno())
+    try:
+        safe_replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
-def atomic_write_json(path: Path, obj: Any) -> None:
-    atomic_write_text(path, json.dumps(obj, ensure_ascii=False, indent=2, default=str))
+def atomic_write_json(path: Path, obj: Any, durable: bool = True) -> None:
+    atomic_write_text(path, json.dumps(obj, ensure_ascii=False, indent=2, default=str), durable)
 
 
 def read_json(path: Path, default: Any = None) -> Any:
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return default
+    for i in range(5):   # a writer replacing the file at this moment (Windows): try again shortly
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError):
+            return default
+        except OSError:
+            time.sleep(0.02 * (i + 1))
+    return default
 
 
 def dir_checksum(directory: Path) -> str:
@@ -160,9 +194,9 @@ class FileStateStore:
         final = self.unit_dir(unit_id, stage)
         if final.exists():
             trash = final.with_name(f".trash-{final.name}-{time.time_ns()}")
-            os.replace(final, trash)
+            safe_replace(final, trash)
             shutil.rmtree(trash, ignore_errors=True)
-        os.replace(tmp, final)
+        safe_replace(tmp, final)
         self.log("unit_committed", unit=unit_id, stage=stage)
         return checksum
 
@@ -261,7 +295,15 @@ class FileStateStore:
 
     # ------------------------------------------------------- status/control
     def write_status(self, status: dict) -> None:
-        atomic_write_json(self.root / "status.json", {**status, "updated": time.time()})
+        # status is rewritten many times a second and only read by the screen: no fsync, and a
+        # write that stays blocked is skipped (the next one catches up) instead of ending the run
+        try:
+            atomic_write_json(self.root / "status.json", {**status, "updated": time.time()}, durable=False)
+        except OSError as exc:
+            now = time.time()
+            if now - getattr(self, "_status_skip_logged", 0) > 60:
+                self._status_skip_logged = now
+                self.log("status_write_skipped", error=f"{type(exc).__name__}: {exc}")
 
     def read_status(self) -> dict:
         return read_json(self.root / "status.json", {})

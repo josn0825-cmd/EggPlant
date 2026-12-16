@@ -23,7 +23,7 @@ import pandas as pd
 from ..config import Job
 from ..methods.replay import Move, ReplayCache
 from ..schemas import SCHEMAS, check_schema
-from ..state.store import FileStateStore, atomic_write_json, read_json
+from ..state.store import FileStateStore, atomic_write_json, read_json, safe_replace
 from .propose import Proposer
 from .replay import replay_dir
 from .statsio import week_of
@@ -194,7 +194,7 @@ def run_validate(job: Job, out_dir: Path | None = None, log=None) -> dict:
                 raise AssertionError(f"{name} missing columns {missing}")
             tmp = out_dir / f".{name}.parquet.tmp"
             df.to_parquet(tmp, index=False)
-            os.replace(tmp, out_dir / f"{name}.parquet")
+            safe_replace(tmp, out_dir / f"{name}.parquet")
         info.update(proposals=len(props), adopt=int((props["decision"] == "adopt").sum()) if len(props) else 0,
                     groups=int(val["split_group"].nunique()) if len(val) else 0)
     if vcfg.get("rank_check", True):

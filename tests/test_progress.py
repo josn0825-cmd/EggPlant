@@ -24,3 +24,30 @@ def test_history_is_thinned():
         p.add(1.0, 0.5, now=p.started + i + 1)
         p.snapshot(now=p.started + i + 1)
     assert len(p.hist) <= 50 and p.hist[0][1] == 0
+
+
+def test_replace_waits_out_a_reader_and_status_write_never_ends_the_run(tmp_path, monkeypatch):
+    import os as _os
+    from egg_eval_tool.state import store as st
+
+    real, calls = _os.replace, {"n": 0}
+
+    def flaky(a, b):   # Windows: the target is open in another process for a moment
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            raise PermissionError(13, "in use")
+        return real(a, b)
+
+    monkeypatch.setattr(st.os, "replace", flaky)
+    st.atomic_write_json(tmp_path / "x.json", {"a": 1})
+    assert st.read_json(tmp_path / "x.json") == {"a": 1} and calls["n"] == 4
+
+    def always(a, b):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(st.os, "replace", always)
+    monkeypatch.setattr(st.time, "sleep", lambda s: None)
+    s = st.FileStateStore(tmp_path / "state")
+    s.write_status({"state": "running"})   # skipped, not raised
+    assert any(r["event"] == "status_write_skipped" for r in s.tail_log(10))
+    assert not list((tmp_path / "state").glob(".status.json.*.tmp"))
