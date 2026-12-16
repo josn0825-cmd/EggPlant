@@ -527,3 +527,6 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .pleg { display: inline-flex; align-items: center; gap: 6px; } .pleg i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-left: 6px; }
 .kv.kv5 { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 12px; }
 @media (max-width: 900px) { .kv.kv5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.pcard .pset { margin-top: 8px; font-size: 12px; }
+.tgro { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; font-size: 12.5px; }
+.tgth .lnk { margin-left: auto; font-size: 12.5px; }

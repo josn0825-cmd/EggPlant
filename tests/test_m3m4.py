@@ -224,3 +224,37 @@ def test_incremental_refuses_changed_edges(job_dir):
                              "aggregate_after_s2": False, "mode": "incremental"})
     with pytest.raises(RuntimeError, match="incremental"):
         run_job(cfg)
+
+
+def test_new_targets_extend_cache_without_rebuild(job_dir):
+    from egg_eval_tool.pipeline.replay import build_replay
+    from egg_eval_tool.ui.server import App
+
+    d, truth = job_dir
+    cfg = write_config(d, analysis={"replay": {"sample_trays": 4, "max_candidate_checks": 3, "cluster_top_k": 0}})
+    run_job(cfg)
+    job = load_job(cfg)
+    rc = ReplayCache(replay_dir(job))
+    before = {p.name: p.stat().st_mtime_ns for p in replay_dir(job).glob("*.parquet")}
+    have = set(rc.candidates)
+    # target a grade whose gates are not cached yet, from the sweet-spot screen
+    other = next(c for c in ordered_gates(job.checks()) if c.check_code not in have
+                 and c.grade_code not in {t["group_grade"] for t in job.config["targets"]})
+    app = App(str(cfg))
+    r = app.set_proposal_targets({"targets": [{"group_grade": other.grade_code, "type": "ratio", "value": 0.001},
+                                              {"group_grade": "g0001", "type": "ratio", "value": 0.5}]})
+    assert r["ok"] and r["targets"] == [{"group_grade": other.grade_code, "type": "ratio", "value": 0.001}]
+    job = load_job(cfg)
+    man = build_replay(job)
+    assert other.check_code in man["candidates"] and set(have) <= set(man["columns"])
+    log = [json.loads(x) for x in (job.state_dir / "log.jsonl").read_text().splitlines()]
+    last = [x for x in log if x["event"] == "replay_build_done"][-1]
+    assert last["built"] == 0 and last["extended"] == 4          # same trays, only the new columns queried
+    rc2 = ReplayCache(replay_dir(job))
+    assert np.array_equal(rc2.values(rc.candidates[0]), rc.values(rc.candidates[0]), equal_nan=True)
+    # added values line up with the elements: replaying the new gate at its own limit is unchanged
+    g = rc2.gate(other.check_code)
+    b = "upper" if g.direction in ("below", "range") else "lower"
+    res = rc2.grid([Move(other.check_code, b, np.array([getattr(g, b)]))])
+    assert np.array_equal(res["counts"][0, 0], rc2.base_counts())
+    assert set(before) == {p.name for p in replay_dir(job).glob("*.parquet")}

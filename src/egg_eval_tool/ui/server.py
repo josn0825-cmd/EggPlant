@@ -375,6 +375,22 @@ class App:
                 node[path[-1]] = v
         return self.save_config(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
 
+    def set_proposal_targets(self, body: dict) -> dict:
+        """The one place targets for automatic proposals / validation are changed (sweet-spot screen)."""
+        good = self.job.policy.good_grade()
+        ts = []
+        for t in body.get("targets") or []:
+            g, typ, v = str(t.get("group_grade", "")).strip(), t.get("type"), t.get("value")
+            if not g or g in (good, "good_loss") or typ not in ("ratio", "count") or v in (None, ""):
+                continue
+            ts.append({"group_grade": g, "type": typ, "value": float(v)})
+        raw = yaml.safe_load(self.config_text()) or {}
+        raw["targets"] = ts
+        res = self.save_config(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
+        if res.get("ok"):
+            self.store.log("config_changed", msg=f"제안 기준 목표 {len(ts)}개")
+        return {**res, "targets": ts}
+
     def table(self, name: str, q: dict) -> dict:
         df, source = self.src.table(name)
         for col in ("group_grade", "check_code", "case_type", "scenario_id", "proposal_id", "grade_code"):
@@ -686,6 +702,8 @@ def make_handler(app: App):
                     return self._json(app.save_target_set(body))
                 if u.path == "/api/aggregate":
                     return self._json(app.aggregate())
+                if u.path == "/api/proposal_targets":
+                    return self._json(app.set_proposal_targets(body))
                 if u.path == "/api/storage/cleanup":
                     return self._json(app.storage_cleanup(body))
                 if u.path == "/api/storage/retire":
