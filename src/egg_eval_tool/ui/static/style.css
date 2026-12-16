@@ -547,3 +547,5 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--hi); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .morebar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 4px 2px; font-size: 12.5px; }
+.gpill { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; margin-left: 6px; border-radius: 999px; font: 600 10.5px var(--mono);
+  color: var(--hi-ink); background: var(--hi-bg); border: 1px solid rgba(0,145,156,.35); vertical-align: 1px; cursor: help; }

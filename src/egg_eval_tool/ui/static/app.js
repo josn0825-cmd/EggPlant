@@ -122,6 +122,13 @@ async function refreshHeader() {
 }
 
 /* ------------------------------------------------------------ drawer */
+/* small pill with the grade a gate check decides (nothing for checks without a grade) */
+function gatePill(gate) {
+  return (code) => {
+    const gs = [...new Set([gate[code], gate[code + "@E1"], gate[code + "@E2"]].filter(Boolean))];
+    return gs.length ? gs.map((g) => `<span class="gpill term"${tip(`판정항목 · 불합격하면 <b>${esc(g)}</b> 등급`)}>${esc(g)}</span>`).join("") : "";
+  };
+}
 function closeDrawer() { $("#drawer").classList.remove("open"); $("#scrim").classList.remove("on"); }
 async function openDetail(grade, check) {
   $("#drawer").classList.add("open"); $("#scrim").classList.add("on");
@@ -471,7 +478,8 @@ const V = {
     bindList($("#grades"), gRows, (r) => { location.hash = "#grade/" + r.group_grade; });
     const top = imp.rows.filter((r) => r.importance_volume > 0).slice(0, 10), tmax = Math.max(...top.map((r) => r.importance_volume), 1e-9);
     const oneCase = new Set(top.map((r) => r.case_type)).size <= 1;
-    $("#top").innerHTML = list(top, [{ w: "28px", h: "#", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+    const gp = gatePill(o.gate_grade || {});
+    $("#top").innerHTML = list(top, [{ w: "28px", h: "#", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>${gp(r.check_code)}` },
       { w: "78px", h: "최강 등급", html: (r) => `<span class="dim mono">${esc(r.best_grade)}</span>` }, ...(oneCase ? [] : [{ w: "90px", h: "분류", html: (r) => caseTag(r.case_type) }]),
       { w: "70px", h: term("점수", "물량 기준"), r: 1, cls: "num", html: (r) => fmt(r.importance_volume, 3) }],
     { fill: (r) => r.importance_volume / tmax });
@@ -546,11 +554,12 @@ const V = {
 
   async ranking(param) {
     const mode = param === "critical" ? "critical" : "volume", key = "importance_" + mode;
-    const t = await api.get(`/api/table/importance?limit=400&sort=${key}`);
+    const [t, ov] = await Promise.all([api.get(`/api/table/importance?limit=400&sort=${key}`), api.get("/api/overview")]);
     setSource(t.source);
+    const gp = gatePill(ov.gate_grade || {});
     const rows = t.rows.filter((r) => r[key] > 0), max = Math.max(...rows.map((r) => r[key]), 1e-9);
     view(`<div class="bar"><div class="seg"><button data-m="volume" class="${mode === "volume" ? "on" : ""}">${term("물량 기준")}</button><button data-m="critical" class="${mode === "critical" ? "on" : ""}">${term("강한 신호")}</button></div></div>
-      <div class="card">${list(rows, [{ w: "36px", h: "#", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
+      <div class="card">${list(rows, [{ w: "36px", h: "#", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>${gp(r.check_code)}` },
         { w: "90px", h: "최강 등급", html: (r) => `<span class="mono dim">${esc(r.best_grade)}</span>` }, { w: "110px", h: "분류", html: (r) => caseTag(r.case_type) },
         { w: "90px", h: mode === "volume" ? "강한 신호" : "물량", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r[mode === "volume" ? "importance_critical" : "importance_volume"], 3)}</span>` },
         { w: "90px", h: mode === "volume" ? "물량" : "강한 신호", r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
