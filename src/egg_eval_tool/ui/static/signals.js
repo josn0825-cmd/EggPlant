@@ -288,7 +288,7 @@ async function renderDetail(el, grade, check, opts = {}) {
     el.innerHTML = `<div class="dhead"><h2>${gname(grade)} <em>×</em> ${esc(check)}</h2><span class="dtags">${caseTag(ctype)} ${th != null ? dirTag(th) : ""} ${screenTag(m.screen)}</span><span class="sp"></span>
         ${opts.panel ? `<span class="dnav"><button class="btn sm" data-nav="-1">‹ 이전</button><button class="btn sm" data-nav="1">다음 ›</button><button class="btn sm" data-close>닫기</button></span>` : ""}</div>
       <div class="verdict ${V.badge[0]}"><div class="vbig">${V.big}</div><ul class="vpts">${V.pts.map(([c, x]) => `<li class="${c}">${x}</li>`).join("")}</ul>
-        <div class="vbadge"><b>${V.badge[1]}</b><small>${V.badge[2]}</small></div></div>
+        <div class="vbadge"><span class="stamp"><b>${V.badge[1]}</b></span><small>${V.badge[2]}</small></div></div>
       <div class="g4">${gauges}</div>
       <div class="card dcard"><h3>분포</h3><div class="d-hist"></div></div>
       <div class="card dcard"><h3>${term("기간별 효과")}</h3><div class="d-trend"></div></div>
