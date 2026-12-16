@@ -552,3 +552,8 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .casef { margin-left: 10px; } .casef button b { margin-left: 6px; font: 600 11px var(--mono); color: var(--ink-3); }
 .casef button.on b { color: inherit; } .topf:empty { display: none; } .topf { margin: -4px 0 8px; } .topf .casef { margin-left: 0; }
 .histhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .histhead > :first-child { flex: 1; } .histmode button { font-size: 12px; }
+.zones { display: grid; gap: 2px; margin-top: 8px; font-size: 12px; }
+.zones > div { padding: 5px 8px; background: var(--panel-2, rgba(0,0,0,.025)); border-radius: 6px; }
+.zones .zh { color: var(--ink-2); font-weight: 600; text-align: center; } .zones .zh.out { color: #b0413e; } .zones .zh.mg { color: #9a6a12; }
+.zones .zc { text-align: center; font-family: var(--mono); } .zones .zc b { font-weight: 600; color: var(--ink); } .zones .zc span { display: block; color: var(--ink-3); font-size: 11px; }
+.zones .zl { display: flex; align-items: center; gap: 6px; color: var(--ink-2); background: transparent !important; } .zones .zl i { width: 10px; height: 3px; border-radius: 2px; display: inline-block; }
