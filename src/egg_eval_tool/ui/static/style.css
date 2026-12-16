@@ -549,3 +549,5 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .morebar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 4px 2px; font-size: 12.5px; }
 .gpill { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; margin-left: 6px; border-radius: 999px; font: 600 10.5px var(--mono);
   color: var(--hi-ink); background: var(--hi-bg); border: 1px solid rgba(0,145,156,.35); vertical-align: 1px; cursor: help; }
+.casef { margin-left: 10px; } .casef button b { margin-left: 6px; font: 600 11px var(--mono); color: var(--ink-3); }
+.casef button.on b { color: inherit; } .topf:empty { display: none; } .topf { margin: -4px 0 8px; } .topf .casef { margin-left: 0; }
