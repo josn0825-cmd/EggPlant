@@ -28,3 +28,17 @@ def test_post_routes_read_body_once(job_dir):
         assert post("/api/config_form", {"values": {"work.max_workers": 2}})["ok"]
     finally:
         srv.shutdown()
+
+
+def test_detail_json_is_strict_for_one_sided_limits(tmp_path):
+    """Gate checks with only an upper (or lower) limit gave NaN for the missing side -> browser JSON error."""
+    import json as _json
+    import math
+
+    from egg_eval_tool.ui.server import to_json
+
+    obj = {"dist": {"lower": float("nan"), "upper": 3.0, "bins": [1.0, float("inf")]}, "meta": {"tau2": float("nan")}}
+    out = _json.loads(to_json(obj))   # strict parse, like the browser
+    assert out["dist"]["lower"] is None and out["dist"]["upper"] == 3.0 and out["dist"]["bins"] == [1.0, None]
+    assert out["meta"]["tau2"] is None
+    assert not any(isinstance(v, float) and math.isnan(v) for v in out["dist"].values())

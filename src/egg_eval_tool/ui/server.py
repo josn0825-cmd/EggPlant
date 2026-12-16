@@ -45,6 +45,27 @@ def _clean(v):
     return v
 
 
+def _finite(o):
+    """NaN / ±inf anywhere -> None (browsers reject them in JSON)."""
+    if isinstance(o, float):
+        return None if (math.isnan(o) or math.isinf(o)) else o
+    if isinstance(o, dict):
+        return {k: _finite(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_finite(v) for v in o]
+    if hasattr(o, "tolist") and not isinstance(o, (str, bytes)):
+        return _finite(o.tolist())
+    return o
+
+
+def to_json(obj) -> bytes:
+    """Strict JSON for the browser. Fast path when the data is clean; otherwise NaN/inf become null."""
+    try:
+        return json.dumps(obj, ensure_ascii=False, default=_clean, allow_nan=False).encode("utf-8")
+    except ValueError:
+        return json.dumps(_finite(obj), ensure_ascii=False, default=_clean, allow_nan=False).encode("utf-8")
+
+
 def df_records(df: pd.DataFrame, limit: int | None = None) -> list[dict]:
     if limit is not None:
         df = df.head(limit)
@@ -671,8 +692,9 @@ class App:
             edges = list(d["lo"]) + [d["hi"][-1]] if d["lo"] else []
             dist = {"edges": edges, "counts": {m["good_grade"]: [0] + list(d["n_good"]) + [0],
                                                m["group_grade"]: [0] + list(d["n_grade"]) + [0]},
-                    "good_grade": m["good_grade"], "grade": m["group_grade"], "lower": m.get("lower"),
-                    "upper": m.get("upper"), "sigma_good": m.get("sigma_good"), "k_sigma": m.get("k_sigma", 2.0)}
+                    "good_grade": m["good_grade"], "grade": m["group_grade"], "lower": _clean(m.get("lower")),
+                    "upper": _clean(m.get("upper")), "sigma_good": _clean(m.get("sigma_good")),
+                    "k_sigma": _clean(m.get("k_sigma", 2.0)) or 2.0}
         trend = [{"label": t["week"], "effect": t["effect"], "se": t["se"], "n": t["n"]} for t in it.get("trend", [])]
         return {"key": it["key"], "meta": {k: _clean(v) for k, v in m.items()}, "dist": dist, "trend": trend}
 
@@ -752,8 +774,7 @@ def make_handler(app: App):
             self.wfile.write(body)
 
         def _json(self, obj, code: int = 200):
-            self._send(code, json.dumps(obj, ensure_ascii=False, default=_clean).encode("utf-8"),
-                       "application/json; charset=utf-8")
+            self._send(code, to_json(obj), "application/json; charset=utf-8")
 
         def _body(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)
