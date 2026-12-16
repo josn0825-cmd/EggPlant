@@ -29,6 +29,20 @@ let STATUS = null, TIMER = null, SRC = "";
 
 
 function gtip(k) { const t = GLOSS[k]; return t ? ` data-tip="<b>${esc(k)}</b><br>${esc(t)}"` : ""; }
+/* filter by classification on every list with a 분류 column; choice kept per screen */
+const CASEF = {};
+const caseOf = (get) => (r) => get(r) || "none";
+function caseSeg(page, rows, get) {
+  const cnt = {}; rows.forEach((r) => { const c = caseOf(get)(r); cnt[c] = (cnt[c] || 0) + 1; });
+  const keys = [...Object.keys(CASE).filter((k) => cnt[k]), ...(cnt.none ? ["none"] : [])], cur = CASEF[page] || "";
+  if (keys.length < 2 && !cur) return "";
+  const b = (k, label, n) => `<button data-c="${k}" class="${k === cur ? "on" : ""}">${label}<b>${n}</b></button>`;
+  return `<div class="seg mini casef" data-cf="${page}">${b("", "전체", rows.length)}${keys.map((k) => b(k, k === "none" ? "미분류" : CASE[k][0], cnt[k])).join("")}</div>`;
+}
+const caseFilt = (page, rows, get) => CASEF[page] ? rows.filter((r) => caseOf(get)(r) === CASEF[page]) : rows;
+function bindCaseSeg(root, page, redraw) {
+  root.querySelectorAll(`[data-cf="${page}"] button`).forEach((x) => x.onclick = (e) => { e.stopPropagation(); CASEF[page] = x.dataset.c; redraw(); });
+}
 function caseTag(c) { const v = CASE[c]; return v ? `<span class="tag term ${v[1]}"${gtip(v[0])}>${v[0]}</span>` : ""; }
 function dirTag(theta) { return theta < 0 ? `<span class="tag term cw"${gtip("낮음 ▼")}>낮음 ▼</span>` : `<span class="tag term c3"${gtip("높음 ▲")}>높음 ▲</span>`; }
 function notify(msg, err = true) {
@@ -461,7 +475,7 @@ const V = {
         <div class="card s4"><h3>등급별 불합격<span class="sp"></span><small>${perGrade.reduce((a, r) => a + r.n_first_fail, 0).toLocaleString()}</small></h3><div id="grades"></div></div>
       </div>
       <div class="grid">
-        <div class="card s6"><h3>중요 항목 Top 10<span class="sp"></span><a class="lnk" href="#ranking">전체 보기 ›</a></h3><div id="top"></div></div>
+        <div class="card s6"><h3>중요 항목 Top 10<span class="sp"></span><a class="lnk" href="#ranking">전체 보기 ›</a></h3><div id="topf" class="topf"></div><div id="top"></div></div>
         <div class="card s6"><h3>신규 기준 후보<span class="sp"></span><a class="lnk" href="#cases/case3">전체 보기 ›</a></h3><div id="new"></div></div>
       </div>`);
     // signal map
@@ -484,14 +498,20 @@ const V = {
     $("#grades").innerHTML = list(gRows, [{ w: "70px", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="dim">${term("유의 항목")} ${r.n_sig}</span>` },
       { w: "70px", r: 1, cls: "num", html: (r) => r.n_first_fail.toLocaleString() }], { head: false, fill: (r) => r.n_first_fail / gmax, color: () => "var(--s3-bg)" });
     bindList($("#grades"), gRows, (r) => { location.hash = "#grade/" + r.group_grade; });
-    const top = imp.rows.filter((r) => r.importance_volume > 0).slice(0, 10), tmax = Math.max(...top.map((r) => r.importance_volume), 1e-9);
-    const oneCase = new Set(top.map((r) => r.case_type)).size <= 1;
+    const impAll = imp.rows.filter((r) => r.importance_volume > 0).map((r, i) => ({ ...r, _rank: i + 1 }));
     const gp = gatePill(o.gate_grade || {});
-    $("#top").innerHTML = list(top, [{ w: "28px", h: "#", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>${gp(r.check_code)}` },
+    const drawTop = () => {
+    const top = caseFilt("overview", impAll, (r) => r.case_type).slice(0, 10), tmax = Math.max(...top.map((r) => r.importance_volume), 1e-9);
+    const oneCase = new Set(top.map((r) => r.case_type)).size <= 1 && !CASEF.overview;
+    $("#topf").innerHTML = caseSeg("overview", impAll, (r) => r.case_type);
+    bindCaseSeg($("#topf"), "overview", drawTop);
+    $("#top").innerHTML = list(top, [{ w: "28px", h: "#", html: (r) => `<span class="dim mono">${r._rank}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>${gp(r.check_code)}` },
       { w: "78px", h: "최강 등급", html: (r) => `<span class="dim mono">${esc(r.best_grade)}</span>` }, ...(oneCase ? [] : [{ w: "90px", h: "분류", html: (r) => caseTag(r.case_type) }]),
       { w: "70px", h: term("점수", "물량 기준"), r: 1, cls: "num", html: (r) => fmt(r.importance_volume, 3) }],
     { fill: (r) => r.importance_volume / tmax });
     bindList($("#top"), top, (r) => openDetail(r.best_grade, r.check_code));
+    };
+    drawTop();
     const nw = case3.slice(0, 10), nmax = Math.max(...nw.map((r) => r.score), 1e-9);
     $("#new").innerHTML = list(nw, [{ w: "70px", h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
       { w: "70px", h: "방향", html: (r) => dirTag(r.two_sided_dir === "low" ? -1 : 1) }, { w: "64px", h: term("score A"), r: 1, cls: "num", html: (r) => fmt(r.score, 3) }],
@@ -565,13 +585,16 @@ const V = {
     const [t, ov] = await Promise.all([api.get(`/api/table/importance?limit=400&sort=${key}`), api.get("/api/overview")]);
     setSource(t.source);
     const gp = gatePill(ov.gate_grade || {});
-    const rows = t.rows.filter((r) => r[key] > 0), max = Math.max(...rows.map((r) => r[key]), 1e-9);
-    view(`<div class="bar"><div class="seg"><button data-m="volume" class="${mode === "volume" ? "on" : ""}">${term("물량 기준")}</button><button data-m="critical" class="${mode === "critical" ? "on" : ""}">${term("강한 신호")}</button></div></div>
-      <div class="card">${list(rows, [{ w: "36px", h: "#", html: (r, i) => `<span class="dim mono">${i + 1}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>${gp(r.check_code)}` },
+    const all = t.rows.filter((r) => r[key] > 0).map((r, i) => ({ ...r, _rank: i + 1 }));
+    const rows = caseFilt("ranking", all, (r) => r.case_type), max = Math.max(...rows.map((r) => r[key]), 1e-9);
+    view(`<div class="bar"><div class="seg"><button data-m="volume" class="${mode === "volume" ? "on" : ""}">${term("물량 기준")}</button><button data-m="critical" class="${mode === "critical" ? "on" : ""}">${term("강한 신호")}</button></div>
+        ${caseSeg("ranking", all, (r) => r.case_type)}</div>
+      <div class="card">${list(rows, [{ w: "36px", h: "#", html: (r) => `<span class="dim mono">${r._rank}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>${gp(r.check_code)}` },
         { w: "90px", h: "최강 등급", html: (r) => `<span class="mono dim">${esc(r.best_grade)}</span>` }, { w: "110px", h: "분류", html: (r) => caseTag(r.case_type) },
         { w: "90px", h: mode === "volume" ? "강한 신호" : "물량", r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r[mode === "volume" ? "importance_critical" : "importance_volume"], 3)}</span>` },
         { w: "90px", h: mode === "volume" ? "물량" : "강한 신호", r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
     $$("[data-m]").forEach((b) => b.onclick = () => { location.hash = "#ranking/" + b.dataset.m; });
+    bindCaseSeg($("#view"), "ranking", () => V.ranking(param));
     bindList($("#view"), rows, (r) => openDetail(r.best_grade, r.check_code));
   },
 
@@ -583,19 +606,22 @@ const V = {
       api.get(`/api/table/case_table?group_grade=${encodeURIComponent(g)}&limit=500`)]);
     setSource(t.source);
     const cmap = Object.fromEntries(cs.rows.map((r) => [r.check_code, r.case_type]));
-    const rows = t.rows.filter((r) => r[key] > 0), max = Math.max(...rows.map((r) => r[key]), 1e-9);
+    const allRows = t.rows.filter((r) => r[key] > 0), rows = caseFilt("grade", allRows, (r) => cmap[r.check_code]);
+    const max = Math.max(...rows.map((r) => r[key]), 1e-9);
     const grades = o.per_grade.slice().sort((a, b) => (b.n_first_fail || 0) - (a.n_first_fail || 0));
     const thMax = Math.max(...rows.map((r) => Math.abs(r.theta_shrunk || 0)), 1e-9);
     const div = (th) => { const w = Math.min(Math.abs(th) / thMax, 1) * 100; return `<span class="div2"><span class="neg">${th < 0 ? `<b style="width:${w}%"></b>` : ""}</span><i></i><span class="pos">${th >= 0 ? `<b style="width:${w}%"></b>` : ""}</span><em class="${th < 0 ? "bad-t" : "ok-t"}">${fmt(th, 2)}</em></span>`; };
     const gItems = grades.map((x) => ({ g: x.group_grade, n: x.n_sig, ff: x.n_first_fail || 0 }));
     view(`${gradePicker(gItems, g, null, { label: (x) => `유의 항목 ${x.n} · 불합격 ${x.ff.toLocaleString()}` })}
-      <div class="bar"><div class="seg"><button data-m="A" class="${mode === "A" ? "on" : ""}">${term("설명력 A")}</button><button data-m="C" class="${mode === "C" ? "on" : ""}">${term("마지널 위험 C")}</button></div></div>
+      <div class="bar"><div class="seg"><button data-m="A" class="${mode === "A" ? "on" : ""}">${term("설명력 A")}</button><button data-m="C" class="${mode === "C" ? "on" : ""}">${term("마지널 위험 C")}</button></div>
+        ${caseSeg("grade", allRows, (r) => cmap[r.check_code])}</div>
       <div class="card">${list(rows, [{ w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
         { w: "260px", h: `<span class="div2h"><span>낮음 ▼</span>${term("효과 δ")}<span>높음 ▲</span></span>`, html: (r) => div(r.theta_shrunk) },
         { w: "100px", h: "분류", html: (r) => caseTag(cmap[r.check_code]) }, { w: "56px", h: term("π"), r: 1, cls: "num", html: (r) => `<span class="dim">${fmt(r.pi_stability, 2)}</span>` },
         { w: "80px", h: term(mode === "A" ? "score A" : "score C"), r: 1, cls: "num", html: (r) => fmt(r[key], 3) }], { fill: (r) => r[key] / max })}</div>`);
     bindGradePicker($("#view"), gItems, (x) => `#grade/${x}?m=${mode}`);
     $$("[data-m]").forEach((b) => b.onclick = () => { location.hash = `#grade/${g}?m=${b.dataset.m}`; });
+    bindCaseSeg($("#view"), "grade", () => V.grade(param));
     bindList($("#view"), rows, (r) => openDetail(g, r.check_code));
   },
 
@@ -606,11 +632,13 @@ const V = {
     const gate = ov.gate_grade || {};
     const cnt = {}; t.rows.forEach((r) => { cnt[r.case_type] = (cnt[r.case_type] || 0) + 1; });
     const opp = t.rows.filter((r) => r.opposite_across_grades && r.case_type !== "case1_weak");
-    const all = (tab === "opposite" ? opp : t.rows.filter((r) => r.case_type === tab)).sort((a, b) => (b.score || 0) - (a.score || 0));
+    const tabRows = (tab === "opposite" ? opp : t.rows.filter((r) => r.case_type === tab)).sort((a, b) => (b.score || 0) - (a.score || 0));
+    const all = tab === "opposite" ? caseFilt("opposite", tabRows, (r) => r.case_type) : tabRows;
     const SHOW = 300, more = CASES_ALL === tab ? 0 : Math.max(all.length - SHOW, 0), rows = more ? all.slice(0, SHOW) : all;
     const max = Math.max(...rows.map((r) => r.score || 0), 1e-9);
     const tabs = [["case3", "신규 후보"], ["case2", "타 등급 판정"], ["case1", "판정항목"], ["case1_weak", "재검토"], ["opposite", "등급 간 반대"]];
-    view(`<div class="bar"><div class="seg">${tabs.map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${term(n)}<b>${k === "opposite" ? opp.length : cnt[k] || 0}</b></button>`).join("")}</div></div>
+    view(`<div class="bar"><div class="seg">${tabs.map(([k, n]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${term(n)}<b>${k === "opposite" ? opp.length : cnt[k] || 0}</b></button>`).join("")}</div>
+        ${tab === "opposite" ? caseSeg("opposite", tabRows, (r) => r.case_type) : ""}</div>
       <div class="card">${list(rows, [{ w: "80px", h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "minmax(120px,1fr)", h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },
         ...(tab === "opposite" ? [{ w: "100px", h: "분류", html: (r) => caseTag(r.case_type) }] : []),
         ...(tab === "case2" ? [{ w: "90px", h: `<span class="term"${gtip("판정 등급")}>판정 등급</span>`, html: (r) => `<span class="mono">${esc(gate[r.check_code] || "–")}</span>` }] : []),
@@ -620,6 +648,7 @@ const V = {
       ${more ? `<div class="morebar"><span class="dim">점수 상위 ${SHOW}개 표시 · ${more.toLocaleString()}개 더 있음</span><button class="btn sm" id="caseall">모두 보기</button></div>` : ""}</div>`);
     $$("[data-t]").forEach((b) => b.onclick = () => { CASES_ALL = null; location.hash = "#cases/" + b.dataset.t; });
     const ca = $("#caseall"); if (ca) ca.onclick = () => { CASES_ALL = tab; V.cases(tab); };
+    bindCaseSeg($("#view"), "opposite", () => V.cases(tab));
     bindList($("#view"), rows, (r) => openDetail(r.group_grade, r.check_code));
   },
 
