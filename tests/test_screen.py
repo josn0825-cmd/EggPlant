@@ -148,3 +148,24 @@ def test_small_effects_need_to_clear_the_minimum(mapped, tmp_path):
     m = pd.read_parquet(tmp_path / "res" / "meta_assoc.parquet")
     assert 0 < int((m["score"] > 0).sum()) < kept
     assert ((m["screen"] == "small") & (m["score_raw"] > 0)).any()
+
+
+def test_signal_list_and_previews(mapped):
+    """The explorer's one request: every classified pair, with screened pairs available as quick previews."""
+    from egg_eval_tool.ui.server import App
+
+    d, cfg, mp = mapped
+    app = App(str(cfg))
+    s = app.signals()
+    rows = [dict(zip(s["columns"], r)) for r in s["rows"]]
+    by = {(r["group_grade"], r["check_code"]): r for r in rows}
+    assert s["total_pairs"] >= len(rows) > 0 and s["significant"] == sum(1 for r in rows if (r["score"] or 0) > 0)
+    ramp, sharp = by[(mp["regional_grade"], mp["ramp"])], by[(mp["regional_grade"], mp["sharp"])]
+    assert ramp["case_type"] in ("case2", "case3") and ramp["cached"] and ramp["retention"] > 0.8
+    assert sharp["case_type"] == "screened" and sharp["screen"] == "step" and sharp["cached"]
+    assert json.loads(json.dumps(s))   # plain JSON: no NaN
+    key = f'{mp["regional_grade"]}|{mp["sharp"]}'
+    it = app.evidence_items([key, "g9999|nope"], cached_only=True)["items"]
+    assert it[0]["dist"]["counts"] and it[1]["dist"] is None
+    ranked = {r["key"] for r in app.evidence_keys()["items"]}   # the evidence package lists ranked findings only
+    assert key not in ranked and f'{mp["regional_grade"]}|{mp["ramp"]}' in ranked

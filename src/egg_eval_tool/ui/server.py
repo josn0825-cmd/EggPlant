@@ -737,22 +737,49 @@ class App:
         cache, src = self.src.evidence_cache()
         if cache is None:
             return {"source": src, "items": []}
-        rows = sorted(cache.index.values() if cache.keys() else [], key=lambda r: r["rank"])
+        rows = sorted((cache.index[k] for k in cache.ranked_keys()), key=lambda r: r["rank"])
         return {"source": src, "items": [{k: _clean(r[k]) for k in ("key", "group_grade", "check_code", "rank",
                                                                      "case_type", "theta_shrunk", "score")} for r in rows]}
 
-    def evidence_items(self, keys: list[str]) -> dict:
+    def evidence_items(self, keys: list[str], cached_only: bool = False) -> dict:
+        """``cached_only``: answer from the evidence cache alone (row previews must stay quick)."""
         cache, src = self.src.evidence_cache()
         out = []
         for k in keys[:50]:
             it = cache.item(k) if cache else None
-            if it is None:
+            if it is None and cached_only:
+                out.append({"key": k, "meta": None, "dist": None, "trend": []})
+            elif it is None:
                 g, _, c = k.partition("|")
                 d = self.detail(g, c)
                 out.append({"key": k, **d})
             else:
                 out.append({**self._chart_item(it), "source": src})
         return {"source": src, "items": out}
+
+    SIGNAL_COLS = ("score", "score_C", "score_raw", "screen", "screen_basis", "known_here", "theta_shrunk", "pi_stability",
+                   "lfsr", "margin_sigma", "margin_n", "retention", "halo", "tail_share", "valley_ratio", "moran", "mode_mass")
+
+    def signals(self) -> dict:
+        return self.memo(("signals",), self._signals)
+
+    def _signals(self) -> dict:
+        """Every classified grade x check pair with the columns the signal screens read, column-wise."""
+        meta, source = self.src.table("meta_assoc")
+        cases, _ = self.src.table("case_table")
+        imp, _ = self.src.table("importance")
+        key = ["group_grade", "check_code"]
+        cc = [c for c in ("case_type", "two_sided_dir", "opposite_across_grades") if c in cases.columns]
+        j = cases[key + cc].merge(meta[key + [c for c in self.SIGNAL_COLS if c in meta.columns]], on=key, how="left")
+        j = j.merge(imp[["check_code", "importance_volume"]], on="check_code", how="left")
+        cache, _ = self.src.evidence_cache()
+        have = set(cache.keys()) if cache else set()
+        j["cached"] = [f"{g}|{c}" in have for g, c in zip(j["group_grade"], j["check_code"])]
+        num = j.select_dtypes("number").columns
+        j[num] = j[num].astype(float).round(4)
+        sig = int((meta["score"] > 0).sum())
+        return {"source": source, "total_pairs": int(len(meta)), "significant": sig, "columns": list(j.columns),
+                "rows": [[_clean(v) for v in r] for r in j.itertuples(index=False, name=None)]}
 
     def detail(self, grade: str, check: str) -> dict:
         cache, src = self.src.evidence_cache()
@@ -855,10 +882,12 @@ def make_handler(app: App):
                     return self._json(app.target_sets())
                 if u.path == "/api/criteria":
                     return self._json(app.criteria_status())
+                if u.path == "/api/signals":
+                    return self._json(app.signals())
                 if u.path == "/api/evidence_keys":
                     return self._json(app.evidence_keys())
                 if u.path == "/api/evidence_items":
-                    return self._json(app.evidence_items([k for k in q.get("keys", "").split(",") if k]))
+                    return self._json(app.evidence_items([k for k in q.get("keys", "").split(",") if k], q.get("cached") == "1"))
                 if u.path == "/api/detail":
                     return self._json(app.detail(q["grade"], q["check"]))
                 return self._json({"error": "not found"}, 404)

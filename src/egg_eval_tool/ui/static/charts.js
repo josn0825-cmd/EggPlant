@@ -140,37 +140,6 @@ function ring(pct, label, sub) {
     <div class="c"><div><b>${esc(label)}</b><span>${esc(sub)}</span></div></div></div>`;
 }
 
-/* signal map: grades (rows) x checks (cols), cell = score */
-function signalMap(el, cells, grades, checks, onClick) {
-  if (!grades.length || !checks.length) { el.innerHTML = `<div class="empty">신호 없음</div>`; return; }
-  const W = el.clientWidth || 800, L = 64, T = 8, B = 70;
-  const cw = Math.max(8, (W - L - 12) / checks.length), ch = Math.min(31, Math.max(18, cw * 1.2)); // fit the card width
-  const H = T + grades.length * ch + B;
-  const max = Math.max(...cells.map((c) => c.score), 1e-9);
-  const map = new Map(cells.map((c) => [c.g + "|" + c.c, c]));
-  let s = `<svg width="${W}" height="${H}" role="img" aria-label="신호 맵">`;
-  grades.forEach((g, i) => { const yy = T + i * ch + ch / 2; s += `<ellipse cx="${L - 6}" cy="${yy}" rx="3.2" ry="4" fill="${gradeColor(g)}"/><text x="${L - 14}" y="${yy + 4}" text-anchor="end">${esc(g)}</text>`; });
-  checks.forEach((c, j) => {
-    const x = L + j * cw + cw / 2;
-    s += `<text transform="translate(${x + 3} ${T + grades.length * ch + 10}) rotate(60)" text-anchor="start"${cw < 13 ? ' style="font-size:9px"' : ""}>${esc(c.replace("check_", ""))}</text>`;
-  });
-  grades.forEach((g, i) => checks.forEach((c, j) => {
-    const d = map.get(g + "|" + c);
-    const x = L + j * cw + 1.5, y = T + i * ch + 1.5;
-    if (!d || d.score <= 0) { s += `<rect x="${x}" y="${y}" width="${cw - 3}" height="${ch - 3}" rx="4" fill="${C.empty}" fill-opacity=".6"/>`; return; }
-    const ramp = d.dir < 0 ? C.coralRamp : C.tealRamp;
-    const col = ramp[Math.min(ramp.length - 1, 1 + Math.floor((d.score / max) * (ramp.length - 2)))];
-    s += `<rect class="cell" data-g="${esc(g)}" data-c="${esc(c)}" x="${x}" y="${y}" width="${cw - 3}" height="${ch - 3}" rx="4" fill="${col}" style="cursor:pointer"${tip(
-      `<b>${esc(g)} × ${esc(c)}</b><br>score ${fmt(d.score)} · ${d.dir < 0 ? "등급군 낮음" : "등급군 높음"}<br>${esc(d.case || "")}`)}/>`;
-  }));
-  el.innerHTML = s + "</svg>";
-  if (onClick) el.querySelectorAll("rect.cell").forEach((r) => r.addEventListener("click", () => onClick(r.dataset.g, r.dataset.c)));
-}
-
-/* distribution: good vs grade density with limits and margin zone */
-/* value distribution: good vs grade. With outliers the axis zooms to the core spread
-   (0.5–99.5% of both groups, always keeping limits and margin bands); everything outside
-   is gathered into edge bars with counts, and a mini map shows where the view sits. */
 let HISTMODE = "core", HISTVIEW = "dens";
 function histCore(e, groups, cnt, tot, dist, k, sd) {
   // core = good 0.5–99.5% ∪ grade 5–95% ∪ limits and margin bands; a rare grade's tail never sets the axis
@@ -266,6 +235,16 @@ function histCompare(el, dist) {
       s += `<path d="${p}L${x(last.hi)},${Hp - B}L${x(first.lo)},${Hp - B}Z" fill="url(#${gid})"/>`;
       s += `<path d="${p}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>`;
     });
+    // name each curve at its peak instead of sending the eye to a legend
+    const peak = (g) => dens[g].reduce((m, b) => (b.d > (m ? m.d : -1) ? b : m), null);
+    const pk = [[O, "정상", C.tealHi], [G, G, C.coralHi]].map(([g, nm, col]) => { const b = peak(g); return b && b.d > 0 ? { nm, col, x: (x(b.lo) + x(b.hi)) / 2, y: y(b.d) - 7 } : null; }).filter(Boolean);
+    if (pk.length === 2 && Math.abs(pk[0].x - pk[1].x) < 64 && Math.abs(pk[0].y - pk[1].y) < 15) pk[1].x += pk[1].x >= pk[0].x ? 40 : -40;
+    const lims = [dist.lower, dist.upper].filter((v) => v != null && v >= vlo && v <= vhi).map((v) => x(v));
+    pk.forEach((q) => {
+      let py = Math.max(T + 10, q.y);
+      if (py < T + 28 && lims.some((lx) => q.x > lx - 46 && q.x < lx + 62)) py = T + 28;   // keep clear of the limit's own label
+      s += `<text class="lab pk" x="${Math.max(L + 18, Math.min(W - R - 18, q.x))}" y="${py}" text-anchor="middle" style="fill:${q.col};paint-order:stroke;stroke:${C.panel};stroke-width:3px">${esc(q.nm)}</text>`;
+    });
   }
   rate.forEach((r) => {
     const g0 = gbin[r.i] || { share: 0, n: 0 };
@@ -310,7 +289,7 @@ function histCompare(el, dist) {
   const views = `<div class="seg mini histmode">${vbtn("dens", "분포")}${vbtn("log", "로그")}${vbtn("rate", "등급 비율")}</div>`;
   const leg = view === "rate"
     ? legend([{ label: `${G} 비율 (정상+${G} 중)`, color: C.coral, line: true }, { label: "95% 범위", color: C.coral }, { label: `마지널 ±${k}σ`, color: C.amberHi }])
-    : legend([{ label: "정상", color: C.teal, line: true }, { label: G, color: C.coral, line: true }, { label: `마지널 ±${k}σ`, color: C.amberHi }]);
+    : legend([{ label: `마지널 구간 (기준선 안쪽 ${k}σ)`, color: C.amberHi }]);
   el.innerHTML = `<div class="histhead">${leg}${views}${toggle}</div>` + s + "</svg>" + zoneStrip(e, cnt, dist, k, sd);
   el.querySelectorAll("[data-hm]").forEach((b) => b.onclick = () => { HISTMODE = b.dataset.hm; histCompare(el, dist); });
   el.querySelectorAll("[data-hv]").forEach((b) => b.onclick = () => { HISTVIEW = b.dataset.hv; histCompare(el, dist); });
@@ -334,13 +313,15 @@ function zoneStrip(e, cnt, dist, k, sd) {
     for (let i = 1; i < n; i++) add((e[i - 1] + e[i]) / 2, c[i] || 0);
   });
   const tot = (g) => tab[g].reduce((a, b) => a + b, 0) || 1;
-  const cell = (g, j) => { const v = tab[g][j]; return `<b>${v.toLocaleString()}</b><span>${fmt(v / tot(g) * 100, v && v / tot(g) < 0.001 ? 3 : 2)}%</span>`; };
   const rate = (j) => { const a = tab[G][j], b = tab[O][j]; return a + b ? fmt(a / (a + b) * 100, 2) + "%" : "–"; };
-  return `<div class="zones" style="grid-template-columns:72px repeat(${Z.length},1fr)">
-    <div></div>${Z.map((z) => `<div class="zh ${z[3]}">${z[0]}</div>`).join("")}
-    <div class="zl"><i style="background:${C.teal}"></i>정상</div>${Z.map((_, j) => `<div class="zc">${cell(O, j)}</div>`).join("")}
-    <div class="zl"><i style="background:${C.coral}"></i>${esc(G)}</div>${Z.map((_, j) => `<div class="zc">${cell(G, j)}</div>`).join("")}
-    <div class="zl">등급 비율</div>${Z.map((_, j) => `<div class="zc"><b>${rate(j)}</b></div>`).join("")}</div>`;
+  const sh = (g, j) => tab[g][j] / tot(g), ps = (v) => fmt(v * 100, v && v < 0.001 ? 3 : v < 0.1 ? 2 : 1) + "%";
+  // one 100% bar per group; every segment keeps its true width (2px floor so a non-empty zone stays visible)
+  const bar = (g, name) => `<div class="zb-l${g === G ? " g" : ""}">${name}</div><div class="zb-b">${Z.map((z, j) => tab[g][j] ? `<span class="${z[3]}" style="flex:${sh(g, j).toFixed(5)} 1 0"${tip(
+    `<b>${name} · ${z[0]}</b><br>${tab[g][j].toLocaleString()}개 (${ps(sh(g, j))})<br>이 구간의 등급 비율 ${rate(j)}`)}>${sh(g, j) >= 0.14 ? `${z[0]} ${ps(sh(g, j))}` : ""}</span>` : "").join("")}</div>`;
+  const small = (g) => Z.map((z, j) => (z[3] !== "in" && tab[g][j] && sh(g, j) < 0.14 ? `${z[0]} ${ps(sh(g, j))}` : "")).filter(Boolean).join(" · ");
+  const notes = [[O, "정상"], [G, G]].map(([g, nm]) => (small(g) ? `${esc(nm)}: ${small(g)}` : "")).filter(Boolean).join("　");
+  return `<div class="zbars">${bar(O, "정상")}${bar(G, esc(G))}</div>
+    <div class="zkey"><span><i class="in"></i>기준 안쪽</span><span><i class="mg"></i>마지널 구간</span><span><i class="out"></i>기준 밖</span>${notes ? `<span class="zn">${notes}</span>` : ""}</div>`;
 }
 
 /* effect over time (weekly or per unit): one path per layer + a single hover overlay */
@@ -584,4 +565,120 @@ function eggBasket(ratio, target, level) {
     s += `<path d="M6 ${y}h188" stroke="var(--s4-ink)" stroke-width="1.3" stroke-dasharray="4 3"/><text x="194" y="${y - 4}" text-anchor="end" style="font-size:10px;fill:var(--s4-ink)">목표</text>`;
   }
   return s + "</svg>";
+}
+
+/* ---------- small visual vocabulary of the signal screens ---------- */
+/* strength of |δ| (Cliff's delta); the usual cut points 0.147 / 0.33 / 0.474 for small / medium / large */
+const STRENGTH = ["", "미미", "약", "보통", "강", "매우 강"];
+const STRENGTH_ADV = ["", "아주 조금", "조금", "어느 정도", "뚜렷하게", "매우 뚜렷하게"];
+function strengthOf(theta) { const a = Math.abs(theta || 0); return a < 0.147 ? 1 : a < 0.33 ? 2 : a < 0.474 ? 3 : a < 0.75 ? 4 : 5; }
+function seg5(k, label) {
+  return `<span class="seg5"${tip("효과 크기 |δ| 기준 · 미미 &lt; 0.147 ≤ 약 &lt; 0.33 ≤ 보통 &lt; 0.474 ≤ 강 &lt; 0.75 ≤ 매우 강")}>${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= k ? "f" : ""}"></i>`).join("")}</span>${label ? `<em class="seg5l">${STRENGTH[k]}</em>` : ""}`;
+}
+function piDots(pi) {
+  if (pi == null) return `<span class="dim">–</span>`;
+  const k = Math.round(Math.max(0, Math.min(1, pi)) * 10);
+  return `<span class="dots"${tip(`<b>안정성 π ${fmt(pi, 2)}</b><br>기간을 블록으로 나눠 따로 계산했을 때 같은 방향으로 유의한 블록의 비율`)}>${Array.from({ length: 10 }, (_, i) => `<i class="${i < k ? "f" : ""}"></i>`).join("")}</span>`;
+}
+/* 5x5 pictogram of how values sit next to each other on the map (a symbol, not the data) */
+function mapGlyph(kind, size = 24) {
+  if (!kind) return "";
+  const c = size / 5, pts = { scatter: ["0,1", "3,0", "4,3", "1,4", "2,2"], binary: ["1,1", "3,3", "4,0"] };
+  let s = `<svg class="glyph" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">`;
+  for (let yy = 0; yy < 5; yy++) for (let xx = 0; xx < 5; xx++) {
+    let v;
+    if (kind === "smooth") v = Math.max(0, (xx + yy * 0.5 - 1.5) / 5);
+    else if (kind === "halo") { const d = Math.hypot(xx - 3.2, yy - 1.6); v = d < 1.2 ? 1 : d < 2.2 ? 0.5 : d < 3 ? 0.2 : 0.03; }
+    else if (kind === "step") v = xx >= 2 && yy <= 2 ? 1 : 0.03;
+    else v = pts[kind].includes(xx + "," + yy) ? 1 : 0.03;
+    const fill = kind === "binary" ? (v === 1 ? C.ink : C.grid) : C.coral, op = kind === "binary" ? 1 : 0.08 + 0.85 * Math.min(1, v);
+    s += `<rect x="${(xx * c + 0.6).toFixed(1)}" y="${(yy * c + 0.6).toFixed(1)}" width="${(c - 1.2).toFixed(1)}" height="${(c - 1.2).toFixed(1)}" rx="1.2" fill="${fill}" fill-opacity="${op.toFixed(2)}"/>`;
+  }
+  return s + "</svg>";
+}
+/* how a pair behaves on the map, from the screening columns of its result row */
+function contOf(m) {
+  const R = { discrete: ["binary", "0/1형"], scatter: ["scatter", "비연속"], step: ["step", "계단형"], tail: ["scatter", "극단값 주도"], small: [null, "효과 작음"] }[m.screen];
+  if (R) return { kind: R[0], name: R[1], bad: true };
+  if (m.retention == null) return { kind: null, name: "–", none: true };
+  return m.tail_share > 0.5 ? { kind: "halo", name: "전이 띠" } : { kind: "smooth", name: "연속" };
+}
+/* where the grade group sits relative to the limit on the side it leans to */
+function distPos(dist, theta) {
+  if (!dist || !dist.edges || !dist.edges.length) return null;
+  const up = theta >= 0, L = up ? dist.upper : dist.lower, name = up ? "상한" : "하한";
+  if (L == null) return { name, none: true };
+  const e = dist.edges, n = e.length, c = dist.counts[dist.grade] || [], tot = c.reduce((a, b) => a + b, 0);
+  if (!tot) return null;
+  const sd = dist.sigma_good, k = dist.k_sigma || 2, m = sd ? k * sd : 0;
+  let out = 0, marg = 0, cum = 0, med = null, open = false;
+  const mid = (i) => (i === 0 ? e[0] - 1e-12 : i === n ? e[n - 1] + 1e-12 * Math.max(1, Math.abs(e[n - 1])) : (e[i - 1] + e[i]) / 2);
+  for (let i = 0; i <= n; i++) {
+    const v = mid(i), x = c[i] || 0;
+    if (up ? v >= L : v < L) out += x; else if (m && (up ? v >= L - m : v < L + m)) marg += x;
+    if (med == null && cum + x >= tot / 2 && x) {
+      if (i === 0 || i === n) { med = i === 0 ? e[0] : e[n - 1]; open = true; } else med = e[i - 1] + (e[i] - e[i - 1]) * ((tot / 2 - cum) / x);
+    }
+    cum += x;
+  }
+  const d = sd ? (up ? L - med : med - L) / sd : null;   // > 0: inside the limit
+  return { name, up, d, out: out / tot, marg: marg / tot, open, k, sd };
+}
+function distPosText(p) {
+  if (!p) return { main: "–", sub: "", cls: "" };
+  if (p.none) return { main: "기준선 없음", sub: `${p.name} 미설정`, cls: "dim" };
+  const pc = (v) => fmt(v * 100, v < 0.1 ? 1 : 0) + "%";
+  const sub = p.out >= 0.5 ? `${pc(p.out)}가 ${p.name} 밖` : p.out + p.marg >= 0.005 ? `마지널 ${pc(p.marg)} · 밖 ${pc(p.out)}` : "마지널 구간 밖";
+  if (p.d == null) return { main: `${p.name} 밖 ${pc(p.out)}`, sub: "", cls: "" };
+  const far = p.d > p.k;
+  const sg = (v) => (v > 20 ? "20σ 이상" : `${fmt(v, 1)}σ`);   // a near-constant good group makes sigma tiny: cap the read-out
+  return { main: p.d < 0 ? `${p.name} 밖 ${p.open && -p.d <= 20 ? "≥ " : ""}${sg(-p.d)}` : `${p.name} 안쪽 ${sg(p.d)}`, sub, cls: p.d < 0 ? "over" : far ? "far" : "near" };
+}
+/* mini distribution for a list row or a card: good vs grade as step areas, limits, marginal bands */
+function miniDist(dist, w, h, opts = {}) {
+  if (!dist || !dist.edges || !dist.edges.length) return "";
+  const e = dist.edges, n = e.length, groups = [dist.good_grade, dist.grade], k = dist.k_sigma || 2, sd = dist.sigma_good;
+  const cnt = {}, tot = {};
+  groups.forEach((g) => { cnt[g] = dist.counts[g] || []; tot[g] = cnt[g].reduce((a, b) => a + b, 0) || 1; });
+  const [vlo, vhi] = histCore(e, groups, cnt, tot, dist, k, sd);
+  const lab = !!opts.label, T = lab ? 15 : 3, base = h - 1.5, x = scale(vlo, vhi, 1, w - 1);
+  let s = `<svg class="mini" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="정상과 ${esc(dist.grade)} 분포">`;
+  const zone = (a, b) => { const lo = Math.max(Math.min(a, b), vlo), hi = Math.min(Math.max(a, b), vhi); if (hi > lo) s += `<rect x="${x(lo).toFixed(1)}" y="${T - 2}" width="${(x(hi) - x(lo)).toFixed(1)}" height="${(base - T + 2).toFixed(1)}" fill="${C.margin}"/>`; };
+  if (sd && dist.lower != null) zone(dist.lower, dist.lower + k * sd);
+  if (sd && dist.upper != null) zone(dist.upper - k * sd, dist.upper);
+  const paths = groups.map((g) => {
+    const bins = []; let mx = 0;
+    for (let i = 1; i < n; i++) { if (e[i] <= vlo || e[i - 1] >= vhi) continue; const d = (cnt[g][i] || 0) / tot[g] / ((e[i] - e[i - 1]) || 1e-9); bins.push([Math.max(e[i - 1], vlo), Math.min(e[i], vhi), d]); mx = Math.max(mx, d); }
+    return { bins, mx };
+  });
+  paths.forEach(({ bins, mx }, gi) => {   // each group to its own peak: shapes are compared, not heights
+    if (!bins.length || !mx) return;
+    const y = (d) => base - (d / mx) * (base - T - 1), col = gi ? C.coral : C.teal;
+    let p = ""; bins.forEach((b, i) => { p += `${i ? "L" : "M"}${x(b[0]).toFixed(1)},${y(b[2]).toFixed(1)}L${x(b[1]).toFixed(1)},${y(b[2]).toFixed(1)}`; });
+    s += `<path d="${p}L${x(bins[bins.length - 1][1]).toFixed(1)},${base}L${x(bins[0][0]).toFixed(1)},${base}Z" fill="${col}" fill-opacity=".15"/><path d="${p}" fill="none" stroke="${col}" stroke-width="${opts.stroke || 1.5}" stroke-linejoin="round"/>`;
+  });
+  [["하한", dist.lower], ["상한", dist.upper]].forEach(([nm, v]) => {
+    if (v == null || v < vlo || v > vhi) return;
+    s += `<line x1="${x(v).toFixed(1)}" x2="${x(v).toFixed(1)}" y1="${T - 3}" y2="${base}" stroke="${C.amberHi}" stroke-width="1.3" stroke-dasharray="3 2.5"/>`;
+    if (lab) s += `<text x="${Math.max(14, Math.min(w - 14, x(v))).toFixed(1)}" y="10" text-anchor="middle" style="fill:${C.amberHi};font-weight:650;font-size:10.5px">${nm}</text>`;
+  });
+  return s + `<line x1="1" x2="${w - 1}" y1="${base}" y2="${base}" stroke="${C.axis}"/></svg>`;
+}
+/* a value on a 0..1 track with shaded bands and one dashed reference line */
+function gaugeTrack(v, stops, ref, color) {
+  const w = 150; let s = `<svg class="gtrack" width="100%" height="22" viewBox="0 0 ${w} 22" preserveAspectRatio="none">`, x0 = 0;
+  const shade = [C.grid, C.axis, mixHex(C.axis, C.ink3, 0.45), mixHex(C.axis, C.ink3, 0.9)];
+  stops.forEach((to, i) => { s += `<rect x="${x0 * w + (i ? 1 : 0)}" y="8" width="${Math.max((to - x0) * w - (i ? 1 : 0), 0)}" height="6" rx="2" fill="${shade[Math.min(i, 3)]}"/>`; x0 = to; });
+  if (ref != null) s += `<line x1="${ref * w}" x2="${ref * w}" y1="2" y2="20" stroke="${C.ink}" stroke-width="1.4" stroke-dasharray="2 2"/>`;
+  return s + `<circle cx="${Math.max(0.04, Math.min(0.96, v)) * w}" cy="11" r="6" fill="${color || C.teal}" stroke="${C.panel}" stroke-width="2"/></svg>`;
+}
+/* the limit, the marginal band inside it, the good mean and the grade median on one sigma axis */
+function limitAxis(p, goodSigma) {
+  if (!p || p.none || p.d == null) return "";
+  const w = 150, u = 15, xl = p.up ? 104 : 46, dir = p.up ? -1 : 1, X = (sig) => Math.max(6, Math.min(w - 6, xl + dir * sig * u));
+  let s = `<svg class="gtrack" width="100%" height="26" viewBox="0 0 ${w} 26" preserveAspectRatio="xMidYMid meet"><line x1="4" x2="${w - 4}" y1="13" y2="13" stroke="${C.axis}" stroke-width="2"/>`;
+  const a = X(0), b = X(p.k);
+  s += `<rect x="${Math.min(a, b)}" y="7" width="${Math.abs(b - a)}" height="12" fill="${C.margin}"/><line x1="${xl}" x2="${xl}" y1="2" y2="24" stroke="${C.amberHi}" stroke-width="1.6" stroke-dasharray="3 2"/>`;
+  if (goodSigma != null) s += `<circle cx="${X(goodSigma)}" cy="13" r="5" fill="${C.teal}" stroke="${C.panel}" stroke-width="2"/>`;
+  return s + `<circle cx="${X(p.d)}" cy="13" r="6" fill="${C.coral}" stroke="${C.panel}" stroke-width="2"/></svg>`;
 }
