@@ -136,7 +136,7 @@ function ring(pct, label, sub) {
 function signalMap(el, cells, grades, checks, onClick) {
   if (!grades.length || !checks.length) { el.innerHTML = `<div class="empty">신호 없음</div>`; return; }
   const W = el.clientWidth || 800, L = 64, T = 8, B = 70;
-  const cw = Math.max(14, (W - L) / checks.length), ch = Math.min(31, Math.max(18, cw * 0.9));
+  const cw = Math.max(8, (W - L - 12) / checks.length), ch = Math.min(31, Math.max(18, cw * 1.2)); // fit the card width
   const H = T + grades.length * ch + B;
   const max = Math.max(...cells.map((c) => c.score), 1e-9);
   const map = new Map(cells.map((c) => [c.g + "|" + c.c, c]));
@@ -144,7 +144,7 @@ function signalMap(el, cells, grades, checks, onClick) {
   grades.forEach((g, i) => { s += `<text x="${L - 10}" y="${T + i * ch + ch / 2 + 4}" text-anchor="end">${esc(g)}</text>`; });
   checks.forEach((c, j) => {
     const x = L + j * cw + cw / 2;
-    s += `<text transform="translate(${x + 3} ${T + grades.length * ch + 10}) rotate(55)" text-anchor="start">${esc(c.replace("check_", ""))}</text>`;
+    s += `<text transform="translate(${x + 3} ${T + grades.length * ch + 10}) rotate(60)" text-anchor="start"${cw < 13 ? ' style="font-size:9px"' : ""}>${esc(c.replace("check_", ""))}</text>`;
   });
   grades.forEach((g, i) => checks.forEach((c, j) => {
     const d = map.get(g + "|" + c);
