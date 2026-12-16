@@ -14,6 +14,7 @@ import pandas as pd
 
 from ..adapters.base import CheckMeta
 from ..adapters.policy import first_fail_index
+from .screen import CHECK_COLS, SCREEN_COLS, ScreenParams, build_map_index, check_screen
 
 INF_ORDER = np.iinfo(np.int64).max
 
@@ -30,6 +31,7 @@ class UnitContext:
     stage_reach: dict[str, dict[str, bool]] # fail_stage -> check_stage -> measured after failure?
     k_sigma: float = 2.0
     bin_edges_version: str = ""
+    screen: ScreenParams | None = None      # None: no screening statistics (older callers)
 
 
 # --------------------------------------------------------------------------- #
@@ -115,7 +117,11 @@ def compute_unit(frame: pd.DataFrame, labels: pd.Series, ctx: UnitContext, unit_
 
     stats_rows: list[dict] = []
     assoc_rows: list[dict] = []
+    screen_rows: list[dict] = []
+    check_rows: list[dict] = []
     is_good = gidx == good_i
+    sp = ctx.screen
+    mp = build_map_index(frame, eidx, E, sp) if sp is not None else None
 
     for c in ctx.checks:
         if c.check_code not in frame.columns:
@@ -174,12 +180,24 @@ def compute_unit(frame: pd.DataFrame, labels: pd.Series, ctx: UnitContext, unit_
         gv_sorted = np.sort(v[valid & is_good])
         n0 = len(gv_sorted)
         u = np.zeros(G)
+        other = lt = le = None
         if n0 > 0:
             other = valid & ~is_good
             vo = v[other]
             lt = np.searchsorted(gv_sorted, vo, side="left")
             le = np.searchsorted(gv_sorted, vo, side="right")
             u = np.bincount(gidx[other], weights=lt + 0.5 * (le - lt), minlength=G)
+
+        sc = check_screen(v, valid, gidx, G, good_i, gv_sorted, sp, mp, (other, lt, le)) if sp is not None else None
+        if sc is not None:
+            mm = sc["map"] or {}
+            check_rows.append({
+                "tray_id": unit_id, "stage_code": c.stage_code, "check_code": c.check_code,
+                "n": int(n_valid.sum()), "sigma_zero": bool(sc["sigma_r"] <= 0),
+                "n_ext": int(sc["n_ext"].sum()), "n_bridge": int(sc["n_bridge"].sum()),
+                "moran_num": mm.get("moran_num", np.nan), "moran_den": mm.get("moran_den", np.nan),
+                "map_n": mm.get("n", 0), "map_ext": mm.get("ext_n", 0), "map_ext_adj": mm.get("ext_adj", 0),
+                "halo_sum": mm.get("halo_sum", 0.0), "halo_cnt": mm.get("halo_cnt", 0.0)})
 
         for gi, grade in enumerate(groups):
             nv = int(n_valid[gi])
@@ -223,6 +241,26 @@ def compute_unit(frame: pd.DataFrame, labels: pd.Series, ctx: UnitContext, unit_
                 "coverage": float(nv / group_total[gi]) if group_total[gi] else np.nan,
                 "extra_json": "",
             })
+            if sc is not None:
+                ac, ncg, nc0 = sc["auc_core"][gi], sc["n_core"][gi], sc["n_core_good"]
+                row = {"tray_id": unit_id, "stage_code": c.stage_code, "group_grade": grade,
+                       "check_code": c.check_code, "n": nv, "n_good": n0, "effect": float(delta),
+                       "core_effect": float(2 * ac - 1) if np.isfinite(ac) else np.nan,
+                       # a few elements with a perfect separation must not look precise: floor on the error
+                       "core_se": (float(max(2 * hanley_mcneil_se(np.array([ac]), np.array([ncg]), np.array([nc0]))[0],
+                                             0.5 / np.sqrt(3 * ncg)) * np.sqrt(deff))
+                                   if np.isfinite(ac) and ncg >= 5 and nc0 >= 5 else np.nan),
+                       "n_core": int(ncg), "n_core_good": int(nc0), "n_ext": int(sc["n_ext"][gi]),
+                       "n_bridge": int(sc["n_bridge"][gi]),
+                       "map_effect": np.nan, "smooth_effect": np.nan, "map_se": np.nan, "n_map": 0, "n_map_good": 0}
+                m_ = sc["map"]
+                if m_ is not None and m_["n_map"][gi] > 0 and m_["n_map"][good_i] > 0:
+                    ar, as_ = m_["auc_raw"][gi], m_["auc_smooth"][gi]
+                    row.update(map_effect=float(2 * ar - 1), smooth_effect=float(2 * as_ - 1),
+                               map_se=float(2 * hanley_mcneil_se(np.array([ar]), np.array([m_["n_map"][gi]]),
+                                                                 np.array([m_["n_map"][good_i]]))[0] * np.sqrt(deff)),
+                               n_map=int(m_["n_map"][gi]), n_map_good=int(m_["n_map"][good_i]))
+                screen_rows.append(row)
 
     # first-fail share per grade x gate check (spec 5.2, v3)
     ff_rows = []
@@ -240,4 +278,9 @@ def compute_unit(frame: pd.DataFrame, labels: pd.Series, ctx: UnitContext, unit_
     first_fail = pd.DataFrame(ff_rows, columns=["tray_id", "group_grade", "gate_check_code", "n_first_fail"])
     first_fail = first_fail.astype({"tray_id": str, "group_grade": str, "gate_check_code": str, "n_first_fail": np.int64})
     groups_df = pd.DataFrame({"tray_id": unit_id, "group_grade": groups, "n_elements": group_total})
-    return {"unit_stats": stats, "unit_assoc": assoc, "first_fail": first_fail, "groups": groups_df}
+    out = {"unit_stats": stats, "unit_assoc": assoc, "first_fail": first_fail, "groups": groups_df}
+    if sp is not None:
+        out["unit_screen"] = pd.DataFrame(screen_rows, columns=SCREEN_COLS)
+        out["unit_checkshape"] = pd.DataFrame(check_rows, columns=CHECK_COLS)
+        out["_screen_tag"] = sp.tag(mp is not None)
+    return out

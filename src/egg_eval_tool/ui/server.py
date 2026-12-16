@@ -459,7 +459,10 @@ class App:
 
     # ---- form view of the most-changed settings (YAML stays the source of truth) ----
     FORM_KEYS = [("data", "date_from"), ("data", "date_to"), ("work", "max_workers"), ("work", "memory_budget_gb"),
-                 ("work", "supervisor", "db_max_concurrent")]
+                 ("work", "supervisor", "db_max_concurrent"),
+                 ("analysis", "screen", "min_effect"), ("analysis", "screen", "tail_share_max"),
+                 ("analysis", "screen", "valley_min"), ("analysis", "screen", "retention_min"),
+                 ("analysis", "screen", "mode_mass_max"), ("analysis", "screen", "backfill")]
 
     def config_form(self) -> dict:
         cfg = self.job.config
@@ -490,7 +493,7 @@ class App:
                 if not isinstance(nxt, dict):
                     nxt = node[k] = {}
                 node = nxt
-            if v in ("", None):
+            if v in ("", None) or (v is False and path[-1] == "backfill"):
                 node.pop(path[-1], None)
             else:
                 node[path[-1]] = v

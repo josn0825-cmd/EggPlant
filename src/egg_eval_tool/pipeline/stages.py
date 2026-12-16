@@ -17,10 +17,12 @@ from ..adapters.loader import instantiate
 from ..adapters.policy import resolve_labels
 from ..config import Job
 from ..methods.association import UnitContext, element_fail_info
+from ..methods.screen import ScreenParams
 from ..state.store import FileStateStore, Status
 
 S2 = "S2_unit_association"
 UNIT_TABLES = ("unit_stats", "unit_assoc", "first_fail", "groups")
+SCREEN_TABLES = ("unit_screen", "unit_checkshape")   # written when the strategy provides them
 
 
 @dataclass
@@ -194,7 +196,7 @@ def unit_context_from(shared: dict, good_grade: str) -> UnitContext:
         bin_edges={k: np.asarray(v, dtype=float) for k, v in s1["bin_edges"].items()},
         sigma_good={k: float(v) if v is not None else float("nan") for k, v in s1["sigma_good"].items()},
         stage_reach=s1["stage_reach"], k_sigma=float(s1.get("k_sigma", 2.0)),
-        bin_edges_version=s1["bin_edges_version"],
+        bin_edges_version=s1["bin_edges_version"], screen=shared.get("screen"),
     )
 
 
@@ -215,13 +217,21 @@ def _worker_job(cfg: dict, base_dir: str) -> Job:
     return _WORKER_CACHE["job"]
 
 
-def s2_unit_status(store: FileStateStore, unit_id: str, bin_version: str) -> Status:
+def s2_unit_status(store: FileStateStore, unit_id: str, bin_version: str, need_screen: bool = False) -> Status:
+    """``need_screen``: also treat a tray committed without screening statistics as not done
+    (``analysis.screen.backfill``: older trays are processed again to fill them in)."""
     st = store.get_unit_status(unit_id, S2)
     if st is Status.DONE:
         marker = json.loads((store.unit_dir(unit_id, S2) / "_DONE.json").read_text())
         if marker.get("bin_edges_version") != bin_version:
             return Status.INCOMPLETE
+        if need_screen and not marker.get("screen"):
+            return Status.INCOMPLETE
     return st
+
+
+def screen_backfill(cfg: dict) -> bool:
+    return bool((cfg.get("analysis", {}).get("screen", {}) or {}).get("backfill", False))
 
 
 # Set inside supervised worker processes: phase callback and the shared DB-query semaphore.
@@ -251,6 +261,7 @@ def process_unit(cfg: dict, base_dir: str, unit: dict, shared_payload: dict) -> 
             "predictors": [CheckMeta(**c) for c in shared_payload["predictors"]],
             "gates": [CheckMeta(**c) for c in shared_payload["gates"]],
             "s1": shared_payload["s1"],
+            "screen": ScreenParams.from_config(cfg) if (cfg["analysis"].get("screen", {}) or {}).get("enabled", True) else None,
         }
         uctx = unit_context_from(shared, job.policy.good_grade())
         if DB_SEM is not None:
@@ -277,14 +288,15 @@ def process_unit(cfg: dict, base_dir: str, unit: dict, shared_payload: dict) -> 
         del frame
         _phase("write")
         tmp = store.tmp_dir(unit_ref.unit_id, S2)
-        for name in UNIT_TABLES:
+        for name in UNIT_TABLES + tuple(t for t in SCREEN_TABLES if t in tables):
             tables[name].to_parquet(tmp / f"{name}.parquet", index=False, compression="zstd")
         if os.environ.get("EGG_EVAL_FAULT_FAIL_UNIT") == unit_ref.unit_id:
             raise RuntimeError("test hook: this tray always fails")
         if os.environ.get("EGG_EVAL_FAULT_BEFORE_COMMIT") == unit_ref.unit_id:
             os._exit(17)  # test hook: crash after writing, before commit
         store.commit_unit(unit_ref.unit_id, S2, tmp, meta={
-            "bin_edges_version": uctx.bin_edges_version, "unit_time": unit_ref.unit_time, "rows": n_rows})
+            "bin_edges_version": uctx.bin_edges_version, "unit_time": unit_ref.unit_time, "rows": n_rows,
+            "screen": tables.get("_screen_tag")})
         tmp = None
         return {"unit_id": unit_ref.unit_id, "status": "done", "seconds": round(time.time() - t0, 3),
                 "load_seconds": round(t_load, 3), "rows": n_rows}

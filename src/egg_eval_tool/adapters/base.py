@@ -24,6 +24,8 @@ META_COLUMNS = [
     "position_ring",
     "position_sector",
     "position_edge",
+    "position_x",      # map coordinates of the element on its egg (optional; enable the map screening)
+    "position_y",
     "farm_id",
 ]
 RESERVED_COLUMNS = KEY_COLUMNS + [LABEL_COLUMN] + META_COLUMNS

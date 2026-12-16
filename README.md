@@ -58,6 +58,7 @@ policy:
 **WideFrame 규칙**
 - 필수 컬럼: `tray_id, egg_id, element_id, grade_code` + 요청한 check 컬럼. 메타(`stage_code, check_time, equipment_id, position_*, farm_id`)는 있으면 사용합니다.
 - check 값은 **float32**, 결측은 NaN, 문자열 키/메타는 categorical 권장.
+- `position_x, position_y`(egg 안에서 element의 위치, 숫자)가 있으면 맵 연속성 판정(§9 신호 선별)에 씁니다. 없으면 그 판정만 건너뜁니다.
 - **재검사는 adapter가 최종 측정값 + 최종 등급 1행으로 정리**합니다. element 키가 중복되면 계약 오류로 처리합니다.
 - 데이터 소스가 long 형태라면 wide 변환과 그 메모리 관리는 adapter 책임입니다.
 
@@ -155,6 +156,7 @@ python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서만 �
 | 안정성 π | 기간을 시간 블록으로 나눠(기본 10, 블록당 tray ≥ `stability_min_units_per_block`가 되도록 자동 축소) 블록마다 메타·축소 → 부호가 같고 lfsr < 기준인 블록 비율(분모 = 데이터가 있는 블록 수, 최소 3) |
 | score A | \|θ̃\| × π, lfsr < `score.lfsr_max` 그리고 π ≥ `score.pi_min`. 도달률 < 0.5인 쌍은 비례 강등(§5.11) |
 | score C | 마지널 구간(기준선 안쪽 `margin.k_sigma`·σ_정상 이내)에 든 원소를 기준선에 가까울수록 크게(기준선 1 → 구간 안쪽 끝 0, 선형) 세어, 등급군 비율이 정상군의 몇 배인지 로그 → 축소(ash) × π. S2 히스토그램으로 계산(재조회 없음). 구간 안 등급 원소가 `margin.min_count`(기본 10)개 미만이면 0. 보조 열: `margin_n`(구간 안 등급 원소 수), `margin_lift`(가중 배수) |
+| 신호 선별 | score A·C 계산 뒤, 0/1형·극단값 주도·맵 비연속·효과 작음에 해당하는 쌍의 점수를 0으로 내리고 사유를 남김(아래 "신호 선별") |
 | CASE(§5.13) | 유의 쌍을 판정항목 여부로 case1/2/3, 판정항목인데 유의하지 않으면 case1_weak, 등급 간 방향이 반대면 표시 |
 | 중요도 | volume = Σ_g w_g·score A(w_g = 불합격 원소 중 등급 g 점유율), critical = max_g score A |
 | 판정 기여율 | 등급별 최초 불합격 판정항목 비율 + 주별 추세: 그 주 등급 불합격 수로 가중한 기울기, 불합격 `trend.min_week_fails`(5) 미만 주 제외, 쓸 수 있는 주 `trend.min_weeks`(4) 미만이면 0. `trend_z`(기울기 / 이항 표준오차)가 \|z\| ≥ 2일 때만 화면에 증가·감소 표시 |
@@ -163,6 +165,29 @@ python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서만 �
 주 단위 병합(§5.9): 한 주(ISO week)의 tray가 모두 커밋되면 `unit_stats`를 `.state/stats_weekly/<yyyy-Www>.parquet`로 합산하고 tray 폴더의 통계 파일을 지웁니다(tray는 DONE 그대로, 체크섬 갱신). 중간에 끊겨도 다시 돌리면 이어서 합니다. 재조회 없이 집계를 몇 번이든 다시 돌릴 수 있습니다.
 
 규모: 등급 × 항목 8만 쌍 × tray 250개(2천만 행) 집계가 약 20초, 메모리 약 2GB 증가(2코어 기준). tray 수에 거의 비례합니다.
+
+### 신호 선별 (가비지 후보)
+
+표본이 크면 아주 작은 차이도, 몇 개의 극단값도 "유의"로 나옵니다. 목표는 기준선 근처에서 **연속적으로** 움직이는 항목을 찾는 것이므로, 아래에 해당하는 (등급, 항목) 쌍은 순위에서 내립니다. 지우지는 않습니다: `score`·`score_C`를 0으로 두고 원래 점수는 `score_raw`, 사유는 `screen`에 남기며, 판별 리스트의 "가비지 후보" 탭과 엑셀 "가비지 후보" 시트에서 볼 수 있습니다. 그 등급의 판정항목은 내리지 않고 수치만 붙입니다.
+
+값은 tray마다 정상군 기준 강건 단위로 봅니다: z = (값 − 정상군 중앙값) / σ_r, σ_r = (정상군 84 % 분위 − 16 % 분위) / 2. \|z\| ≤ `body_sigma`(4)는 **몸통**, 그 밖 `extreme_sigma`(6)까지는 **중간 구간**, 그보다 멀면 **극단**입니다. σ_r = 0(정상군 절반 이상이 한 값)이면 그 값이 아닌 것은 모두 극단입니다.
+
+| 사유 (`screen`) | 뜻 | 판정 |
+|---|---|---|
+| `discrete` 이산형 | 값이 사실상 0/1 | 가장 흔한 값 하나의 점유율 ≥ `mode_mass_max`(0.95), 또는 σ_r = 0인 tray가 절반 이상 |
+| `tail` 극단값 주도 | 차이가 흩어진 극단값에서만 나옴 | 꼬리 기여율 > `tail_share_max`(0.5)이고 극단값에 이어지는 흐름이 없으며, 몸통만의 효과가 최소 효과를 넘지 못함 |
+| `step` 계단형 | 극단값이 한 구역에 뭉쳐 있지만 경계가 칼같음 | 위와 같되 극단값의 이웃이 대부분 극단값(`adjacent_min` 0.5 이상) |
+| `scatter` 맵 비연속 | 이웃한 element끼리 값이 따로 놂 | 이웃 9개 중앙값으로 고른 뒤의 효과가 원래 효과의 `retention_min`(0.5) 미만(오차 2배 여유) |
+| `small` 효과 작음 | 차이가 있어도 너무 작음 | \|효과\| − `confidence_z`·SE ≤ `min_effect`(0.05, δ 단위), 또는 몸통 효과와 전체 효과의 부호가 반대 |
+
+극단값이 주도하더라도 **이어지는 흐름**이 있으면 살립니다. 중간 구간 원소 수 / 극단 원소 수 ≥ `valley_min`(0.2)이고, 좌표가 있으면 극단값 둘레의 비극단 이웃이 같은 방향으로 평균 `halo_min`(0.5)σ 이상 치우쳐 있어야 합니다(급변하더라도 그 둘레에 전이 띠가 있는 경우).
+
+- 계산 위치: 몸통 효과·구간별 개수·맵 통계는 S2에서 tray마다 계산해 `unit_screen`(tray × 등급 × 항목), `unit_checkshape`(tray × 항목)로 저장합니다. 맵 통계는 tray마다 고르게 뽑은 egg `map.eggs_per_tray`(10)개에서, element마다 가까운 이웃 `map.neighbors`(8)개로 계산합니다(이웃 간격의 2.5배보다 먼 이웃은 제외). 값은 ±`extreme_sigma`로 잘라서 씁니다.
+- 근거 수준(`screen_basis`): 이 통계가 있는 tray가 `min_coverage`(0.5) 이상이면 `raw`, 아니면 `hist` — 저장된 히스토그램만으로 판정합니다(양 끝 구간을 극단으로 봄). `hist`에서는 이산형과, 차이가 양 끝 구간에만 있는 경우만 잡히고 맵 판정은 없습니다.
+- 이 기능 이전에 처리한 tray에는 통계가 없습니다. `analysis.screen.backfill: true`(설정 화면의 "이전 tray 다시 계산")로 두고 재개하면 그런 tray만 다시 조회해 채웁니다. 꺼 두면 새로 처리하는 tray부터 쌓입니다.
+- 끄기: `analysis.screen.enabled: false`(S2 통계와 S3 판정 모두), 맵 통계만 끄려면 `analysis.screen.map.enabled: false`.
+- 추가 열(`meta_assoc`): `screen, screen_basis, score_raw, core_theta`(몸통 효과), `tail_share`(꼬리 기여율), `ext_share`, `valley_ratio`(중간값 비율), `retention`(평활 유지율), `moran`(Moran's I), `halo`(전이 띠), `ext_adjacent, mode_mass, screen_trays`. 실행 요약은 `results_info.json`의 `screen`.
+- 비용: tray 계산 시간이 항목 하나당 약 2 ms 늘어납니다(합성 tray, 2코어 기준. 대부분 맵 통계이며 `map.eggs_per_tray`에 비례).
 
 엑셀 시트 구성은 §12를 보세요.
 
@@ -219,6 +244,8 @@ python -m egg_eval_tool aggregate --config job.yaml --no-replay-build
 - 불합격 뒤 측정을 멈추는 단계에서는 기준을 완화했을 때 그 뒤 결과를 알 수 없어 통과로 셉니다(`released_uncertain`로 따로 표시).
 - 3개 이상 항목을 동시에 움직이는 탐색은 아직 없습니다(1~2개).
 - `data_margin_edge`(데이터 기반 마지널 경계)는 비워 둡니다.
+- 신호 선별의 기본 임계값은 합성 신호(완만한 증가 · 전이 띠가 있는 급변 · 칼같은 경계 · 0/1형 · 낱개로 튀는 값)로만 맞췄습니다. 실제 결과를 보며 `analysis.screen.*`을 조정해야 합니다.
+- 맵 연속성은 egg 안에서만 봅니다(egg 사이, tray 사이의 위치 관계는 쓰지 않음).
 - 화면은 밝은 테마만 지원합니다.
 
 ## 워커 운영 (S2)

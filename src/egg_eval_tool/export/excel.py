@@ -131,6 +131,18 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
         c = c.sort_values("score" if kind != "case1_weak" else "group_grade", ascending=kind == "case1_weak")
         return _fmt(c, {**pair_cols, "two_sided_dir": "방향", "opposite_across_grades": "등급 간 반대"})
 
+    def screened_sheet():
+        """Significant pairs set aside by the signal screening, with the reason and its evidence."""
+        names = {"discrete": "이산형", "tail": "극단값 주도", "step": "계단형", "scatter": "맵 비연속", "small": "효과 작음"}
+        c = cases[cases["case_type"] == "screened"][["group_grade", "check_code"]]
+        c = c.join(full, on=["group_grade", "check_code"], rsuffix="_m").sort_values("score_raw", ascending=False)
+        c["screen"] = c["screen"].map(names).fillna(c["screen"])
+        cols = {"group_grade": "등급", "check_code": "평가항목", "screen": "걸러진 이유", "score_raw": "이전 score A",
+                "theta_shrunk": "효과 δ", "core_theta": "몸통 효과", "tail_share": "꼬리 기여율",
+                "valley_ratio": "중간값 비율", "retention": "평활 유지율", "moran": "Moran's I", "halo": "전이 띠",
+                "screen_basis": "근거", "screen_trays": "정밀 통계 tray"}
+        return c[[k for k in cols if k in c.columns]].rename(columns=cols)
+
     sheets = {
         "README": readme,
         "등급요약": by_grade,
@@ -141,6 +153,7 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
                                                                      rsuffix="_m"),
                           {**pair_cols, "two_sided_dir": "방향"}),
         "CASE1_약함": case_sheet("case1_weak"),
+        **({"가비지 후보": screened_sheet()} if (cases["case_type"] == "screened").any() else {}),
         "판정기여율": ffs.rename(columns={"group_grade": "등급", "gate_check_code": "판정항목", "n_first_fail": "최초 불합격 수",
                                      "share": "기여율", "trend_slope": "주별 추세", "trend_z": "추세 z", "trend_weeks": "추세 주 수"}),
         "전체 점수": _fmt(meta.sort_values("score", ascending=False), pair_cols),

@@ -148,19 +148,65 @@ def _margin(m: pd.DataFrame, job: Job, stats: pd.DataFrame | None, profile: dict
     return m.drop(columns=["log_lift"])
 
 
+SCREEN_COLS = ["screen", "screen_basis", "score_raw", "core_theta", "tail_share", "ext_share", "valley_ratio",
+               "retention", "moran", "halo", "ext_adjacent", "mode_mass", "screen_trays"]
+
+
+def _screen_demo(m: pd.DataFrame, seed: int) -> pd.DataFrame:
+    """Sample screening columns so the screens show the feature before real results exist: about
+    one in seven significant non-gate pairs is set aside, with values that fit its reason."""
+    r = np.random.default_rng(seed + 4242)   # own stream: the other sample tables stay as they were
+    m = m.reset_index(drop=True)
+    n = len(m)
+    th = m["theta_shrunk"].to_numpy(float)
+    m["score_raw"] = m["score"].astype(float)
+    m["screen"], m["screen_basis"], m["screen_trays"] = "", "raw", 24
+    m["core_theta"] = th * r.uniform(0.85, 1.0, n)
+    m["tail_share"] = r.uniform(0.0, 0.12, n)
+    m["ext_share"] = r.uniform(0.0, 0.01, n)
+    m["valley_ratio"] = np.nan
+    m["retention"] = r.uniform(0.75, 1.35, n)
+    m["moran"] = r.uniform(0.08, 0.6, n)
+    m["halo"], m["ext_adjacent"] = np.nan, np.nan
+    m["mode_mass"] = r.uniform(0.08, 0.3, n)
+    cand = np.flatnonzero((m["score"].to_numpy() > 0) & ~m["known_here"].to_numpy(bool))
+    pick = cand[r.random(len(cand)) < 0.15]
+    why = r.choice(["discrete", "tail", "step", "scatter", "small"], size=len(pick), p=[0.25, 0.25, 0.1, 0.25, 0.15])
+    for i, w in zip(pick, why):
+        m.loc[i, "screen"] = w
+        if w == "discrete":
+            m.loc[i, ["mode_mass", "tail_share", "core_theta", "valley_ratio"]] = [r.uniform(0.96, 0.999), 1.0, 0.0, 0.0]
+        elif w in ("tail", "step"):
+            m.loc[i, ["tail_share", "core_theta", "valley_ratio", "ext_share"]] = [
+                r.uniform(0.8, 1.0), th[i] * r.uniform(0, 0.05), r.uniform(0.0, 0.1), r.uniform(0.3, 0.9)]
+            m.loc[i, ["halo", "ext_adjacent"]] = [r.uniform(0.0, 0.3), r.uniform(0.7, 1.0) if w == "step" else r.uniform(0, 0.2)]
+        elif w == "scatter":
+            m.loc[i, ["retention", "moran"]] = [r.uniform(0.0, 0.3), r.uniform(0.0, 0.04)]
+        else:
+            m.loc[i, "core_theta"] = np.sign(th[i]) * r.uniform(0.01, 0.045)
+    out = (m["screen"] != "") & ~m["known_here"].astype(bool)
+    m.loc[out, ["score", "score_C"]] = 0.0
+    return m
+
+
 def _case_table(m: pd.DataFrame) -> pd.DataFrame:
     strong = m[m["score"] > 0].copy()
     strong["case_type"] = np.where(strong["known_here"], "case1",
                                    np.where(strong["known_elsewhere"], "case2", "case3"))
     weak = m[(m["known_here"]) & (m["score"] == 0)].copy()
     weak["case_type"] = "case1_weak"
-    t = pd.concat([strong, weak], ignore_index=True)
+    parts = [strong, weak]
+    if "screen" in m.columns:
+        out = m[(m["score"] == 0) & (m["score_raw"] > 0) & (m["screen"] != "") & ~m["known_here"]].copy()
+        out["case_type"] = "screened"
+        parts.append(out)
+    t = pd.concat(parts, ignore_index=True)
     sig_dirs = strong.groupby("check_code")["theta_shrunk"].agg(lambda s: (s > 0).any() and (s < 0).any())
     t["two_sided_dir"] = np.where(t["theta_shrunk"] > 0, "high", np.where(t["theta_shrunk"] < 0, "low", "none"))
     t["opposite_across_grades"] = t["check_code"].map(sig_dirs).fillna(False).astype(bool)
     t["evidence_json"] = [json.dumps({"theta": round(float(a), 4), "lfsr": float(b), "pi": float(c), "n": int(d)})
                           for a, b, c, d in zip(t["theta_shrunk"], t["lfsr"], t["pi_stability"], t["n_total"])]
-    return t[SCHEMAS["case_table"] + ["score", "score_C"]]
+    return t[SCHEMAS["case_table"] + ["score", "score_C"] + [c for c in ("screen", "score_raw") if c in t.columns]]
 
 
 def _importance(m: pd.DataFrame, groups: pd.DataFrame | None, good: str, cases: pd.DataFrame) -> pd.DataFrame:
@@ -346,7 +392,8 @@ def generate_fixtures(config_path: str | Path | None = None, out: str | Path | N
     m = _meta(assoc, job, order)
     m = _catalog_flags(m, job)
     m = _margin(m, job, stats, profile)
-    meta = m[SCHEMAS["meta_assoc"]].sort_values("score", ascending=False)
+    m = _screen_demo(m, int(job.config["work"].get("seed", 1)))
+    meta = m[SCHEMAS["meta_assoc"] + SCREEN_COLS].sort_values("score", ascending=False)
     cases = _case_table(m)
     importance = _importance(m, groups, job.policy.good_grade(), cases)
     ffs = _first_fail_share(ff, job)

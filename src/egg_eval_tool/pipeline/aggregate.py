@@ -26,6 +26,7 @@ from ..config import Job
 from ..methods.meta import ash, hanley_mcneil_se, pooled_auc, reml_hksj, weighted_slope
 from ..schemas import SCHEMAS, check_schema
 from ..state.store import FileStateStore, atomic_write_json, safe_replace
+from .screen import OUT_COLS as SCREEN_COLS, apply_screen, collect as collect_screen
 from .statsio import compact_weeks, dense_hist, load_table, sum_stats, sum_stats_streaming, week_of
 
 S3 = "S3_aggregate"
@@ -85,7 +86,12 @@ def case_table(m: pd.DataFrame) -> pd.DataFrame:
     strong["case_type"] = np.where(strong["known_here"], "case1", np.where(strong["known_elsewhere"], "case2", "case3"))
     weak = m[(m["known_here"]) & (m["score"] == 0)].copy()
     weak["case_type"] = "case1_weak"
-    t = pd.concat([strong, weak], ignore_index=True)
+    parts = [strong, weak]
+    if "screen" in m.columns:   # significant before the screening, set aside by it (kept visible with the reason)
+        out = m[(m["score"] == 0) & (m["score_raw"] > 0) & (m["screen"] != "") & ~m["known_here"]].copy()
+        out["case_type"] = "screened"
+        parts.append(out)
+    t = pd.concat(parts, ignore_index=True)
     sig_dirs = strong.groupby("check_code")["theta_shrunk"].agg(lambda s: bool((s > 0).any() and (s < 0).any()))
     t["two_sided_dir"] = np.where(t["theta_shrunk"] > 0, "high", np.where(t["theta_shrunk"] < 0, "low", "none"))
     t["opposite_across_grades"] = t["check_code"].map(sig_dirs).fillna(False).astype(bool)
@@ -94,7 +100,8 @@ def case_table(m: pd.DataFrame) -> pd.DataFrame:
                                       "path": p})
                           for a, b, c, d, p in zip(t["theta_shrunk"], t["lfsr"], t["pi_stability"], t["n_total"],
                                                    t["path"])]
-    return t[SCHEMAS["case_table"] + ["score", "score_C"]]
+    extra = [c for c in ("screen", "score_raw") if c in t.columns]
+    return t[SCHEMAS["case_table"] + ["score", "score_C"] + extra]
 
 
 def importance(m: pd.DataFrame, groups: pd.DataFrame | None, good: str, cases: pd.DataFrame) -> pd.DataFrame:
@@ -292,9 +299,11 @@ def _margin(m: pd.DataFrame, job: Job, stats: pd.DataFrame, profile: dict, score
     m["data_margin_edge"] = np.nan   # optional data-driven edge: reported as missing (not enough support yet)
     return m.drop(columns=["llc", "lfsr_c"])
 
-def compute_meta(job: Job, a: pd.DataFrame, st: pd.DataFrame, profile: dict, n_units: int) -> pd.DataFrame:
+def compute_meta(job: Job, a: pd.DataFrame, st: pd.DataFrame, profile: dict, n_units: int,
+                 screen_acc: dict | None = None) -> pd.DataFrame:
     """``a``: unit effects with integer ``ord`` (time order) and categorical keys;
-    ``st``: unit_stats summed over all trays (one row per stage x grade x check)."""
+    ``st``: unit_stats summed over all trays (one row per stage x grade x check);
+    ``screen_acc``: summed per-tray screening statistics (``pipeline.screen.collect``)."""
     cfg = job.config["analysis"]
     rare, score_cfg = cfg["rare_grade"], cfg["score"]
     good = job.policy.good_grade()
@@ -388,6 +397,7 @@ def compute_meta(job: Job, a: pd.DataFrame, st: pd.DataFrame, profile: dict, n_u
     m["score"] = np.where(elig, m["theta_shrunk"].abs() * m["pi_stability"] * np.where(cov < 0.5, cov / 0.5, 1.0), 0.0)
     m = _flags(m, job)
     m = _margin(m, job, st, profile, score_cfg)
+    m = apply_screen(m, job, st, profile, screen_acc)
     for c in SCHEMAS["meta_assoc"]:
         if c not in m.columns:
             m[c] = np.nan
@@ -425,7 +435,8 @@ def meta_for_units(job: Job, store: FileStateStore, ids: list[str], order: dict,
     assoc = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["ord"] + ASSOC_COLS[1:])
     del parts
     stats = compact(sum_stats_streaming(store, ids, keys=["stage_code", "group_grade", "check_code"]))
-    return compute_meta(job, assoc, stats, profile, len(ids))
+    acc = collect_screen(store, ids, grades, list(cats["check_code"].categories))
+    return compute_meta(job, assoc, stats, profile, len(ids), acc)
 
 
 def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
@@ -451,7 +462,8 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
     m = meta_for_units(job, store, ids, order, profile, groups)
     for k in ("group_grade", "check_code", "stage_code"):
         m[k] = m[k].astype(str)
-    extra = [c for c in ("margin_n", "margin_lift", "margin_tail_sigma", "margin_good_share") if c in m.columns]
+    extra = [c for c in ["margin_n", "margin_lift", "margin_tail_sigma", "margin_good_share"] + SCREEN_COLS
+             if c in m.columns]
     meta = m[SCHEMAS["meta_assoc"] + extra].sort_values("score", ascending=False)
     cases = case_table(m)
     imp = importance(m, groups, job.policy.good_grade(), cases)
@@ -474,7 +486,7 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
             "pairs": int(len(m)), "paths": m["path"].value_counts().to_dict(),
             "scored": int((m["score"] > 0).sum()), "weeks_merged": merged,
             "stability_blocks": int(m.attrs.get("stability_blocks", 0)), "tables": written,
-            "method": METHOD_NOTE}
+            "method": METHOD_NOTE, "screen": m.attrs.get("screen")}
     from .basis import stamp
     info["basis"] = {"S3": stamp(job, "S3", units=len(ids))}   # S7/S8 add theirs when they run
     atomic_write_json(out_dir / "results_info.json", info)

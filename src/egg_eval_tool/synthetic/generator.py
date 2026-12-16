@@ -18,6 +18,14 @@ Planted signals
   * a rare grade with very few elements.
   * a cascade pair: some elements fail an upstream gate and a later gate of another grade
     (measured after the failure), so loosening the upstream limit moves them downstream.
+  * with ``map_signals`` (off by default, so the signals above stay as they are): map
+    coordinates and five checks for the signal screening. Some eggs carry a round weak zone;
+    the "regional" grade fails inside it, the "isolated" grade fails at single random elements.
+      ramp    rises smoothly towards the zone                      -> a wanted signal
+      halo    jumps to a far plateau inside, with a transition band -> wanted (abrupt, but continuous around)
+      sharp   the same plateau with a sharp edge                    -> screened (step)
+      binary  0 everywhere, 1 on isolated-grade elements            -> screened (discrete)
+      spike   +3 sd on isolated-grade elements only                 -> screened by the map (scatter)
 """
 from __future__ import annotations
 
@@ -48,6 +56,7 @@ class SynthSpec:
     start_date: str = "2025-01-06"
     days_between_trays: int = 3
     seed: int = 7
+    map_signals: bool = False             # map coordinates + checks for the signal screening
 
     @classmethod
     def profile(cls, name: str) -> "SynthSpec":
@@ -165,9 +174,26 @@ def build_catalog(spec: SynthSpec, rng: np.random.Generator) -> tuple[list[Check
             cascade = {"up": up.check_code, "down": down.check_code, "up_grade": up.grade_code,
                        "down_grade": down.grade_code}
             break
+    map_truth = None
+    if spec.map_signals:
+        taken = special | ({cascade["up"], cascade["down"]} if cascade else set())
+        free = [c for c in late if c.check_code not in taken]
+        plain = [c for c in checks if not c.is_gate and not c.is_composite and c.stage_code == "stage_b"
+                 and dist[c.check_code]["kind"] == "normal" and c.check_code not in reserved_nongate]
+        if len(free) < 2 or len(plain) < 5:
+            raise ValueError("map_signals needs a larger profile (more checks in the full-scan stage)")
+        names = {}
+        for gate, grade, key in ((free[0], "g0090", "regional"), (free[1], "g0091", "isolated")):
+            checks[checks.index(gate)] = CheckMeta(**{**gate.to_dict(), "grade_code": grade})
+            names[key + "_grade"], names[key + "_gate"] = grade, gate.check_code
+        for c, key in zip(plain[:5], ("ramp", "halo", "sharp", "binary", "spike")):
+            names[key] = c.check_code
+        dist[names["binary"]] = {"kind": "binary", "mu": 0.0, "sd": 1.0}
+        map_truth = names
     truth = {
         "good_grade": GOOD,
         "cascade": cascade,
+        "map": map_truth,
         "signal": {"grade": SIGNAL_GRADE, "check": SIGNAL_CHECK, "direction": "low", "gate": signal_gate},
         "two_sided": {"check": TWO_SIDED_CHECK, "high_grade": TWO_SIDED_HIGH, "low_grade": TWO_SIDED_LOW,
                       "high_gate": high_gate, "low_gate": low_gate},
@@ -188,14 +214,20 @@ def _draw(kind: str, mu: float, sd: float, size: int, rng: np.random.Generator) 
         return np.where(comp, rng.normal(mu + 1.5 * sd, sd * 0.6, size), rng.normal(mu, sd * 0.6, size))
     if kind == "zero_inflated":
         return np.where(rng.random(size) < 0.4, 0.0, rng.normal(mu, sd, size))
+    if kind == "binary":
+        rng.normal(mu, sd, size)   # same number of draws as a normal check
+        return np.zeros(size)
     return rng.normal(mu, sd, size)
 
 
-def _positions(n_el: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _xy(n_el: int) -> tuple[np.ndarray, np.ndarray]:
     side = int(np.ceil(np.sqrt(n_el)))
     idx = np.arange(n_el)
-    x = (idx % side) / max(side - 1, 1) * 2 - 1
-    y = (idx // side) / max(side - 1, 1) * 2 - 1
+    return (idx % side) / max(side - 1, 1) * 2 - 1, (idx // side) / max(side - 1, 1) * 2 - 1
+
+
+def _positions(n_el: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    x, y = _xy(n_el)
     r = np.sqrt(x ** 2 + y ** 2) / np.sqrt(2)
     ring = np.where(r < 0.35, "ring_in", np.where(r < 0.7, "ring_mid", "ring_out"))
     ang = (np.degrees(np.arctan2(y, x)) + 360) % 360
@@ -264,6 +296,42 @@ def generate_tray(tray_no: int, spec: SynthSpec, checks: list[CheckMeta], truth:
             elif c.upper is not None:
                 data[code] = np.where(both, c.upper + abs(r2.normal(k, 0.2, n)) * unit, data[code])
 
+    mp = truth.get("map")
+    if mp:   # own stream: nothing above changes
+        r3 = np.random.default_rng(20_000 + tray_no * 13 + spec.seed)
+        ex, ey = _xy(n_el)
+        px, py = np.tile(ex, spec.eggs_per_tray), np.tile(ey, spec.eggs_per_tray)
+        has_zone = (r3.random(spec.eggs_per_tray) < 0.5)[egg]
+        cx = r3.uniform(-0.6, 0.6, spec.eggs_per_tray)[egg]
+        cy = r3.uniform(-0.6, 0.6, spec.eggs_per_tray)[egg]
+        R = 0.45
+        d = np.where(has_zone, np.sqrt((px - cx) ** 2 + (py - cy) ** 2), np.inf)
+        inside = d < 0.6 * R
+        iso = r3.random(n) < 0.012
+
+        def force(code: str, mask: np.ndarray):
+            c, dd = by_code[code], truth["dist"][code]
+            unit = dd["sd"] if dd["kind"] != "lognormal" else 0.5
+            if c.direction == "above" and c.lower is not None:
+                base = np.maximum(data[code], c.lower + 0.01 * unit)
+                data[code] = np.where(mask, c.lower - abs(r3.normal(0.6, 0.3, n)) * unit, base)
+            else:
+                base = data[code]
+                if c.lower is not None:
+                    base = np.maximum(base, c.lower + 0.01 * unit)
+                base = np.minimum(base, c.upper - 0.01 * unit)
+                data[code] = np.where(mask, c.upper + abs(r3.normal(0.6, 0.3, n)) * unit, base)
+
+        force(mp["regional_gate"], inside & (r3.random(n) < 0.5))
+        force(mp["isolated_gate"], iso)
+        sd_ = lambda k: truth["dist"][mp[k]]["sd"]  # noqa: E731
+        data[mp["ramp"]] = data[mp["ramp"]] + 2.0 * sd_("ramp") * np.clip(1 - d / (2 * R), 0, 1)
+        plateau = np.where(inside, 1.0, np.clip((R - d) / (0.4 * R), 0, 1))
+        data[mp["halo"]] = data[mp["halo"]] + 8.0 * sd_("halo") * plateau
+        data[mp["sharp"]] = data[mp["sharp"]] + 8.0 * sd_("sharp") * inside
+        data[mp["binary"]] = ((iso & (r3.random(n) < 0.6)) | (r3.random(n) < 0.0005)).astype(float)
+        data[mp["spike"]] = data[mp["spike"]] + 3.0 * sd_("spike") * iso
+
     # grading: first failing gate check in check order (competing structure)
     gates = [c for c in checks if c.is_gate]
     grade = np.full(n, GOOD, dtype=object)
@@ -305,6 +373,8 @@ def generate_tray(tray_no: int, spec: SynthSpec, checks: list[CheckMeta], truth:
         "position_edge": np.tile(edge, spec.eggs_per_tray),
         "farm_id": "farm_demo",
     })
+    if mp:
+        frame["position_x"], frame["position_y"] = px.astype(np.float32), py.astype(np.float32)
     metrics = pd.DataFrame({c.check_code: data[c.check_code].astype(np.float32) for c in checks})
     return pd.concat([frame, metrics], axis=1)
 
