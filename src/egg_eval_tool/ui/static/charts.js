@@ -163,14 +163,20 @@ function signalMap(el, cells, grades, checks, onClick) {
 /* value distribution: good vs grade. With outliers the axis zooms to the core spread
    (0.5–99.5% of both groups, always keeping limits and margin bands); everything outside
    is gathered into edge bars with counts, and a mini map shows where the view sits. */
-let HISTMODE = "core";
+let HISTMODE = "core", HISTVIEW = "dens";
 function histCore(e, groups, cnt, tot, dist, k, sd) {
-  const n = e.length, cum = [];
-  let c = 0;
-  for (let i = 0; i <= n; i++) { c += groups.reduce((a, g) => a + (cnt[g][i] || 0) / tot[g], 0) / groups.length; cum.push(c); }
-  let lo = e[0], hi = e[n - 1];
-  for (let i = 0; i < n; i++) if (cum[i] > 0.005) { lo = e[Math.max(i - 1, 0)]; break; }
-  for (let i = n; i >= 1; i--) if (cum[i - 1] < 0.995) { hi = e[Math.min(i, n - 1)]; break; }
+  // core = good 0.5–99.5% ∪ grade 5–95% ∪ limits and margin bands; a rare grade's tail never sets the axis
+  const n = e.length, span = (g, a, b) => {
+    let c = 0, lo = e[0], hi = e[n - 1], fl = false;
+    for (let i = 0; i <= n; i++) {
+      const prev = c; c += (cnt[g][i] || 0) / tot[g];
+      if (!fl && c > a) { lo = e[Math.max(i - 1, 0)]; fl = true; }
+      if (prev < b && c >= b) { hi = e[Math.min(i, n - 1)]; break; }
+    }
+    return [lo, hi];
+  };
+  const [a0, a1] = span(groups[0], 0.005, 0.995), [b0, b1] = span(groups[1], 0.05, 0.95);
+  let lo = Math.min(a0, b0), hi = Math.max(a1, b1);
   const keep = [];
   if (dist.lower != null) keep.push(dist.lower, sd ? dist.lower + k * sd : dist.lower);
   if (dist.upper != null) keep.push(dist.upper, sd ? dist.upper - k * sd : dist.upper);
@@ -201,30 +207,63 @@ function histCompare(el, dist) {
     }
   });
   const has = (side) => groups.some((g) => out[side].n[g] > 0);
+  const view = HISTVIEW, G = dist.grade, O = dist.good_grade;
   const W = el.clientWidth || 640, Hp = 250, mapH = core ? 22 : 0, H = Hp + mapH, T = 14, B = 28;
   const L = 44 + (has("l") ? 26 : 0), R = 10 + (has("r") ? 26 : 0);
-  const x = scale(vlo, vhi, L, W - R), y = scale(0, ymax * 1.1 || 1, Hp - B, T);
+  const x = scale(vlo, vhi, L, W - R);
+  // rate view: share of grade elements among (good + grade) per bin, Wilson 95% band
+  const gbin = {}; dens[O].forEach((b) => { gbin[b.i] = b; });
+  const rate = dens[G].map((b) => {
+    const n0 = (gbin[b.i] || { n: 0 }).n, m = b.n + n0, z = 1.96;
+    if (!m) return { ...b, m, p: null };
+    const p = b.n / m, den = 1 + z * z / m, c = (p + z * z / (2 * m)) / den, h = z * Math.sqrt(p * (1 - p) / m + z * z / (4 * m * m)) / den;
+    return { ...b, m, p, plo: Math.max(0, c - h), phi: Math.min(1, c + h) };
+  });
+  const totG = cnt[G].reduce((a, b) => a + b, 0), totO = cnt[O].reduce((a, b) => a + b, 0), base = totG / ((totG + totO) || 1);
+  let y, yt;
+  if (view === "log") {
+    const pos = groups.flatMap((g) => dens[g].map((b) => b.d)).filter((d) => d > 0);
+    const lo = Math.max(Math.min(...pos, ymax || 1) * 0.8, (ymax || 1) * 1e-6), l0 = Math.log10(lo), l1 = Math.log10((ymax || 1) * 1.5);
+    const sy = scale(l0, l1, Hp - B, T);
+    y = (v) => sy(Math.log10(Math.max(v, lo)));
+    yt = []; for (let e10 = Math.ceil(l0); e10 <= Math.floor(l1); e10++) yt.push(10 ** e10);
+    if (yt.length > 6) yt = yt.filter((_, i) => i % Math.ceil(yt.length / 6) === 0);
+  } else if (view === "rate") {
+    const top = Math.min(1, Math.max(base * 2, ...rate.filter((r) => r.p != null && r.m >= 20).map((r) => r.phi), 0.01) * 1.1);
+    y = scale(0, top, Hp - B, T); yt = niceTicks(0, top, 4);
+  } else { y = scale(0, ymax * 1.1 || 1, Hp - B, T); yt = niceTicks(0, ymax, 4); }
+  const yl = (t) => view === "rate" ? fmt(t * 100, t < 0.1 ? 1 : 0) + "%" : view === "log" ? (t >= 1 ? fmt(t, 0) : t.toExponential(0)) : fmt(t, 2);
   let s = `<svg width="${W}" height="${H}" role="img" aria-label="분포 비교"><defs>
     <linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.teal}" stop-opacity=".45"/><stop offset="1" stop-color="${C.teal}" stop-opacity="0"/></linearGradient>
     <linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.coral}" stop-opacity=".45"/><stop offset="1" stop-color="${C.coral}" stop-opacity="0"/></linearGradient></defs>`;
   const zone = (a, b) => { const lo = Math.max(Math.min(a, b), vlo), hi = Math.min(Math.max(a, b), vhi); if (hi > lo) s += `<rect x="${x(lo)}" y="${T}" width="${x(hi) - x(lo)}" height="${Hp - B - T}" fill="${C.margin}"/>`; };
   if (sd && dist.lower != null) zone(dist.lower, dist.lower + k * sd);
   if (sd && dist.upper != null) zone(dist.upper - k * sd, dist.upper);
-  niceTicks(0, ymax, 4).forEach((t) => { s += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="${C.grid}"/><text x="${44 - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t, 2)}</text>`; });
+  yt.forEach((t) => { s += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="${C.grid}"/><text x="${44 - 8}" y="${y(t) + 4}" text-anchor="end">${yl(t)}</text>`; });
   niceTicks(vlo, vhi, 6).filter((t) => t >= vlo && t <= vhi).forEach((t) => { s += `<text x="${x(t)}" y="${Hp - 8}" text-anchor="middle">${fmt(t, 2)}</text>`; });
-  [[dist.good_grade, C.teal, "ga"], [dist.grade, C.coral, "gb"]].forEach(([g, col, gid]) => {
-    if (!dens[g].length) return;
-    let p = "";
-    dens[g].forEach((b, i) => { p += `${i ? "L" : "M"}${x(b.lo)},${y(b.d)}L${x(b.hi)},${y(b.d)}`; });
-    const last = dens[g][dens[g].length - 1], first = dens[g][0];
-    s += `<path d="${p}L${x(last.hi)},${y(0)}L${x(first.lo)},${y(0)}Z" fill="url(#${gid})"/>`;
-    s += `<path d="${p}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>`;
-  });
-  const gb = {}; dens[dist.good_grade].forEach((b) => { gb[b.i] = b; });
-  dens[dist.grade].forEach((b) => {
-    const g0 = gb[b.i] || { share: 0 };
-    s += `<rect x="${x(b.lo)}" y="${T}" width="${Math.max(x(b.hi) - x(b.lo), 1)}" height="${Hp - B - T}" fill="transparent"${tip(
-      `${fmt(b.rlo, 3)} ~ ${fmt(b.rhi, 3)}<br>정상 ${fmt(g0.share * 100, 2)}%<br>${esc(dist.grade)} ${fmt(b.share * 100, 2)}%`)}/>`;
+  if (view === "rate") {
+    s += `<line x1="${L}" x2="${W - R}" y1="${y(base)}" y2="${y(base)}" stroke="${C.ink3 || C.axis}" stroke-dasharray="3 3"/><text class="lab" x="${L + 4}" y="${y(base) - 5}">전체 평균 ${fmt(base * 100, 2)}%</text>`;
+    rate.forEach((r) => {
+      if (r.p == null) return;
+      const op = r.m >= 20 ? 1 : 0.35;
+      s += `<rect x="${x(r.lo)}" y="${y(r.phi)}" width="${Math.max(x(r.hi) - x(r.lo), 1)}" height="${Math.max(y(r.plo) - y(r.phi), 0)}" fill="${C.coral}" fill-opacity="${0.18 * op}"/>`;
+      s += `<line x1="${x(r.lo)}" x2="${x(r.hi)}" y1="${y(r.p)}" y2="${y(r.p)}" stroke="${C.coral}" stroke-width="2.2" stroke-opacity="${op}"/>`;
+    });
+  } else {
+    [[O, C.teal, "ga"], [G, C.coral, "gb"]].forEach(([g, col, gid]) => {
+      if (!dens[g].length) return;
+      let p = "";
+      dens[g].forEach((b, i) => { p += `${i ? "L" : "M"}${x(b.lo)},${y(b.d)}L${x(b.hi)},${y(b.d)}`; });
+      const last = dens[g][dens[g].length - 1], first = dens[g][0];
+      s += `<path d="${p}L${x(last.hi)},${Hp - B}L${x(first.lo)},${Hp - B}Z" fill="url(#${gid})"/>`;
+      s += `<path d="${p}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>`;
+    });
+  }
+  rate.forEach((r) => {
+    const g0 = gbin[r.i] || { share: 0, n: 0 };
+    s += `<rect x="${x(r.lo)}" y="${T}" width="${Math.max(x(r.hi) - x(r.lo), 1)}" height="${Hp - B - T}" fill="transparent"${tip(
+      `${fmt(r.rlo, 3)} ~ ${fmt(r.rhi, 3)}<br>정상 ${g0.n.toLocaleString()}개 (${fmt(g0.share * 100, 2)}%)<br>${esc(G)} ${r.n.toLocaleString()}개 (${fmt(r.share * 100, 2)}%)` +
+      (r.p != null ? `<br>등급 비율 ${fmt(r.p * 100, 2)}% (${fmt(r.plo * 100, 1)}~${fmt(r.phi * 100, 1)}%)${r.m < 20 ? " · 표본 적음" : ""}` : ""))}/>`;
   });
   [["하한", dist.lower], ["상한", dist.upper]].forEach(([lab, v]) => {
     if (v == null || v < vlo || v > vhi) return;
@@ -259,8 +298,41 @@ function histCompare(el, dist) {
     s += `<rect x="${mx(vlo)}" y="${my}" width="${Math.max(mx(vhi) - mx(vlo), 3)}" height="12" rx="3" fill="none" stroke="${C.teal}" stroke-width="1.5"${tip(`전체 ${fmt(e[0], 3)} ~ ${fmt(e[n - 1], 3)}<br>보이는 구간 ${fmt(vlo, 3)} ~ ${fmt(vhi, 3)}`)}/>`;
   }
   const toggle = zoomable ? `<div class="seg mini histmode"><button data-hm="core" class="${core ? "on" : ""}">핵심 구간</button><button data-hm="full" class="${core ? "" : "on"}">전체 범위</button></div>` : "";
-  el.innerHTML = `<div class="histhead">${legend([{ label: "정상", color: C.teal, line: true }, { label: dist.grade, color: C.coral, line: true }, { label: `마지널 ±${k}σ`, color: C.amberHi }])}${toggle}</div>` + s + "</svg>";
+  const vbtn = (k2, lab) => `<button data-hv="${k2}" class="${view === k2 ? "on" : ""}">${lab}</button>`;
+  const views = `<div class="seg mini histmode">${vbtn("dens", "분포")}${vbtn("log", "로그")}${vbtn("rate", "등급 비율")}</div>`;
+  const leg = view === "rate"
+    ? legend([{ label: `${G} 비율 (정상+${G} 중)`, color: C.coral, line: true }, { label: "95% 범위", color: C.coral }, { label: `마지널 ±${k}σ`, color: C.amberHi }])
+    : legend([{ label: "정상", color: C.teal, line: true }, { label: G, color: C.coral, line: true }, { label: `마지널 ±${k}σ`, color: C.amberHi }]);
+  el.innerHTML = `<div class="histhead">${leg}${views}${toggle}</div>` + s + "</svg>" + zoneStrip(e, cnt, dist, k, sd);
   el.querySelectorAll("[data-hm]").forEach((b) => b.onclick = () => { HISTMODE = b.dataset.hm; histCompare(el, dist); });
+  el.querySelectorAll("[data-hv]").forEach((b) => b.onclick = () => { HISTVIEW = b.dataset.hv; histCompare(el, dist); });
+}
+/* counts per zone: below lower / lower margin / inside / upper margin / above upper */
+function zoneStrip(e, cnt, dist, k, sd) {
+  const n = e.length, lo = dist.lower, hi = dist.upper, m = sd ? k * sd : 0;
+  if (lo == null && hi == null) return "";
+  const Z = [];
+  if (lo != null) Z.push(["하한 밖", -Infinity, lo, "out"]);
+  if (lo != null && m) Z.push(["하한 마지널", lo, lo + m, "mg"]);
+  Z.push(["안쪽", lo != null ? lo + m : -Infinity, hi != null ? hi - m : Infinity, "in"]);
+  if (hi != null && m) Z.push(["상한 마지널", hi - m, hi, "mg"]);
+  if (hi != null) Z.push(["상한 밖", hi, Infinity, "out"]);
+  const pick = (v) => Z.findIndex((z) => v >= z[1] && v < z[2]);
+  const G = dist.grade, O = dist.good_grade, tab = { [O]: Z.map(() => 0), [G]: Z.map(() => 0) };
+  [O, G].forEach((g) => {
+    const c = cnt[g];
+    const add = (v, x) => { const j = pick(v); if (j >= 0) tab[g][j] += x; };
+    add(e[0] - 1e-12, c[0] || 0); add(e[n - 1] + 1e-12 * Math.max(1, Math.abs(e[n - 1])), c[n] || 0);
+    for (let i = 1; i < n; i++) add((e[i - 1] + e[i]) / 2, c[i] || 0);
+  });
+  const tot = (g) => tab[g].reduce((a, b) => a + b, 0) || 1;
+  const cell = (g, j) => { const v = tab[g][j]; return `<b>${v.toLocaleString()}</b><span>${fmt(v / tot(g) * 100, v && v / tot(g) < 0.001 ? 3 : 2)}%</span>`; };
+  const rate = (j) => { const a = tab[G][j], b = tab[O][j]; return a + b ? fmt(a / (a + b) * 100, 2) + "%" : "–"; };
+  return `<div class="zones" style="grid-template-columns:72px repeat(${Z.length},1fr)">
+    <div></div>${Z.map((z) => `<div class="zh ${z[3]}">${z[0]}</div>`).join("")}
+    <div class="zl"><i style="background:${C.teal}"></i>정상</div>${Z.map((_, j) => `<div class="zc">${cell(O, j)}</div>`).join("")}
+    <div class="zl"><i style="background:${C.coral}"></i>${esc(G)}</div>${Z.map((_, j) => `<div class="zc">${cell(G, j)}</div>`).join("")}
+    <div class="zl">등급 비율</div>${Z.map((_, j) => `<div class="zc"><b>${rate(j)}</b></div>`).join("")}</div>`;
 }
 
 /* effect over time (weekly or per unit): one path per layer + a single hover overlay */
