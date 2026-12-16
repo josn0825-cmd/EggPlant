@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>egg_eval_tool</title>
+<title>Egg Plant</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='a' x2='0' y2='1'%3E%3Cstop offset='.2' stop-color='%23ff7a7a'/%3E%3Cstop offset='.35' stop-color='%23ffad5c'/%3E%3Cstop offset='.5' stop-color='%23ffe066'/%3E%3Cstop offset='.65' stop-color='%237fdc95'/%3E%3Cstop offset='.8' stop-color='%236cbcff'/%3E%3Cstop offset='1' stop-color='%23a98bff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M16 3c6 0 10 8.5 10 15a10 10 0 0 1-20 0C6 11.5 10 3 16 3z' fill='url(%23a)'/%3E%3Cpath d='M11 19.5l3.2-3.4 2.6 2.4 4.4-5' fill='none' stroke='%230b0d12' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <meta name="claude:search" content="달걀 평가 데이터 분석 도구의 분석 콘솔입니다. 합성 데이터로 등급별 중요 평가 항목 랭킹, 신호 맵, CASE 분류, 판정 기여율, 합격 기준 제안, 목표치 기반 스윗스팟 탐색을 살펴봅니다. 왼쪽 메뉴와 KPI 카드, 히트맵·막대·분포 차트로 구성된 대시보드입니다.">
 <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -11,8 +12,8 @@
 <div class="shell">
   <aside>
     <div class="brand"><button class="fold" id="fold" title="사이드바 접기/펼치기" aria-label="사이드바 접기/펼치기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
-      <svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4fe0cb"/><stop offset="1" stop-color="#8a78f0"/></linearGradient></defs><path d="M16 3c6 0 10 8.5 10 15a10 10 0 0 1-20 0C6 11.5 10 3 16 3z" fill="url(#bg)"/><path d="M11 19.5l3.2-3.4 2.6 2.4 4.4-5" fill="none" stroke="#0b0d12" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <div class="bt"><b>Egg Eval</b><span id="ver">v0.2 · M2</span></div>
+      <svg viewBox="0 0 32 32" aria-hidden="true"><defs><clipPath id="logoegg"><path d="M16 3c6 0 10 8.5 10 15a10 10 0 0 1-20 0C6 11.5 10 3 16 3z"/></clipPath></defs><g clip-path="url(#logoegg)"><rect x="0" y="0" width="32" height="6.5" fill="#ff7a7a"/><rect x="0" y="6.5" width="32" height="4.5" fill="#ffad5c"/><rect x="0" y="11" width="32" height="4.5" fill="#ffe066"/><rect x="0" y="15.5" width="32" height="4.5" fill="#7fdc95"/><rect x="0" y="20" width="32" height="4.5" fill="#6cbcff"/><rect x="0" y="24.5" width="32" height="8" fill="#a98bff"/></g><ellipse cx="12" cy="10" rx="1.6" ry="3.2" fill="#fff" opacity=".55" transform="rotate(20 12 10)"/><path d="M11 19.5l3.2-3.4 2.6 2.4 4.4-5" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/><path d="M11 19.5l3.2-3.4 2.6 2.4 4.4-5" fill="none" stroke="#0b0d12" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div class="bt"><b>Egg Plant</b><span id="ver">v0.2 · M2</span></div>
     </div>
     <nav id="nav">
       <div class="navsec"><b>1</b>실행</div>

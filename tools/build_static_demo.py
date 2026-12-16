@@ -145,7 +145,7 @@ def build(out: Path, profile: str) -> Path:
         b64 = base64.b64encode((STATIC / "fonts" / font).read_bytes()).decode()
         css = css.replace(f'url("/static/fonts/{font}")', f'url("data:font/woff2;base64,{b64}")')
     html = html.replace('<link rel="stylesheet" href="/static/style.css">', f"<style>\n{css}\n</style>")
-    html = html.replace("<title>egg_eval_tool</title>", "<title>달걀 평가 분석 UI 데모</title>")
+    html = html.replace("<title>Egg Plant</title>", "<title>Egg Plant 데모</title>")
     scripts = (f"<script>window.DEMO_DATA = {blob};</script>\n"
                f"<script>\n{js['charts.js']}\n</script>\n<script>\n{js['evidence.js']}\n</script>\n<script>\n{js['demo_shim.js']}\n</script>\n"
                f"<script>\n{js['app.js']}\n</script>")

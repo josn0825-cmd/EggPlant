@@ -1,4 +1,4 @@
-# egg_eval_tool
+# Egg Plant (`egg_eval_tool`)
 
 등급별로 "그 등급을 강하게 설명하는 평가 항목"을 찾기 위한 **분석 도구의 뼈대(skeleton)** 입니다.
 예시 도메인은 달걀 농장(tray → egg → element → check)이며, 실제 데이터 연결은 전부 **adapter 인터페이스 뒤**에 있습니다.

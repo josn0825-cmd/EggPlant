@@ -557,3 +557,25 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .zones .zh { color: var(--ink-2); font-weight: 600; text-align: center; } .zones .zh.out { color: #b0413e; } .zones .zh.mg { color: #9a6a12; }
 .zones .zc { text-align: center; font-family: var(--mono); } .zones .zc b { font-weight: 600; color: var(--ink); } .zones .zc span { display: block; color: var(--ink-3); font-size: 11px; }
 .zones .zl { display: flex; align-items: center; gap: 6px; color: var(--ink-2); background: transparent !important; } .zones .zl i { width: 10px; height: 3px; border-radius: 2px; display: inline-block; }
+/* eggs */
+.eggpile { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.eggpile .pile { max-width: 100%; height: auto; overflow: visible; }
+.eggpile .egg { transition: transform .2s; }
+.eggpile .egg > g { transform-box: fill-box; transform-origin: 50% 100%; }
+.eggpile .egg:hover > g { animation: eggWobble .6s ease-in-out; }
+.eggpile .egg.drop > g { animation: eggDrop .55s cubic-bezier(.3,1.5,.5,1) both; animation-delay: var(--d, 0ms); }
+.eggpile .egg.next > g { animation: eggWobble 1.6s ease-in-out infinite; }
+.eggpile .ep { text-align: center; } .eggpile .ep b { font: 600 26px var(--mono); letter-spacing: -0.04em; margin-right: 8px; } .eggpile .ep span { font-size: 12px; color: var(--ink-3); }
+@keyframes eggDrop { from { transform: translateY(-26px) scale(1, 1); opacity: 0; } 70% { transform: translateY(1px) scale(1.06, .92); opacity: 1; } to { transform: none; } }
+@keyframes eggWobble { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-8deg); } 75% { transform: rotate(8deg); } }
+@media (prefers-reduced-motion: reduce) { .eggpile .egg > g { animation: none !important; } .step.now .si svg { animation: none !important; } }
+.step .si { width: 30px; height: 30px; border-radius: 0; background: none !important; border: 0 !important; position: relative; }
+.step .si::after { display: none !important; }
+.step .si svg { width: 30px; height: 30px; }
+.step .si .shell { fill: var(--panel); }
+.step .si .dot, .step .si .fill { fill: currentColor; stroke: none; }
+.step.done .si { color: var(--hi-ink); } .step.done .si .shell { fill: var(--hi-bg); stroke: var(--hi); }
+.step.done .si .ok { position: absolute; right: -3px; bottom: -2px; width: 14px; height: 14px; border-radius: 50%; background: var(--hi); color: #fff; display: grid; place-items: center; }
+.step.done .si .ok svg { width: 9px; height: 9px; }
+.step.now .si { color: var(--s4-ink); } .step.now .si svg { animation: eggWobble 1.4s ease-in-out infinite; transform-origin: 50% 90%; }
+.step.wait .si { color: var(--ink-3); opacity: .6; } .step.wait .si .shell { stroke-dasharray: 2.5 2.5; }

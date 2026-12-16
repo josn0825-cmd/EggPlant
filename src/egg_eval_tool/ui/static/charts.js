@@ -429,3 +429,90 @@ function heat2D(el, res, targets) {
   s += `<text class="lab" transform="translate(12 ${T + (H - T - B) / 2}) rotate(-90)" text-anchor="middle">${esc(res.checks[1] || "")}</text>`;
   el.innerHTML = legend([{ label: "모든 목표 달성", color: C.tealRamp[5] }, { label: "목표 초과 (진할수록 큼)", color: C.coralRamp[5] }, { label: res.feasible ? "권장점" : "최소 위반", color: C.ink }]) + s + "</svg>";
 }
+
+/* ---------------------------------------------------------------- eggs -- */
+/* unit egg (width 2, height ~2.55) drawn inside <g transform="translate(cx cy) scale(r)"> */
+const EGG_D = "M0,-1.3C0.66,-1.3 1,-0.4 1,0.3C1,0.9 0.56,1.25 0,1.25C-0.56,1.25 -1,0.9 -1,0.3C-1,-0.4 -0.66,-1.3 0,-1.3Z";
+const EGG_KINDS = [
+  ["plain", "기본 달걀", 14], ["brown", "갈색 달걀", 10], ["speckle", "점박이 달걀", 8], ["stripe", "줄무늬 달걀", 7],
+  ["polka", "물방울 달걀", 6], ["face", "웃는 달걀", 7], ["sleepy", "졸린 달걀", 5], ["cat", "고양이 달걀", 6],
+  ["bunny", "토끼 달걀", 6], ["bear", "곰 달걀", 6], ["chick", "병아리 달걀", 6], ["dino", "공룡 달걀", 5],
+  ["night", "별밤 달걀", 4], ["rainbow", "무지개 달걀", 4], ["cracked", "금간 달걀 (불량)", 5], ["gold", "황금 달걀", 1]];
+const EGG_W = EGG_KINDS.reduce((a, k) => a + k[2], 0);
+function eggKind(i) {
+  let h = (i + 1) * 2654435761 % 4294967296; h = ((h ^ (h >>> 15)) * 2246822519) % 4294967296;
+  let r = h % EGG_W; for (const k of EGG_KINDS) { if (r < k[2]) return k; r -= k[2]; }
+  return EGG_KINDS[0];
+}
+const eyes = (y = -0.05, c = "#3b2f2a") => `<circle cx="-0.32" cy="${y}" r="0.11" fill="${c}"/><circle cx="0.32" cy="${y}" r="0.11" fill="${c}"/>`;
+const blush = `<ellipse cx="-0.55" cy="0.22" rx="0.16" ry="0.09" fill="#ff9aa8" opacity=".75"/><ellipse cx="0.55" cy="0.22" rx="0.16" ry="0.09" fill="#ff9aa8" opacity=".75"/>`;
+const smile = `<path d="M-0.16,0.2Q0,0.36 0.16,0.2" fill="none" stroke="#3b2f2a" stroke-width="0.08" stroke-linecap="round"/>`;
+function eggArt(kind, id) {
+  const body = (fill, stroke = "#0000004d") => `<path d="${EGG_D}" fill="${fill}" stroke="${stroke}" stroke-width="0.08"/>`;
+  const clip = `<clipPath id="ec${id}"><path d="${EGG_D}"/></clipPath>`;
+  const shine = `<ellipse cx="-0.42" cy="-0.6" rx="0.16" ry="0.3" fill="#fff" opacity=".55" transform="rotate(20 -0.42 -0.6)"/>`;
+  switch (kind) {
+    case "brown": return body("#e8bf8f") + shine;
+    case "speckle": return body("#f3e6cf") + `<g fill="#a98a66">${[[-.4, -.5], [.3, -.8], [.5, .1], [-.2, .5], [.1, .9], [-.6, .2], [.2, -.2]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="0.09"/>`).join("")}</g>` + shine;
+    case "stripe": return `<defs>${clip}</defs>` + body("#cfe8ff") + `<g clip-path="url(#ec${id})"><rect x="-1" y="-0.55" width="2" height="0.32" fill="#ffb3c7"/><rect x="-1" y="0.15" width="2" height="0.32" fill="#ffe08a"/><path d="M-1,0.82l0.25,-0.18l0.25,0.18l0.25,-0.18l0.25,0.18l0.25,-0.18l0.25,0.18l0.25,-0.18l0.25,0.18" fill="none" stroke="#8fd3b5" stroke-width="0.14"/></g>` + shine;
+    case "polka": return body("#ffc9dc") + `<g fill="#fff">${[[-.4, -.6], [.35, -.35], [-.5, .3], [.45, .55], [0, .05], [-.05, .85]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="0.13"/>`).join("")}</g>`;
+    case "face": return body("#fff6df") + eyes() + blush + smile;
+    case "sleepy": return body("#e9e3ff") + `<path d="M-0.45,-0.05h0.26M0.19,-0.05h0.26" stroke="#3b2f2a" stroke-width="0.09" stroke-linecap="round"/>` + `<path d="M0.4,-0.95h0.3l-0.3,0.32h0.3M0.75,-1.25h0.2l-0.2,0.22h0.2" fill="none" stroke="#8a78f0" stroke-width="0.08" stroke-linecap="round" stroke-linejoin="round"/>`;
+    case "cat": return `<path d="M-0.75,-0.55L-0.62,-1.25L-0.2,-0.95Z M0.75,-0.55L0.62,-1.25L0.2,-0.95Z" fill="#f2b880" stroke="#00000026" stroke-width="0.06"/>` + body("#f6cd9c") + eyes(0) + `<path d="M-0.08,0.2L0.08,0.2L0,0.3Z" fill="#e07a8f"/><path d="M-0.9,0.22h0.45M-0.88,0.38l0.42,-0.08M0.9,0.22h-0.45M0.88,0.38l-0.42,-0.08" stroke="#3b2f2a" stroke-width="0.05"/>`;
+    case "bunny": return `<ellipse cx="-0.35" cy="-1.45" rx="0.2" ry="0.55" fill="#fff" stroke="#00000026" stroke-width="0.06"/><ellipse cx="0.35" cy="-1.45" rx="0.2" ry="0.55" fill="#fff" stroke="#00000026" stroke-width="0.06"/><ellipse cx="-0.35" cy="-1.42" rx="0.09" ry="0.36" fill="#ffc2d1"/><ellipse cx="0.35" cy="-1.42" rx="0.09" ry="0.36" fill="#ffc2d1"/>` + body("#ffffff") + eyes(0) + blush + `<path d="M-0.1,0.2L0.1,0.2L0,0.3Z" fill="#ff9aa8"/>`;
+    case "bear": return `<circle cx="-0.68" cy="-0.98" r="0.3" fill="#b98157"/><circle cx="0.68" cy="-0.98" r="0.3" fill="#b98157"/>` + body("#c99268") + `<ellipse cx="0" cy="0.3" rx="0.36" ry="0.26" fill="#f1d5bb"/>` + eyes(-0.12) + `<ellipse cx="0" cy="0.2" rx="0.1" ry="0.07" fill="#3b2f2a"/>`;
+    case "chick": return `<path d="M-1,0.05L-0.7,-0.2L-0.4,0.08L-0.1,-0.22L0.2,0.08L0.5,-0.2L0.8,0.06L1,-0.1" fill="none"/>` +
+      `<circle cx="0" cy="-0.35" r="0.72" fill="#ffd84d" stroke="#00000026" stroke-width="0.06"/><path d="M-0.1,-1.02q0.1,-0.25 0.2,0" fill="none" stroke="#f2b600" stroke-width="0.1" stroke-linecap="round"/>` + eyes(-0.45) + `<path d="M-0.12,-0.25L0.12,-0.25L0,-0.1Z" fill="#ff9a3d"/>` +
+      `<path d="M-1,0.05L-0.7,-0.2L-0.4,0.08L-0.1,-0.22L0.2,0.08L0.5,-0.2L0.8,0.06L1,0.0C1,0.9 0.56,1.25 0,1.25C-0.56,1.25 -1,0.9 -1,0.3Z" fill="#fff6df" stroke="#00000026" stroke-width="0.07"/>`;
+    case "dino": return `<path d="M-0.15,-1.25l0.15,-0.3l0.15,0.3M0.45,-1.05l0.22,-0.24l0.08,0.3M-0.7,-0.85l-0.08,-0.3l0.3,0.1" fill="#7cc48a" stroke="#00000026" stroke-width="0.05"/>` + body("#a6dca8") + `<g fill="#6bb57a">${[[-.45, -.45], [.4, -.2], [-.2, .6], [.5, .7], [.05, .15]].map(([x, y]) => `<ellipse cx="${x}" cy="${y}" rx="0.17" ry="0.12"/>`).join("")}</g>`;
+    case "night": return body("#2f3a6b", "#00000040") + `<g fill="#ffe08a">${[[-.4, -.6, .1], [.35, -.2, .07], [-.2, .4, .08], [.45, .6, .06], [-.6, .1, .05], [.1, -.85, .05]].map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join("")}</g><path d="M0.3,0.1a0.3,0.3 0 1 0 0.3,0.3a0.24,0.24 0 1 1 -0.3,-0.3z" fill="#ffe08a"/>`;
+    case "rainbow": return `<defs>${clip}</defs><g clip-path="url(#ec${id})">${["#ff8a8a", "#ffb86b", "#ffe36e", "#8fe0a0", "#7cc4ff", "#b49cff"].map((c, j) => `<rect x="-1" y="${-1.3 + j * 0.43}" width="2" height="0.45" fill="${c}"/>`).join("")}</g><path d="${EGG_D}" fill="none" stroke="#00000026" stroke-width="0.07"/>` + shine;
+    case "cracked": return body("#ece6da") + `<path d="M-0.95,-0.1L-0.55,0.1L-0.35,-0.2L-0.05,0.15L0.2,-0.15L0.5,0.1L0.95,-0.05" fill="none" stroke="#7a6a58" stroke-width="0.08" stroke-linejoin="round"/>` +
+      `<path d="M-0.3,-0.55l0.18,0.12M-0.12,-0.55l-0.18,0.12" stroke="#3b2f2a" stroke-width="0.08" stroke-linecap="round"/><path d="M0.12,-0.55l0.18,0.12M0.3,-0.55l-0.18,0.12" stroke="#3b2f2a" stroke-width="0.08" stroke-linecap="round"/>` +
+      `<rect x="0.2" y="0.45" width="0.6" height="0.22" rx="0.08" fill="#f6d7b0" transform="rotate(-25 0.5 0.56)"/>`;
+    case "gold": return body("#ffcf3f", "#c99400") + `<ellipse cx="-0.4" cy="-0.55" rx="0.18" ry="0.34" fill="#fff6c2" opacity=".85" transform="rotate(20 -0.4 -0.55)"/>` +
+      `<path d="M0.55,-0.95l0.08,0.2l0.2,0.08l-0.2,0.08l-0.08,0.2l-0.08,-0.2l-0.2,-0.08l0.2,-0.08z M-0.75,0.55l0.06,0.14l0.14,0.06l-0.14,0.06l-0.06,0.14l-0.06,-0.14l-0.14,-0.06l0.14,-0.06z" fill="#fff"/>`;
+    default: return body("#fff8ec") + shine;
+  }
+}
+/* the run page's progress: a pile of 50 eggs (each 2%) that fills bottom-up */
+let EGG_SHOWN = null;
+function eggPile(pct, label, sub, total) {
+  const rows = [12, 11, 10, 9, 8], N = rows.reduce((a, b) => a + b, 0), p = Math.max(0, Math.min(1, pct || 0));
+  const filled = Math.floor(p * N + 1e-9), r = 10.5, dx = 23.5, dy = 23, W = rows[0] * dx + 8, H = rows.length * dy + 22;
+  const fresh = EGG_SHOWN != null && filled > EGG_SHOWN ? EGG_SHOWN : filled; EGG_SHOWN = filled;
+  let s = `<svg class="pile" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="진행 ${Math.round(p * 100)}%">`;
+  s += `<path d="M2,${H - 6}Q${W / 2},${H + 4} ${W - 2},${H - 6}" fill="none" stroke="var(--line-2)" stroke-width="3" stroke-linecap="round"/>`;
+  let k = 0;
+  rows.forEach((n, ri) => {
+    const y = H - 18 - ri * dy, x0 = (W - (n - 1) * dx) / 2;
+    for (let j = 0; j < n; j++, k++) {
+      const cx = x0 + j * dx, per = total ? total / N : 0;
+      const span = total ? `${Math.floor(k * per) + 1}~${Math.floor((k + 1) * per)} tray` : `${k * 2}~${k * 2 + 2}%`;
+      if (k < filled) {
+        const [kind, name] = eggKind(k);
+        s += `<g class="egg${k >= fresh ? " drop" : ""}" style="--d:${(k - fresh) * 60}ms" transform="translate(${cx} ${y})"${tip(`${name}<br>${span}`)}><g transform="scale(${r})">${eggArt(kind, k)}</g></g>`;
+      } else if (k === filled && p > 0 && p < 1) {
+        s += `<g class="egg next" transform="translate(${cx} ${y})"${tip(`부화 중… ${span}`)}><g transform="scale(${r})"><path d="${EGG_D}" fill="#fff1d2" stroke="#d08a1e" stroke-width="0.1" stroke-dasharray="0.25 0.18"/></g></g>`;
+      } else {
+        s += `<g transform="translate(${cx} ${y}) scale(${r})"><path d="${EGG_D}" fill="none" stroke="var(--line-2)" stroke-width="0.06" stroke-dasharray="0.15 0.25" opacity=".55"/></g>`;
+      }
+    }
+  });
+  return `<div class="eggpile">${s}</svg><div class="ep"><b>${esc(label)}</b><span>${esc(sub)}</span></div></div>`;
+}
+/* step icons: one small egg per pipeline step */
+const STEP_EGG = {
+  S0: `<path d="M8.5 12.5l2.4 2.4 4.6-5"/>`,
+  S1: `<path d="M9 16v-3M12 16v-6M15 16v-4"/>`,
+  S2: `<path d="M3.5 15.5h17l-2 4.5h-13z" class="fill"/>`,
+  S3: `<circle cx="9" cy="14.5" r="1.3" class="dot"/><circle cx="12" cy="11.5" r="1.3" class="dot"/><circle cx="15" cy="14.5" r="1.3" class="dot"/>`,
+  S7: `<path d="M8.5 11h7M8.5 15h7"/><circle cx="10.5" cy="11" r="1.2" class="dot"/><circle cx="14" cy="15" r="1.2" class="dot"/>`,
+  S8: `<path d="M9.5 15.5l5-5M11 10.5h3.5V14"/>`,
+};
+function stepEgg(code) {
+  const g = STEP_EGG[code] || "";
+  const shell = code === "S2" ? `<path d="M12 3.5c3.4 0 5.6 4.6 5.6 8.2a5.6 5.6 0 0 1-11.2 0C6.4 8.1 8.6 3.5 12 3.5z" class="shell"/>` :
+    `<path d="M12 2.5c4 0 6.8 5.5 6.8 9.9a6.8 6.8 0 0 1-13.6 0C5.2 8 8 2.5 12 2.5z" class="shell"/>`;
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${shell}${g}</svg>`;
+}
