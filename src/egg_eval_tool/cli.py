@@ -13,7 +13,9 @@ def _cmd_run(a) -> int:
     st = run_job(a.config, max_units=a.max_units, workers=a.workers)
     print(json.dumps({k: st.get(k) for k in ("state", "phase", "units_done", "units_total", "units_failed",
                                              "workers", "elapsed_seconds")}, indent=2))
-    return 0 if st["state"] in ("completed", "partial", "stopped") and not st.get("units_failed") else 1
+    # failed trays are recorded in the status (and retried by the next run): the run itself ended
+    # normally, so it is not reported as a crash (a non-zero code makes the UI auto-resume)
+    return 0 if st["state"] in ("completed", "partial", "stopped", "paused") else 1
 
 
 def _cmd_validate(a) -> int:

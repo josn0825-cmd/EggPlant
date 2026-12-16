@@ -308,3 +308,27 @@ def test_results_marked_when_settings_change(full):
     assert b["steps"] == {"S3": "fresh", "S7": "stale", "S8": "stale"} and not b["needs_run"]
     b = basis(work__max_workers=3)   # no effect on results
     assert not b["stale"]
+
+
+def test_failed_trays_do_not_look_like_a_crash_and_few_are_left_out(job_dir, monkeypatch):
+    import argparse
+    from egg_eval_tool.cli import _cmd_run
+    from egg_eval_tool.state.store import read_json
+
+    d, truth = job_dir
+    job0 = load_job(write_config(d))
+    bad = job0.source.list_units(job0.config)[0].unit_id
+    monkeypatch.setenv("EGG_EVAL_FAULT_FAIL_UNIT", bad)
+    # default share (2%): one of the trays failing holds back aggregation, but the run ends normally
+    cfg = write_config(d, analysis=REPLAY)
+    st = run_job(cfg)
+    assert st["state"] == "partial" and st["failed_units"] == [bad] and "excluded_units" not in st
+    assert not (d / "out" / "results" / "results_info.json").exists()
+    assert _cmd_run(argparse.Namespace(config=str(cfg), max_units=None, workers=None)) == 0
+    # a larger allowed share: aggregate without the failed tray and note it on the result
+    cfg = write_config(d, analysis=REPLAY, work={"max_workers": 1, "memory_budget_gb": 2, "state_dir": "./.state",
+                                                   "sampling_trays": 4, "max_failed_share": 0.5})
+    st = run_job(cfg)
+    assert st["excluded_units"] == 1 and st["phase"] in ("done", "post_partial")
+    info = read_json(d / "out" / "results" / "results_info.json")
+    assert info["excluded_failed"] == 1 and info["units"] == st["units_total"] - 1

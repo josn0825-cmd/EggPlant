@@ -279,6 +279,8 @@ def process_unit(cfg: dict, base_dir: str, unit: dict, shared_payload: dict) -> 
         tmp = store.tmp_dir(unit_ref.unit_id, S2)
         for name in UNIT_TABLES:
             tables[name].to_parquet(tmp / f"{name}.parquet", index=False, compression="zstd")
+        if os.environ.get("EGG_EVAL_FAULT_FAIL_UNIT") == unit_ref.unit_id:
+            raise RuntimeError("test hook: this tray always fails")
         if os.environ.get("EGG_EVAL_FAULT_BEFORE_COMMIT") == unit_ref.unit_id:
             os._exit(17)  # test hook: crash after writing, before commit
         store.commit_unit(unit_ref.unit_id, S2, tmp, meta={

@@ -114,6 +114,7 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
     base_dir = str(job.base_dir)
     fault_after = int(os.environ.get("EGG_EVAL_FAULT_AFTER_UNITS", "0") or 0)
     times, loads, completed_now = [], [], 0
+    failed_ids: set = set()
     from .progress import Progress
 
     prog = Progress(len(units), done_before, n_workers,
@@ -131,6 +132,7 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
             completed_now += 1
         elif result["status"] == "failed":
             status["units_failed"] += 1
+            failed_ids.add(result["unit_id"])
             status.setdefault("errors", []).append({"unit": result["unit_id"], "error": result["error"]})
             status["errors"] = status["errors"][-20:]
         if result["status"] == "done":
@@ -181,7 +183,19 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
     status["current"] = []
     status["state"] = "completed" if all_done else ("stopped" if store.get_control() == "stop" else "partial")
     status["phase"] = "S2_done" if all_done else S2
-    if all_done and cfg["work"].get("aggregate_after_s2", True):
+    # trays that failed every attempt: aggregate without them when they are few, so a handful of
+    # bad trays does not hold back S3-S8 (the next run retries them and re-aggregates)
+    not_done = [u.unit_id for u in units if s2_unit_status(store, u.unit_id, version) is not Status.DONE]
+    status["failed_units"] = sorted(failed_ids & set(not_done))[:200]
+    share = len(not_done) / max(len(units), 1)
+    few_failed = (not all_done and store.get_control() == "run" and set(not_done) <= failed_ids
+                  and share <= float(cfg["work"].get("max_failed_share", 0.02)) and len(not_done) < len(units))
+    if few_failed:
+        status["excluded_units"] = len(not_done)
+        store.log("aggregate_without_failed", units=len(not_done), share=round(share, 4))
+    else:
+        status.pop("excluded_units", None)
+    if (all_done or few_failed) and cfg["work"].get("aggregate_after_s2", True):
         # S3-S8 on the committed statistics (S7 re-queries only the replay sample)
         from ..pipeline.post import run_post
 
@@ -190,6 +204,14 @@ def run_job(config_path: str | Path, max_units: int | None = None, workers: int 
             store.write_status(status)
 
         post = run_post(job, phase=phase)
+        if few_failed:   # note the left-out trays on the result
+            from ..state.store import atomic_write_json, read_json
+
+            ip = job.out_dir / "results" / "results_info.json"
+            ri = read_json(ip, None)
+            if ri:
+                ri["excluded_failed"] = len(not_done)
+                atomic_write_json(ip, ri)
         s3 = post.get("S3_aggregate", {})
         status["aggregate"] = s3
         status["post"] = {k: v for k, v in post.items() if k != "S3_aggregate"}
