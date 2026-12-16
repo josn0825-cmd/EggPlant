@@ -471,28 +471,30 @@ const V = {
         ${kpi(term("신규 후보"), case3.length, "항목", "var(--lo)", null, "#cases/case3")}
       </div>
       <div class="grid">
-        <div class="card s8"><h3>신호 맵<small id="mapn"></small><span class="sp"></span><span class="legend" style="margin:0"><span><i style="background:${C.tealRamp[5]}"></i>등급군 높음</span><span><i style="background:${C.coralRamp[5]}"></i>등급군 낮음</span></span><div class="seg mini" id="mapmode"><button data-mm="top" class="on">상위</button><button data-mm="all">전체</button></div></h3><div id="map"></div><div class="maphint dim">칸에 마우스를 올리면 등급 × 평가항목 · 점수, 누르면 상세</div></div>
+        <div class="card s8"><h3>신호 맵<small id="mapn"></small><span class="sp"></span><span class="legend" style="margin:0"><span><i style="background:${C.tealRamp[5]}"></i>등급군 높음</span><span><i style="background:${C.coralRamp[5]}"></i>등급군 낮음</span></span></h3><div id="map"></div><div class="maphint dim">물량이 큰 등급 순. 항목은 등급마다 점수 상위를 고루 뽑아 가장 강한 등급별로 묶음. 칸에 마우스를 올리면 점수, 누르면 상세</div></div>
         <div class="card s4"><h3>등급별 불합격<span class="sp"></span><small>${perGrade.reduce((a, r) => a + r.n_first_fail, 0).toLocaleString()}</small></h3><div id="grades"></div></div>
       </div>
       <div class="grid">
         <div class="card s6"><h3>중요 항목 Top 10<span class="sp"></span><a class="lnk" href="#ranking">전체 보기 ›</a></h3><div id="topf" class="topf"></div><div id="top"></div></div>
         <div class="card s6"><h3>신규 기준 후보<span class="sp"></span><a class="lnk" href="#cases/case3">전체 보기 ›</a></h3><div id="new"></div></div>
       </div>`);
-    // signal map
-    const allChecks = imp.rows.filter((r) => r.importance_volume > 0).map((r) => r.check_code);
-    case3.forEach((r) => { if (!allChecks.includes(r.check_code)) allChecks.push(r.check_code); });
-    const drawMap = (mode) => {
-      const nC = mode === "all" ? 60 : 18, nG = mode === "all" ? 200 : 12;
-      const checks = allChecks.slice(0, nC);
-      case3.forEach((r) => { if (!checks.includes(r.check_code)) checks.push(r.check_code); });
-      const cells = meta.rows.filter((r) => checks.includes(r.check_code)).map((r) => ({ g: r.group_grade, c: r.check_code, score: r.score, dir: r.theta_shrunk, case: (CASE[cmap.get(r.group_grade + "|" + r.check_code)] || [""])[0] }));
-      const gAll = perGrade.map((g) => g.group_grade).filter((g) => cells.some((c) => c.g === g));
-      const grades = gAll.slice(0, nG);
-      signalMap($("#map"), cells.filter((c) => grades.includes(c.g)), grades, checks, openDetail);
-      $("#mapn").textContent = `등급 ${grades.length} × 항목 ${checks.length}` + (mode === "top" ? ` (전체 ${gAll.length} × ${allChecks.length})` : "");
-    };
-    drawMap("top");
-    $$("#mapmode button").forEach((b) => b.onclick = () => { $$("#mapmode button").forEach((x) => x.classList.toggle("on", x === b)); drawMap(b.dataset.mm); });
+    // signal map: the 12 largest grades × 60 representative checks.
+    // Checks are picked round-robin by score within each shown grade so every grade gets its
+    // strongest items, then grouped by the grade where each is strongest (reads as blocks).
+    const MAP_G = 12, MAP_C = 60;
+    const mapCells = meta.rows.filter((r) => r.score > 0).map((r) => ({ g: r.group_grade, c: r.check_code, score: r.score, dir: r.theta_shrunk, case: (CASE[cmap.get(r.group_grade + "|" + r.check_code)] || [""])[0] }));
+    const gAll = perGrade.map((g) => g.group_grade).filter((g) => mapCells.some((c) => c.g === g));
+    const mapGrades = gAll.slice(0, MAP_G);
+    const byG = new Map(mapGrades.map((g) => [g, mapCells.filter((c) => c.g === g).sort((x, y) => y.score - x.score)]));
+    const pick = new Set();
+    for (let k = 0; pick.size < MAP_C && mapGrades.some((g) => byG.get(g).length > k); k++)
+      for (const g of mapGrades) { const c = byG.get(g)[k]; if (c && pick.size < MAP_C) pick.add(c.c); }
+    const inMap = mapCells.filter((c) => pick.has(c.c) && byG.has(c.g)), best = new Map();
+    inMap.forEach((c) => { const b0 = best.get(c.c); if (!b0 || c.score > b0.score) best.set(c.c, c); });
+    const mapChecks = [...pick].sort((x, y) => mapGrades.indexOf(best.get(x).g) - mapGrades.indexOf(best.get(y).g) || best.get(y).score - best.get(x).score);
+    signalMap($("#map"), inMap, mapGrades, mapChecks, openDetail);
+    const nChecks = new Set(mapCells.map((c) => c.c)).size;
+    $("#mapn").textContent = `등급 ${mapGrades.length} × 대표 항목 ${mapChecks.length} (전체 ${gAll.length} × ${nChecks})`;
     const gmax = Math.max(...perGrade.map((r) => r.n_first_fail), 1);
     const gRows = perGrade.slice(0, 11);
     $("#grades").innerHTML = list(gRows, [{ w: "70px", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }, { w: "1fr", html: (r) => `<span class="dim">${term("유의 항목")} ${r.n_sig}</span>` },
