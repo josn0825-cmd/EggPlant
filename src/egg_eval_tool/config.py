@@ -55,6 +55,7 @@ DEFAULTS: dict[str, Any] = {
         "memory_budget_gb": 24,
         "threads_per_worker": 1,
         "aggregate_after_s2": True,    # run S3-S8 right after every tray is committed
+        "max_failed_share": 0.02,      # ...also when only this share of trays failed (they are left out)
         "propose_after_aggregate": True,  # S7 (builds the replay cache: re-queries the sample trays)
         "auto_resume": True,           # UI restarts a run that died abnormally (resumes from committed units)
         "auto_resume_max_per_hour": 5,

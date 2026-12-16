@@ -95,6 +95,12 @@ S2 효과크기는 δ = 2·AUC − 1 (등급군 vs 정상군, 동률 ½). 비교
 | `EGG_EVAL_FAULT_BEFORE_COMMIT=<tray_id>` | 해당 tray를 다 쓴 뒤 커밋 직전에 강제 종료(17) |
 | `EGG_EVAL_TEST_UNIT_DELAY=초` | tray마다 지연 |
 
+
+### 실패 tray
+- tray 하나가 `max_attempts`번 모두 실패하면 "실패"로 남기고 나머지를 계속 처리합니다. 실행은 정상 종료(종료 코드 0)로 끝나므로 자동 재개가 반복되지 않습니다. 자동 재개는 실행 프로세스가 비정상으로 죽었을 때만 동작합니다.
+- 실패 tray가 `work.max_failed_share`(기본 0.02) 이하면 그 tray를 빼고 S3~S8을 진행하고, 결과에 `excluded_failed`로 남깁니다. 넘으면 집계하지 않고 기다립니다.
+- 실행 화면의 실패 tray 카드에 사유별 개수와 tray 목록이 나오고, ‘다시 시도’는 실패한 tray만 다시 처리합니다(모두 성공하면 자동으로 다시 집계).
+
 ## 6. UI
 
 `python -m egg_eval_tool ui --config ...`

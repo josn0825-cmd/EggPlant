@@ -404,7 +404,7 @@ function etaStat(s, st) {
 }
 let LOGF = "main";
 const EVT = {
-  job_start: ["실행 시작", "info"], job_end: ["실행 종료", "info"], job_failed: ["실행 실패", "err"], job_auto_resume: ["자동 재개", "warn"],
+  job_start: ["실행 시작", "info"], aggregate_without_failed: ["실패 tray 빼고 집계", "warn"], job_end: ["실행 종료", "info"], job_failed: ["실행 실패", "err"], job_auto_resume: ["자동 재개", "warn"],
   stage_done: ["단계 완료", "info"], stage_failed: ["단계 실패", "err"], stats_week_merged: ["주 단위 병합", "info"], unit_committed: ["tray 완료", "done"], unit_failed: ["tray 실패", "err"],
   s1_sample: ["S1 표본", "done"], cleanup_incomplete: ["미완료 정리", "warn"], unit_marked_incomplete: ["재계산 표시", "warn"], config_changed: ["설정 변경", "info"],
   supervisor_start: ["워커 시작", "info"], supervisor_worker_exit: ["워커 종료", "warn"], supervisor_unit_retry: ["재시도", "warn"],
@@ -439,8 +439,23 @@ function postLine(s, st) {
   const stale = B ? `<div class="stline">${IC_CLOCK}<b>이전 설정 결과</b> · ${esc(B.result_scope)} · tray ${B.result_units ?? "–"} 기준 · ${staleAction(B)}</div>` : "";
   return `<div class="aggline">${stale}${R ? `집계 ${when} · tray ${R.units} · 등급×항목 ${(R.pairs || 0).toLocaleString()}쌍 · 유의 ${R.scored}` : ""}
     ${s7 ? ` · 제안 ${s7.proposals}건 · <span class="term"${tip(`표본 tray ${s7.replay_trays}개 · 원소 ${(s7.replay_elements || 0).toLocaleString()}개<br>현행 기준으로 다시 판정했을 때 실제 등급과 같은 비율 ${fmt((s7.replay_fidelity || 0) * 100, 2)}%`)}>재판정 ${s7.replay_trays} tray</span>` : ""}
-    ${s8 ? ` · 채택 권장 ${s8.adopt || 0}건` : ""}${s7 && s7.warning ? `<div class="warn-t">⚠ ${esc(s7.warning)}</div>` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
+    ${s8 ? ` · 채택 권장 ${s8.adopt || 0}건` : ""}${R && R.excluded_failed ? ` · <span class="bad-t" style="display:inline">${eggIcon("cracked", 13)}실패 tray ${R.excluded_failed}개 제외</span>` : ""}${s7 && s7.warning ? `<div class="warn-t">⚠ ${esc(s7.warning)}</div>` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
     ${errs.map(([k, v]) => `<div class="bad-t">${eggIcon("cracked", 14)} ${NAME[k] || k} 실패 · ${esc(v.error)}</div>`).join("")}</div>`;
+}
+
+/* trays that failed every attempt: reasons, whether results left them out, retry */
+function failedCard(s, st) {
+  const ids = s.failed_units || [];
+  if (!ids.length) return "";
+  const why = {};
+  (s.errors || []).forEach((e) => { const k = String(e.error || "알 수 없음").slice(0, 160); (why[k] = why[k] || []).push(e.unit); });
+  const ex = s.excluded_units;
+  return `<div class="grid"><div class="card s12 failcard"><h3>${eggIcon("cracked", 18)}실패 tray ${ids.length}개
+      <small>${ex ? `전체의 ${fmt(ex / Math.max(s.units_total || 1, 1) * 100, 2)}% · 이 tray를 빼고 집계했습니다` : "집계 전에 다시 시도가 필요합니다"}</small><span class="sp"></span>
+      <button class="btn sm" id="retryfail" ${st.worker_alive || st.post_running ? "disabled" : ""} title="실패한 tray만 다시 처리합니다 · 완료된 tray는 건너뜀 · 모두 성공하면 자동으로 다시 집계">다시 시도</button></h3>
+    <div class="failwhy">${Object.entries(why).map(([k, us]) => `<div><b>${us.length}건</b><span class="mono">${esc(k)}</span><span class="dim mono">${us.slice(0, 4).map(esc).join(", ")}${us.length > 4 ? " …" : ""}</span></div>`).join("")
+      || `<div class="dim">사유 기록 없음</div>`}</div>
+    <div class="dim failids mono">${ids.slice(0, 30).map(esc).join(" · ")}${ids.length > 30 ? ` 외 ${ids.length - 30}개` : ""}</div></div></div>`;
 }
 
 /* live worker pool (run view) */
@@ -603,9 +618,15 @@ const V = {
           ${step("S8", "검증 · 내보내기", !!(st.results && st.results.s8) && !["S8_validation", "exports"].includes(ph), ["S8_validation", "exports", "snapshot", "retention", "storage"].includes(ph))}
         </div>${postLine(s, st)}</div></div>
         ${s.storage_blocked ? `<div class="grid"><div class="card s12 warnbar">저장 한도에 닿아 새 tray 처리를 멈췄습니다. <a href="#storage">저장소</a>에서 정리한 뒤 ‘재개’를 누르세요.</div></div>` : ""}
+        ${failedCard(s, st)}
         ${workersCard(s, st)}
         ${logCard(st.log || [])}`);
       $$("#logf button").forEach((b) => b.onclick = () => { LOGF = b.dataset.lf; draw().catch(() => {}); });
+      const rf = $("#retryfail"); if (rf) rf.onclick = async () => {
+        rf.disabled = true;
+        const r = await api.post("/api/control", { command: "resume" }).catch((e) => ({ ok: false, message: e.message }));
+        notify(r.ok ? "실패 tray를 다시 처리합니다" : r.message, !r.ok); draw().catch(() => {});
+      };
       const ra = $("#reagg"); if (ra) ra.onclick = async () => {
         ra.disabled = true; ra.textContent = "집계 중…";
         const r = await api.post("/api/aggregate").catch((e) => ({ ok: false, message: e.message }));

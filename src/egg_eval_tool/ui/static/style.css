@@ -624,3 +624,9 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
 .step.need { background: transparent; border: 1.5px dashed #d08a1e; }
 .step.need .t { color: #a5650f; } .step.need .ss { background: transparent; color: #a5650f; border: 1px solid #d08a1e; }
 .step.need .si { color: #a5650f; }
+.failcard { border-color: #e7b3a6; }
+.failcard h3 .eggi { margin-right: 8px; }
+.failwhy { display: grid; gap: 6px; font-size: 12.5px; }
+.failwhy > div { display: grid; grid-template-columns: 54px 1fr auto; gap: 10px; align-items: baseline; padding: 6px 10px; background: var(--panel-2, rgba(0,0,0,.03)); border-radius: 8px; }
+.failwhy b { color: #b0413e; } .failwhy .mono { overflow: hidden; text-overflow: ellipsis; }
+.failids { margin-top: 8px; font-size: 11.5px; }

@@ -161,6 +161,9 @@ class App:
                 st = self.store.read_status()
                 if code == 0 or self.store.get_control() != "run" or st.get("state") in ("completed", "stopped"):
                     continue
+                if st.get("finished") and st.get("started") and st["finished"] >= st["started"]:
+                    continue   # the run reached its end (e.g. some trays failed): not a crash
+
                 now = time.time()
                 self.restarts = [t for t in self.restarts if now - t < 3600]
                 if len(self.restarts) >= int(w.get("auto_resume_max_per_hour", 5)):
