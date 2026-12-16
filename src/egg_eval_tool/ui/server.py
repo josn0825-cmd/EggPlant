@@ -622,6 +622,8 @@ class App:
         sid = body.get("scenario_id") or sorted(trade["scenario_id"].unique())[0]
         if not body.get("baseline"):   # real grids are centred on the current limits
             inf = self.scenario_info(source).get(sid) or {}
+            if inf.get("n"):
+                body = {**body, "_size": {"n": inf["n"], "eggs": inf.get("eggs")}}
             if inf.get("base"):
                 body = {**body, "baseline": inf["base"]}
             elif inf.get("bounds"):
@@ -637,6 +639,8 @@ class App:
                    for t in body.get("targets", []) if t.get("value") not in (None, "")]
         ss_cfg = self.job.config["analysis"].get("sweetspot", {})
         hold = body.get("hold", {"tolerance": float(ss_cfg.get("hold_tolerance", 0.001))})
+        if body.get("_size") and isinstance(hold, dict):
+            hold = {**hold, **{k: v for k, v in body["_size"].items() if v}}
         obj = body.get("objective") or ss_cfg.get("objective", "max_good")
         rel = body.get("side_effect_rel", self.job.config["analysis"].get("sweetspot", {}).get("side_effect_rel", 0.001))
         res = search(trade, sid, targets, baseline=body.get("baseline"), hold=hold, side_effect_rel=float(rel),

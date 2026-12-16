@@ -118,27 +118,49 @@ def importance(m: pd.DataFrame, groups: pd.DataFrame | None, good: str, cases: p
     return imp.sort_values(["importance_volume", "importance_critical"], ascending=False)
 
 
-def first_fail_share(ff: pd.DataFrame, week: dict[str, str]) -> pd.DataFrame:
+def first_fail_share(ff: pd.DataFrame, week: dict[str, str], min_week_fails: int = 5,
+                     min_weeks: int = 4) -> pd.DataFrame:
+    """Share of each grade's first failures per gate check, and its weekly trend.
+
+    trend_slope: weighted least squares of the weekly share on week number, each week weighted
+    by that grade's failures in the week (a week with 1-2 failures has a share of 0 or 1 and
+    must not steer the line); weeks below ``min_week_fails`` are left out, fewer than
+    ``min_weeks`` usable weeks give 0. trend_z = slope / binomial standard error."""
     if ff is None or ff.empty:
-        return pd.DataFrame(columns=SCHEMAS["first_fail_share"])
+        return pd.DataFrame(columns=SCHEMAS["first_fail_share"] + ["trend_z", "trend_weeks"])
     ff = ff.assign(group_grade=ff["group_grade"].astype(str), gate_check_code=ff["gate_check_code"].astype(str),
                    n_first_fail=pd.to_numeric(ff["n_first_fail"], errors="coerce").fillna(0).astype(np.int64))
     s = ff.groupby(["group_grade", "gate_check_code"])["n_first_fail"].sum().reset_index()
     s["share"] = s["n_first_fail"] / s.groupby("group_grade")["n_first_fail"].transform("sum")
     f = ff.assign(week=ff["tray_id"].map(week))
     f = f[f["week"].notna()]
-    slopes = {}
+    res: dict = {}
     if len(f) and f["week"].nunique() > 2:
         wk = f.groupby(["group_grade", "gate_check_code", "week"])["n_first_fail"].sum().reset_index()
-        wk["share"] = wk["n_first_fail"] / wk.groupby(["group_grade", "week"])["n_first_fail"].transform("sum")
-        order = {w: i for i, w in enumerate(sorted(wk["week"].unique()))}
-        wk["t"] = wk["week"].map(order).astype(float)
-        wk["share"] = pd.to_numeric(wk["share"], errors="coerce").astype(float)
-        for key, d in wk.groupby(["group_grade", "gate_check_code"]):
-            d = d[np.isfinite(d["share"])]
-            slopes[key] = (float(np.polyfit(d["t"].to_numpy(float), d["share"].to_numpy(float), 1)[0])
-                           if d["t"].nunique() > 2 else 0.0)
-    s["trend_slope"] = [slopes.get((g, c), 0.0) for g, c in zip(s["group_grade"], s["gate_check_code"])]
+        tot = wk.groupby(["group_grade", "week"])["n_first_fail"].sum().rename("tot").reset_index()
+        tot = tot[tot["tot"] >= min_week_fails]
+        order = {w: i for i, w in enumerate(sorted(f["week"].unique()))}
+        for g, tg in tot.groupby("group_grade"):
+            if len(tg) < min_weeks:
+                continue
+            t = tg["week"].map(order).to_numpy(float)
+            n = tg["tot"].to_numpy(float)
+            sub = wk[wk["group_grade"] == g].pivot_table(index="week", columns="gate_check_code",
+                                                          values="n_first_fail", aggfunc="sum").fillna(0)
+            sub = sub.reindex(tg["week"].to_numpy()).fillna(0)
+            tm = np.sum(n * t) / n.sum()
+            sxx = np.sum(n * (t - tm) ** 2)
+            if sxx <= 0:
+                continue
+            for code in sub.columns:
+                y = sub[code].to_numpy(float) / n
+                p = float(np.sum(sub[code].to_numpy(float)) / n.sum())
+                slope = float(np.sum(n * (t - tm) * (y - np.sum(n * y) / n.sum())) / sxx)
+                se = np.sqrt(max(p * (1 - p), 1e-12) / sxx)
+                res[(g, code)] = (slope, slope / se if se > 0 else 0.0, len(tg))
+    s["trend_slope"] = [res.get((g, c), (0.0, 0.0, 0))[0] for g, c in zip(s["group_grade"], s["gate_check_code"])]
+    s["trend_z"] = [res.get((g, c), (0.0, 0.0, 0))[1] for g, c in zip(s["group_grade"], s["gate_check_code"])]
+    s["trend_weeks"] = [res.get((g, c), (0.0, 0.0, 0))[2] for g, c in zip(s["group_grade"], s["gate_check_code"])]
     return s.sort_values(["group_grade", "share"], ascending=[True, False])
 
 
@@ -203,6 +225,37 @@ def _margin(m: pd.DataFrame, job: Job, stats: pd.DataFrame, profile: dict, score
         if d:
             dist[code] = float(min(d))
     m["margin_sigma"] = m["check_code"].map(dist)
+    # distance of the good group's 0.1 % tail to the nearest limit (sigma units) and the good
+    # share inside the band: the mean can sit far away while the tail touches the limit
+    tail = {}
+    for code, row in gs.iterrows():
+        c, sd, e = by.get(code), sigma.get(code), edges_all.get(code)
+        if c is None or code not in dist or not e:
+            continue
+        h = dense_hist(gs.loc[[code]])[0].astype(float)
+        if h.sum() <= 0:
+            continue
+        lo_b = np.r_[min(float(row["min"]), e[0]), e]
+        hi_b = np.r_[e, max(float(row["max"]), e[-1])]
+        nb = min(len(h), len(lo_b))
+        cdf = np.cumsum(h[:nb]) / h[:nb].sum()
+
+        def q(p):
+            i = int(np.searchsorted(cdf, p))
+            i = min(i, nb - 1)
+            prev = cdf[i - 1] if i > 0 else 0.0
+            f = (p - prev) / max(cdf[i] - prev, 1e-12)
+            return lo_b[i] + np.clip(f, 0, 1) * (hi_b[i] - lo_b[i])
+
+        d = []
+        if c.lower is not None and c.direction in ("range", "above"):
+            d.append((q(0.001) - c.lower) / sd)
+        if c.upper is not None and c.direction in ("range", "below"):
+            d.append((c.upper - q(0.999)) / sd)
+        if d:
+            tail[code] = float(min(d))
+    m["margin_tail_sigma"] = m["check_code"].map(tail)
+    m["margin_good_share"] = m["check_code"].map((gs["x"] / gs["n"]).where(gs["n"] > 0))
     # distance-weighted band counts from the stored histograms (no new data access)
     st2["wx"] = np.nan
     for code, idx in st2.groupby("check_code").groups.items():
@@ -398,10 +451,12 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
     m = meta_for_units(job, store, ids, order, profile, groups)
     for k in ("group_grade", "check_code", "stage_code"):
         m[k] = m[k].astype(str)
-    meta = m[SCHEMAS["meta_assoc"] + [c for c in ("margin_n", "margin_lift") if c in m.columns]].sort_values("score", ascending=False)
+    extra = [c for c in ("margin_n", "margin_lift", "margin_tail_sigma", "margin_good_share") if c in m.columns]
+    meta = m[SCHEMAS["meta_assoc"] + extra].sort_values("score", ascending=False)
     cases = case_table(m)
     imp = importance(m, groups, job.policy.good_grade(), cases)
-    ffs = first_fail_share(ff, week)
+    tcfg = job.config["analysis"].get("trend", {})
+    ffs = first_fail_share(ff, week, int(tcfg.get("min_week_fails", 5)), int(tcfg.get("min_weeks", 4)))
 
     out_dir = Path(out_dir) if out_dir else job.out_dir / "results"
     out_dir.mkdir(parents=True, exist_ok=True)

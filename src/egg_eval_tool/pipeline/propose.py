@@ -88,7 +88,7 @@ class Proposer:
         prof = FileStateStore(job.state_dir).read_global("s1_profile", {}) or {}
         self.sigma = prof.get("sigma_good", {})
         ss = job.config["analysis"].get("sweetspot", {})
-        self.hold = {"tolerance": float(ss.get("hold_tolerance", 0.001))}
+        self.hold = {"tolerance": float(ss.get("hold_tolerance", 0.001)), "noise_z": float(ss.get("noise_z", 2.0))}
         self.side_rel = float(ss.get("side_effect_rel", 0.001))
         self.objective = ss.get("objective", "max_good")        # interactive sweet spot
         self.prop_objective = job.config["analysis"]["replay"].get("proposal_objective", "min_change")
@@ -108,6 +108,7 @@ class Proposer:
         n = n or (N_1D if len(codes) == 1 else N_2D)
         mv = [self.move(c, n) for c in codes]
         res = self.rc.grid(mv, mask)
+        self.size = {"n": res["n"], "eggs": res["eggs"]}   # sample size for the hold noise allowance
         return tidy_grid(sid, mv, res), mv, res
 
     def run_search(self, trade: pd.DataFrame, sid: str, mv: list[Move], targets: list[dict] | None = None,
@@ -121,7 +122,7 @@ class Proposer:
         base = {"t1": float(self._cur(mv[0]))}
         if len(mv) > 1:
             base["t2"] = float(self._cur(mv[1]))
-        return search(trade, sid, targets, baseline=base, hold=self.hold,
+        return search(trade, sid, targets, baseline=base, hold={**self.hold, **getattr(self, "size", {})},
                       side_effect_rel=self.side_rel, good_grade=self.good,
                       objective=objective or self.prop_objective)
 
@@ -173,27 +174,28 @@ def _proposal_row(p: Proposer, code: str, mv: Move, res, grid: dict, sid: str) -
 
 
 def redundancy_clusters(rc: ReplayCache, codes: list[str], importance: dict[str, float],
-                        threshold: float = 0.8, sample: int = 50000, seed: int = 1) -> dict[str, tuple[str, str]]:
+                        threshold: float = 0.8, sample: int = 50000, seed: int = 1,
+                        min_overlap: int = 200) -> dict[str, tuple[str, str]]:
     """{check: (cluster id, representative)} for checks that move together (|Spearman| >= threshold)."""
     codes = [c for c in codes if f"v:{c}" in _columns(rc)]
     if len(codes) < 2:
         return {}
     rng = np.random.default_rng(seed)
     idx = rng.choice(rc.n, size=min(sample, rc.n), replace=False)
-    ranks = []
-    keep = []
+    cols = {}
     for c in codes:
         v = rc.values(c)[idx].astype(np.float64)
         ok = np.isfinite(v)
-        if ok.sum() < 30 or np.nanstd(v) == 0:
-            continue
-        r = pd.Series(v).rank().to_numpy(dtype=np.float64, copy=True)
-        r[~ok] = np.nanmedian(r)
-        ranks.append(r)
-        keep.append(c)
-    if len(keep) < 2:
+        if ok.sum() >= min_overlap and np.nanstd(v) > 0:
+            cols[c] = v
+    if len(cols) < 2:
         return {}
-    rho = np.corrcoef(np.vstack(ranks))
+    # ranks over each check's measured values; correlation only over elements measured on both
+    # (missing values are not filled: checks measured on few elements would look alike)
+    df = pd.DataFrame(cols).rank()
+    rho_df = df.corr(min_periods=min_overlap)
+    keep = list(rho_df.columns)
+    rho = rho_df.to_numpy()
     from scipy.cluster.hierarchy import fcluster, linkage
     from scipy.spatial.distance import squareform
 
@@ -259,7 +261,7 @@ def run_propose(job: Job, out_dir: Path | None = None, build: bool = True, log=N
         impacts.append(res.impact)
         sweets.append(res.to_row(p.targets, [mv.check]))
         scen[sid] = {"title": f"{mv.check} {'상한' if mv.bound == 'upper' else '하한'}", "checks": [mv.check],
-                     "dims": 1, "bounds": [mv.bound], "base": {"t1": p._cur(mv)}}
+                     "dims": 1, "bounds": [mv.bound], "base": {"t1": p._cur(mv)}, "n": rc.n, "eggs": rc.n_eggs()}
     # 2-D scenarios: the two strongest proposals of a grade (or overall) moved together
     pairs = []
     by_grade: dict[str, list[str]] = {}
@@ -278,10 +280,20 @@ def run_propose(job: Job, out_dir: Path | None = None, build: bool = True, log=N
         impacts.append(res.impact)
         sweets.append(res.to_row(p.targets, [c1, c2]))
         scen[sid] = {"title": f"{c1} + {c2}", "checks": [c1, c2], "dims": 2, "bounds": [m.bound for m in mv],
-                     "base": {"t1": p._cur(mv[0]), "t2": p._cur(mv[1])}}
+                     "base": {"t1": p._cur(mv[0]), "t2": p._cur(mv[1])}, "n": rc.n, "eggs": rc.n_eggs()}
 
     out_dir.mkdir(parents=True, exist_ok=True)
     prop_df = pd.DataFrame([x[0] for x in shown]) if shown else pd.DataFrame(columns=SCHEMAS["criteria_proposal"])
+    fid, min_fid = rc.fidelity(), float(rcfg.get("min_fidelity", 0.95))
+    warning = None
+    if np.isfinite(fid) and fid < min_fid:
+        # the current limits do not reproduce the recorded grades well (criteria table mismatch?):
+        # nothing is proposed as is
+        warning = (f"현행 기준으로 다시 판정한 결과가 실제 등급과 {fid:.1%}만 일치합니다 (기준 {min_fid:.0%}). "
+                   "기준표가 실제 판정과 다를 수 있어 제안을 모두 ‘검토’로 둡니다")
+        if len(prop_df):
+            prop_df.loc[prop_df["decision"].isin(["propose", "adopt"]), "decision"] = "review"
+    prop_df["warning"] = warning
     trade_df = pd.concat(trades, ignore_index=True) if trades else pd.DataFrame(columns=SCHEMAS["tradeoff"])
     impact_df = pd.concat(impacts, ignore_index=True) if impacts else pd.DataFrame(columns=SCHEMAS["grade_impact"])
     sweet_df = pd.DataFrame(sweets) if sweets else pd.DataFrame(columns=SCHEMAS["sweet_spot"])
@@ -306,7 +318,7 @@ def run_propose(job: Job, out_dir: Path | None = None, build: bool = True, log=N
     s7 = {"seconds": round(time.time() - t0, 2), "candidates": len(rc.candidates), "proposals": len(prop_df),
           "propose": int((prop_df["decision"] == "propose").sum()) if len(prop_df) else 0,
           "scenarios": len(scen), "replay_trays": len(rc.units), "replay_elements": rc.n,
-          "replay_fidelity": rc.fidelity(), "clusters": len({v[0] for v in clusters.values()})}
+          "replay_fidelity": rc.fidelity(), "clusters": len({v[0] for v in clusters.values()}), "warning": warning}
     info.update({"scenarios": scen, "s7": s7})
     info["tables"] = sorted(set(info.get("tables", [])) | {"criteria_proposal", "tradeoff", "grade_impact", "sweet_spot"})
     atomic_write_json(info_p, info)
@@ -325,7 +337,7 @@ def live_scenario(job: Job, rc: ReplayCache, meta: pd.DataFrame | None, codes: l
     sid = "C_" + "+".join(codes)
     trade, mv, _ = p.scenario(sid, codes)
     info = {"title": " + ".join(codes), "checks": codes, "dims": len(codes), "bounds": [m.bound for m in mv],
-            "base": {f"t{i + 1}": p._cur(m) for i, m in enumerate(mv)}, "custom": True}
+            "base": {f"t{i + 1}": p._cur(m) for i, m in enumerate(mv)}, "custom": True, "n": rc.n, "eggs": rc.n_eggs()}
     return trade, {sid: info}
 
 

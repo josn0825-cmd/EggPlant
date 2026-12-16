@@ -132,7 +132,7 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
                           {**pair_cols, "two_sided_dir": "방향"}),
         "CASE1_약함": case_sheet("case1_weak"),
         "판정기여율": ffs.rename(columns={"group_grade": "등급", "gate_check_code": "판정항목", "n_first_fail": "최초 불합격 수",
-                                     "share": "기여율", "trend_slope": "주별 추세"}),
+                                     "share": "기여율", "trend_slope": "주별 추세", "trend_z": "추세 z", "trend_weeks": "추세 주 수"}),
         "전체 점수": _fmt(meta.sort_values("score", ascending=False), pair_cols),
     }
     for k in S7_SHEETS:   # spec 10.1 order: proposals and risk after the CASE sheets

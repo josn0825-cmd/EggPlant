@@ -78,7 +78,11 @@ def effective_targets(wide: pd.DataFrame, targets: list[dict], base_i: int, hold
     for g in sorted({g for g, _ in wide.columns} - NON_GRADE - done - set(skip)):
         metric = pref if (g, pref) in wide.columns else next(m for gg, m in wide.columns if gg == g)
         cur = float(wide[(g, metric)].iloc[base_i])
-        out.append({"group_grade": g, "type": metric, "value": cur * (1 + tol), "hold": True})
+        # sampling noise: a held grade may rise by z * sqrt(count) elements (Poisson), so a grade
+        # with a few elements in the sample is not 'violated' by one more element
+        size = hold.get("n") if metric == "ratio" else hold.get("eggs")
+        noise = float(hold.get("noise_z", 2.0)) * np.sqrt(max(cur * size, 1.0)) / size if size else 0.0
+        out.append({"group_grade": g, "type": metric, "value": max(cur * (1 + tol), cur + noise), "hold": True})
     return out
 
 

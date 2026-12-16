@@ -122,6 +122,14 @@ async function refreshHeader() {
 }
 
 /* ------------------------------------------------------------ drawer */
+/* weekly first-fail trend: only shown when it stands out from week-to-week noise (|z| >= 2) */
+function trendTag(r) {
+  if (!r.trend_weeks) return `<span class="dim term"${tip("불합격이 충분한 주가 부족해 추세를 계산하지 않음")}>–</span>`;
+  const z = r.trend_z || 0, up = r.trend_slope > 0;
+  if (Math.abs(z) < 2) return `<span class="dim term"${tip(`${r.trend_weeks}주 · 뚜렷한 변화 없음 (z ${fmt(z, 1)})`)}>변화 없음</span>`;
+  return `<span class="tag ${up ? "cw" : "c3"} term"${tip(`${r.trend_weeks}주 · 주당 ${fmt(r.trend_slope * 100, 2)}%p · z ${fmt(z, 1)}`)}>${up ? "▲ 증가" : "▼ 감소"}</span>`;
+}
+
 /* small pill with the grade a gate check decides (nothing for checks without a grade) */
 function gatePill(gate) {
   return (code) => {
@@ -140,7 +148,7 @@ async function openDetail(grade, check) {
     const m = d.meta || {};
     const c = cs.rows[0];
     const st = [["효과 δ", m.theta_shrunk], ["score A", m.score], ["lfsr", m.lfsr], ["안정성 π", m.pi_stability],
-      ["n", m.n_total], ["n_eff", m.n_eff_total], ["τ²", m.tau2], ["마지널 σ", m.margin_sigma]];
+      ["n", m.n_total], ["n_eff", m.n_eff_total], ["τ²", m.tau2], ["마지널 σ", m.margin_sigma], ["꼬리 거리 σ", m.margin_tail_sigma]];
     $("#drawer-body").innerHTML = `<h2>${esc(grade)} <em>×</em> ${esc(check)}</h2>
       <div class="bar">${caseTag(c && c.case_type)} ${m.theta_shrunk != null ? dirTag(m.theta_shrunk) : ""}</div>
       <div class="stats compact">${st.map(([k, v]) => `<div class="stat"><div class="k">${term(k)}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div>
@@ -387,7 +395,7 @@ function postLine(s, st) {
   const NAME = { S3_aggregate: "집계", S7_proposal: "기준 제안", S8_validation: "검증", exports: "내보내기", snapshot: "스냅샷", retention: "보존 정리", storage: "용량 점검" };
   return `<div class="aggline">${R ? `집계 ${when} · tray ${R.units} · 등급×항목 ${(R.pairs || 0).toLocaleString()}쌍 · 유의 ${R.scored}` : ""}
     ${s7 ? ` · 제안 ${s7.proposals}건 · <span class="term"${tip(`표본 tray ${s7.replay_trays}개 · 원소 ${(s7.replay_elements || 0).toLocaleString()}개<br>현행 기준으로 다시 판정했을 때 실제 등급과 같은 비율 ${fmt((s7.replay_fidelity || 0) * 100, 2)}%`)}>재판정 ${s7.replay_trays} tray</span>` : ""}
-    ${s8 ? ` · 채택 권장 ${s8.adopt || 0}건` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
+    ${s8 ? ` · 채택 권장 ${s8.adopt || 0}건` : ""}${s7 && s7.warning ? `<div class="warn-t">⚠ ${esc(s7.warning)}</div>` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
     ${errs.map(([k, v]) => `<div class="bad-t">${NAME[k] || k} 실패 · ${esc(v.error)}</div>`).join("")}</div>`;
 }
 
@@ -626,7 +634,8 @@ const V = {
     view(`${gradePicker(gItems, g, null, { count: (x) => x.n.toLocaleString(), label: (x) => `불합격 ${x.n.toLocaleString()}` })}
       <div class="card"><h3>${esc(g)}<span class="sp"></span><small>판정항목 ${rows.length} · 불합격 ${tot[g].toLocaleString()}</small></h3>
       ${list(rows, [{ w: "minmax(120px,1fr)", h: "판정항목", html: (r) => `<span class="nm">${esc(r.gate_check_code)}</span>` }, { w: "90px", h: "건수", r: 1, cls: "num", html: (r) => `<span class="dim">${r.n_first_fail.toLocaleString()}</span>` },
-        { w: "80px", h: term("기여율"), r: 1, cls: "num", html: (r) => pct(r.share) }], { fill: (r) => r.share, color: () => "var(--s3-bg)" })}</div>`);
+        { w: "80px", h: term("기여율"), r: 1, cls: "num", html: (r) => pct(r.share) },
+        { w: "96px", h: term("주별 추세"), r: 1, html: (r) => trendTag(r) }], { fill: (r) => r.share, color: () => "var(--s3-bg)" })}</div>`);
     bindGradePicker($("#view"), gItems, (x) => "#firstfail/" + x);
   },
 
@@ -659,7 +668,8 @@ const V = {
       return `<span class="chg"><span class="dim">${lim(cl, cu)}</span><span class="arr">→</span><b>${lim(pl, pu)}</b>
         <span class="tag ${kind === "조임" ? "cw" : kind === "완화" ? "c3" : kind === "유지" ? "" : "c2"} term"${gtip(kind)}>${kind}${d ? " " + d : ""}</span></span>`;
     };
-    view(`<div class="bar"><div class="seg">${Object.entries(SORTS).map(([k, [n]]) => `<button data-sort="${k}" class="${k === sort ? "on" : ""}">${n}</button>`).join("")}</div></div>
+    const pwarn = (p.rows.find((r) => r.warning) || {}).warning;
+    view(`${pwarn ? `<div class="card warnbar" style="margin-bottom:14px">${esc(pwarn)}</div>` : ""}<div class="bar"><div class="seg">${Object.entries(SORTS).map(([k, [n]]) => `<button data-sort="${k}" class="${k === sort ? "on" : ""}">${n}</button>`).join("")}</div></div>
       <div class="card noclip">${table([
       ...(sort === "grade" ? [] : [{ h: "등급", html: (r) => `<span class="nm">${esc(r.group_grade)}</span>` }]),
       { h: "평가항목", html: (r) => `<span class="nm">${esc(r.check_code)}</span>` },

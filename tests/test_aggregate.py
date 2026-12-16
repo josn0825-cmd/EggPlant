@@ -167,3 +167,31 @@ def test_margin_band_weights_follow_distance():
     lower = CheckMeta("d", 1, "s", "above", True, False, None, "g0010", 0.0, None, "u")
     wl = _band_weights(lower, [-1.0, 0.0, 0.5, 1.0, 2.0, 3.0], 1.0, 2.0, -2.0, 4.0)
     assert wl[0] == wl[1] == 0 and wl[2] > wl[3] > wl[4] > 0 and wl[5] == 0 and wl[6] == 0
+
+
+def test_first_fail_trend_ignores_sparse_weeks():
+    """A rising share over well-filled weeks is detected; weeks with 1-2 failures do not steer the line."""
+    from egg_eval_tool.pipeline.aggregate import first_fail_share
+
+    rows, week = [], {}
+    for w in range(8):
+        t = f"t{w}"
+        week[t] = f"2025-W{w + 1:02d}"
+        a = 20 + 5 * w                         # check A's share rises week by week
+        rows += [(t, "g1", "A", a), (t, "g1", "B", 100 - a)]
+    rows += [("tx", "g1", "A", 0), ("tx", "g1", "B", 1)]   # a sparse week (one failure, share 0 for A)
+    week["tx"] = "2025-W09"
+    ff = pd.DataFrame(rows, columns=["tray_id", "group_grade", "gate_check_code", "n_first_fail"])
+    out = first_fail_share(ff, week).set_index("gate_check_code")
+    assert out.loc["A", "trend_slope"] > 0.04 and out.loc["A", "trend_z"] > 2 and out.loc["A", "trend_weeks"] == 8
+    few = first_fail_share(ff[ff["tray_id"].isin(["t0", "t1", "t2"])], week)   # fewer than 4 usable weeks
+    assert (few["trend_slope"] == 0).all() and (few["trend_weeks"] == 0).all()
+
+
+def test_split_groups_keep_validation_trays():
+    from egg_eval_tool.pipeline.validate import split_groups
+
+    parts = split_groups(list(range(40)), 10, 0.7, min_val=3)
+    assert len(parts) == 4 and all(len(v) >= 3 for _, v in parts)
+    small = split_groups(list(range(6)), 10, 0.7, min_val=3)
+    assert len(small) == 1 and len(small[0][1]) == 3
