@@ -646,7 +646,7 @@ class App:
             if not status:
                 d.pop(key, None)
             else:
-                keep = {k: body.get(k) for k in ("type", "side", "line_k", "line", "alert", "capture", "burden",
+                keep = {k: body.get(k) for k in ("type", "side", "unit", "line_k", "line", "alert", "capture", "burden",
                                                  "val_capture", "val_burden", "parts") if body.get(k) is not None}
                 d[key] = {**keep, "status": status, "memo": str(body.get("memo") or "")[:500], "updated": time.time()}
             self.job.out_dir.mkdir(parents=True, exist_ok=True)
@@ -696,7 +696,11 @@ class App:
             m = meta[(meta["group_grade"] == grade) & (meta["check_code"] == check)]
             if not len(m):
                 raise ValueError("unknown pair")
-            return detail(sm, grade, check, float(m.iloc[0]["theta_shrunk"]))
+            k = None
+            if len(row):
+                r0 = row.iloc[0]
+                k = r0["g_line_k"] if r0.get("unit") == "grid" else r0["line_k"]
+            return detail(sm, grade, check, float(m.iloc[0]["theta_shrunk"]), None if k is None or pd.isna(k) else float(k))
 
     def detail(self, grade: str, check: str) -> dict:
         cache, src = self.src.evidence_cache()

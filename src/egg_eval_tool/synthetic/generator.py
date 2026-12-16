@@ -190,6 +190,12 @@ def build_catalog(spec: SynthSpec, rng: np.random.Generator) -> tuple[list[Check
         for c, key in zip(plain[:6], ("ramp", "halo", "sharp", "binary", "spike", "jump")):
             names[key] = c.check_code
         dist[names["binary"]] = {"kind": "binary", "mu": 0.0, "sd": 1.0}
+        if len(free) >= 5 and len(plain) >= 9:     # grid signals: see generate_tray
+            for gate, (key, grade) in zip(free[2:5], (("grid", "g0092"), ("gpos", "g0093"), ("gfix", "g0094"))):
+                checks[checks.index(gate)] = CheckMeta(**{**gate.to_dict(), "grade_code": grade})
+                names[key + "_grade"], names[key + "_gate"] = grade, gate.check_code
+            for c, key in zip(plain[6:9], ("gmate", "gcorner", "gspot")):
+                names[key] = c.check_code
         map_truth = names
     truth = {
         "good_grade": GOOD,
@@ -227,14 +233,23 @@ def _xy(n_el: int) -> tuple[np.ndarray, np.ndarray]:
     return (idx % side) / max(side - 1, 1) * 2 - 1, (idx // side) / max(side - 1, 1) * 2 - 1
 
 
-def _xy_round(n_el: int) -> tuple[np.ndarray, np.ndarray]:
-    """Map coordinates: the ``n_el`` lattice points nearest the centre, row by row, so an egg is round."""
+def _lattice(n_el: int) -> tuple[np.ndarray, np.ndarray, int]:
+    """The ``n_el`` lattice points nearest the centre, row by row (a round egg), counted from 0,
+    and the side of the square grids the elements are grouped into (about seven across)."""
     rad = int(np.ceil(np.sqrt(n_el / np.pi))) + 1
     i, j = np.meshgrid(np.arange(-rad, rad + 1), np.arange(-rad, rad + 1))
     i, j = i.ravel(), j.ravel()
     keep = np.sort(np.argsort(i * i + j * j, kind="stable")[:n_el])
-    rmax = float(np.sqrt((i[keep] ** 2 + j[keep] ** 2).max())) or 1.0
-    return i[keep] / rmax, j[keep] / rmax
+    i, j = i[keep] - i[keep].min(), j[keep] - j[keep].min()
+    return i, j, max(3, int(round((max(i.max(), j.max()) + 1) / 7)))
+
+
+def _xy_round(n_el: int) -> tuple[np.ndarray, np.ndarray]:
+    """Map coordinates in [-1, 1] of the round lattice."""
+    i, j, _ = _lattice(n_el)
+    ci, cj = i - i.max() / 2, j - j.max() / 2
+    rmax = float(np.sqrt((ci ** 2 + cj ** 2).max())) or 1.0
+    return ci / rmax, cj / rmax
 
 
 def _positions(n_el: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -343,6 +358,29 @@ def generate_tray(tray_no: int, spec: SynthSpec, checks: list[CheckMeta], truth:
         data[mp["binary"]] = ((iso & (r3.random(n) < 0.6)) | (r3.random(n) < 0.0005)).astype(float)
         data[mp["spike"]] = data[mp["spike"]] + 3.0 * sd_("spike") * iso
         data[mp["jump"]] = data[mp["jump"]] + 14.0 * sd_("jump") * iso
+        li, lj, gsz = _lattice(n_el)
+        E = spec.eggs_per_tray
+        gx, gy = np.tile(li // gsz, E), np.tile(lj // gsz, E)
+        if "gmate" in mp:
+            # grids: every element belongs to a square grid of gsz x gsz elements.
+            #   gmate    two weak grids per affected egg: some of their elements fail the grid grade's gate,
+            #            the others lean +2.2 sd -> seen only by comparing the grid-mates (not the failing elements)
+            #   gcorner  the same corner of every grid leans +2.5 sd and partly fails -> scattered, but one place in the grid
+            #   gspot    one fixed grid leans +2.2 sd and partly fails -> the same place on every affected egg
+            ngy = int(gy.max()) + 1
+            gid = gx * ngy + gy
+            ids = np.unique(gid)
+            pick = ids[r3.integers(0, len(ids), (E, 2))]
+            weak = (r3.random(E) < 0.5)[egg] & ((gid == pick[egg, 0]) | (gid == pick[egg, 1]))
+            hit = weak & (r3.random(n) < 0.12)
+            force(mp["grid_gate"], hit)
+            data[mp["gmate"]] = data[mp["gmate"]] + 2.2 * sd_("gmate") * (weak & ~hit)
+            corner = (r3.random(E) < 0.5)[egg] & (np.tile(li % gsz, E) == 0) & (np.tile(lj % gsz, E) <= 1)
+            force(mp["gpos_gate"], corner & (r3.random(n) < 0.3))
+            data[mp["gcorner"]] = data[mp["gcorner"]] + 2.5 * sd_("gcorner") * corner
+            spot = (r3.random(E) < 0.5)[egg] & (gid == ids[len(ids) // 3])
+            force(mp["gfix_gate"], spot & (r3.random(n) < 0.12))
+            data[mp["gspot"]] = data[mp["gspot"]] + 2.2 * sd_("gspot") * spot
 
     # grading: first failing gate check in check order (competing structure)
     gates = [c for c in checks if c.is_gate]
@@ -387,6 +425,7 @@ def generate_tray(tray_no: int, spec: SynthSpec, checks: list[CheckMeta], truth:
     })
     if mp:
         frame["position_x"], frame["position_y"] = px.astype(np.float32), py.astype(np.float32)
+        frame["grid_x"], frame["grid_y"] = gx.astype(np.int16), gy.astype(np.int16)
     metrics = pd.DataFrame({c.check_code: data[c.check_code].astype(np.float32) for c in checks})
     return pd.concat([frame, metrics], axis=1)
 

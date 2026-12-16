@@ -31,7 +31,11 @@ S7 = "S7_monitor"
 TYPES = {"case3": "new", "case1": "tighten", "case2": "other"}
 COLS = ["group_grade", "check_code", "type", "side", "limit", "sigma", "line_k", "line", "alert", "eggs", "eggs_with",
         "with_rule", "share_with", "share_without", "rho", "capture", "burden", "lift", "val_capture", "val_burden",
-        "cut_off", "score", "position", "note", "parts"]
+        "cut_off", "score", "position", "note", "parts",
+        # the same definition counted on the egg's worst grid, and how the marginal elements follow the grids
+        "unit", "g_line_k", "g_alert", "g_capture", "g_burden", "g_val_capture", "g_val_burden",
+        "grid_type", "fold_lift", "stack_lift", "align_ratio", "mate_with", "mate_expected"]
+TEXT_COLS = ("group_grade", "check_code", "type", "side", "with_rule", "position", "note", "parts", "unit", "grid_type")
 MIX_MAX, MIX_GAIN = 3, 0.03          # parts in a mixed index; capture a further part has to add
 
 
@@ -80,7 +84,7 @@ class Sample:
         nt = len(rc.units)
         cut = max(1, int(round(nt * float(self.P["discovery_share"])))) if nt > 3 else nt
         self.egg_val = self.egg_tray >= cut
-        self._pos = None
+        self._pos = self._grid = None
         self.kept: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}   # (grade, check) -> share, usable eggs
 
     def side(self, check: str, theta: float) -> tuple[str, float] | None:
@@ -119,19 +123,26 @@ class Sample:
         lone = (n_ext > 0) & (n_br < float(self.P["valley_min"]) * n_ext)     # nothing leads up to them
         return ext & lone[self.egg]
 
+    @staticmethod
+    def band(v, ok, out_el, side: str, limit: float, sd: float, k: float) -> np.ndarray:
+        """Marginal elements: between the line and the limit, not cut off from their egg."""
+        line = limit - k * sd if side == "upper" else limit + k * sd
+        return ok & ~out_el & ((v >= line) & (v < limit) if side == "upper" else (v <= line) & (v > limit))
+
     def shares(self, check: str, side: str, limit: float, sd: float) -> dict:
         """Per egg, for every line: the marginal share. Plus measured counts and the cut-off share."""
         v = self.rc.values(check).astype(np.float64)
         ok = np.isfinite(v)
         out_el = self.cut_off(v, side)
         n = np.bincount(self.egg[ok], minlength=self.n_eggs).astype(float)
-        res = {}
+        res, gres, G = {}, {}, self.grid()
         for k in self.P["lines"]:
-            line = limit - k * sd if side == "upper" else limit + k * sd
-            band = ok & ~out_el & ((v >= line) & (v < limit) if side == "upper" else (v <= line) & (v > limit))
+            band = self.band(v, ok, out_el, side, limit, sd, k)
             res[float(k)] = np.bincount(self.egg[band], minlength=self.n_eggs) / np.maximum(n, 1)
+            if G is not None:
+                gres[float(k)] = G.worst(band, ok)
         beyond = ok & ((v >= limit) if side == "upper" else (v <= limit))
-        return {"n": n, "shares": res, "cut": float(out_el.sum() / max(ok.sum(), 1)),
+        return {"n": n, "shares": res, "gshares": gres, "ok": ok, "cut": float(out_el.sum() / max(ok.sum(), 1)),
                 "beyond": np.bincount(self.egg[beyond], minlength=self.n_eggs) / np.maximum(n, 1), "v": v, "out_el": out_el}
 
     def grade_eggs(self, grade: str) -> tuple[np.ndarray, np.ndarray, str]:
@@ -143,21 +154,32 @@ class Sample:
             return cnt, cnt > np.median(cnt), "above_median"
         return cnt, w, "present"
 
-    def positions(self) -> tuple[np.ndarray, np.ndarray] | None:
+    def positions(self) -> tuple[np.ndarray, ...] | None:
+        """Per element: map position and, when the source gives them, grid indexes (NaN otherwise)."""
         if self._pos is None:
             import pyarrow.parquet as pq
 
-            xs, ys = [], []
+            cols = {c: [] for c in ("px", "py", "gx", "gy")}
             for u in self.rc.units:
                 p = self.rc.dir / f"{_safe(u)}.parquet"
-                if not {"px", "py"} <= set(pq.read_schema(p).names):
+                names = set(pq.read_schema(p).names)
+                if not {"px", "py"} <= names:
                     self._pos = False
                     return None
-                t = pd.read_parquet(p, columns=["px", "py"])
-                xs.append(t["px"].to_numpy(np.float32))
-                ys.append(t["py"].to_numpy(np.float32))
-            self._pos = (np.concatenate(xs), np.concatenate(ys))
+                t = pd.read_parquet(p, columns=[c for c in cols if c in names])
+                for c in cols:
+                    cols[c].append(t[c].to_numpy(np.float32) if c in t.columns else np.full(len(t), np.nan, np.float32))
+            self._pos = tuple(np.concatenate(v) for v in cols.values())
         return self._pos or None
+
+    def grid(self):
+        """The grid view of the sample, or None when the cache carries no grid indexes."""
+        if self._grid is None:
+            from .gridview import Grid
+
+            pos = self.positions()
+            self._grid = Grid(self.egg, self.n_eggs, *pos) if pos is not None and np.isfinite(pos[2]).any() else False
+        return self._grid or None
 
 
 def rates(share: np.ndarray, w: np.ndarray, use: np.ndarray, alert: float) -> tuple[float, float, float]:
@@ -182,9 +204,9 @@ def choose(sh: dict, w: np.ndarray, use: np.ndarray, P: dict) -> tuple[float, fl
             continue
         alert = float(np.quantile(other, 1 - float(P["burden_target"])))
         pos = share[share > alert]
-        alert = float(pos.min()) if len(pos) else alert          # the first level that is actually exceeded
-        if alert <= 0:
+        if not len(pos):                                         # nothing above the unaffected eggs: no level to set
             continue
+        alert = float(pos.min())                                 # the first level that is actually exceeded
         cap = rates(share, w, use, alert)[0]
         if np.isfinite(cap) and cap > best[2] + 1e-9:
             best = (k, alert, cap)
@@ -194,7 +216,7 @@ def choose(sh: dict, w: np.ndarray, use: np.ndarray, P: dict) -> tuple[float, fl
 def define(sm: Sample, grade: str, check: str, theta: float) -> dict:
     """One candidate's default definition and its figures (NaN where the sample is too thin)."""
     row = {c: np.nan for c in COLS}
-    row.update(group_grade=grade, check_code=check, side="", with_rule="", note="", parts="")
+    row.update(group_grade=grade, check_code=check, side="", with_rule="", note="", parts="", unit="", grid_type="")
     sl = sm.side(check, theta)
     sd = sm.sd(check)
     if sl is None or sd is None:
@@ -223,7 +245,21 @@ def define(sm: Sample, grade: str, check: str, theta: float) -> dict:
     rho = float(pd.Series(rate[use]).corr(pd.Series(share[use]), method="spearman")) if use.sum() > 5 else np.nan
     row.update(line_k=k, line=limit - k * sd if side == "upper" else limit + k * sd, alert=alert,
                share_with=float(share[use & w].mean()), share_without=float(share[use & ~w].mean()), rho=rho,
-               capture=cap, burden=bur, lift=lift, val_capture=vcap, val_burden=vbur)
+               capture=cap, burden=bur, lift=lift, val_capture=vcap, val_burden=vbur, unit="egg")
+    G = sm.grid()
+    if G is not None:
+        kg, ag = choose(S["gshares"], w, disc, P)
+        use_k = k
+        if kg is not None:
+            gs = S["gshares"][kg]
+            gcap, gbur, _ = rates(gs, w, use, ag)
+            gv = rates(gs, w, use & sm.egg_val, ag) if disc is not use else (np.nan, np.nan, np.nan)
+            row.update(g_line_k=kg, g_alert=ag, g_capture=gcap, g_burden=gbur, g_val_capture=gv[0], g_val_burden=gv[1])
+            if gcap - gbur >= cap - bur + 0.05:         # the worst grid separates clearly better over the whole period
+                row["unit"], use_k = "grid", kg
+        gi = sm.rc.grades.index(grade) if grade in sm.rc.grades else -1
+        prof = G.profile(sm.band(S["v"], S["ok"], S["out_el"], side, limit, sd, use_k), S["ok"], sm.rc.label == gi, P)
+        row.update({c: prof[c] for c in ("grid_type", "fold_lift", "stack_lift", "align_ratio", "mate_with", "mate_expected")})
     return row
 
 
@@ -332,6 +368,8 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
             if m:
                 rows.append(m)
     df = pd.DataFrame(rows, columns=COLS) if rows else pd.DataFrame(columns=COLS)
+    for c in COLS:
+        df[c] = df[c].fillna("").astype(str) if c in TEXT_COLS else pd.to_numeric(df[c], errors="coerce")
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp = out_dir / ".monitor_def.parquet.tmp"
     df.to_parquet(tmp, index=False)
@@ -370,7 +408,7 @@ def detail_mix(sm: Sample, grade: str, parts: list[dict]) -> dict:
                      "grade_n": cnt[u].astype(int).tolist(), "index": np.round(x[u], 5).tolist()}}
 
 
-def detail(sm: Sample, grade: str, check: str, theta: float) -> dict:
+def detail(sm: Sample, grade: str, check: str, theta: float, k: float | None = None) -> dict:
     """Everything the definition card needs to recompute its figures in the browser: per egg the
     marginal share for every line, whether the grade occurs, which part of the period it is in;
     the pooled distribution; one affected egg drawn on the map."""
@@ -391,9 +429,15 @@ def detail(sm: Sample, grade: str, check: str, theta: float) -> dict:
            "with_rule": rule, "cut_off": S["cut"], "burden_target": float(sm.P["burden_target"]),
            "eggs": {"with": w[use].astype(int).tolist(), "val": sm.egg_val[use].astype(int).tolist(),
                     "grade_n": cnt[use].astype(int).tolist(),
-                    "shares": {str(k): np.round(s[use], 5).tolist() for k, s in S["shares"].items()}},
+                    "shares": {str(q): np.round(s[use], 5).tolist() for q, s in S["shares"].items()},
+                    "gshares": {str(q): np.round(s[use], 5).tolist() for q, s in S["gshares"].items()}},
            "dist": {"edges": np.round(edges, 6).tolist(), "all": np.histogram(v[ok], edges)[0].tolist(),
                     "grade": np.histogram(v[ok & (sm.rc.label == gi)], edges)[0].tolist()}, "map": None}
+    G = sm.grid()
+    if G is not None:
+        k = float(k) if k is not None and float(k) in S["shares"] else sorted(S["shares"])[len(S["shares"]) // 2]
+        band = sm.band(v, S["ok"], S["out_el"], side, limit, sd, k)
+        out["grid"] = {"k": k, **G.profile(band, S["ok"], sm.rc.label == gi, sm.P), **G.heat(band, S["ok"], sm.rc.label == gi)}
     pos = sm.positions()
     if pos is not None and len(use):
         k0 = sorted(S["shares"])[len(S["shares"]) // 2]
@@ -403,4 +447,6 @@ def detail(sm: Sample, grade: str, check: str, theta: float) -> dict:
         out["map"] = {"x": np.round(pos[0][el], 3).tolist(), "y": np.round(pos[1][el], 3).tolist(),
                       "v": [None if not np.isfinite(x) else round(float(x), 5) for x in v[el]],
                       "grade": (sm.rc.label[el] == gi).astype(int).tolist(), "cut": S["out_el"][el].astype(int).tolist()}
+        if G is not None:
+            out["map"]["grid"] = G.place[el].tolist()
     return out

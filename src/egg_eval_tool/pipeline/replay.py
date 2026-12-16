@@ -22,6 +22,7 @@ from ..methods.replay import _safe, cache_signature, ordered_gates, replay_unit_
 from ..state.store import FileStateStore, atomic_write_json, read_json, safe_replace
 
 S7_CACHE = "S7_replay_cache"
+META_V = 2      # element meta kept per cached tray: 1 = none or positions, 2 = positions and grid indexes
 
 
 def replay_dir(job: Job) -> Path:
@@ -74,7 +75,7 @@ def _add_cols(cfg: dict, base_dir: str, unit: dict, cols: list[str], out_path: s
     for c in cols:
         v = frame[c].to_numpy(np.float32, na_value=np.nan)
         add[f"v:{c}"] = np.where(pos >= 0, v[np.clip(pos, 0, None)], np.float32(np.nan)).astype(np.float32)
-    for src, dst in (("position_x", "px"), ("position_y", "py")):   # trays cached before positions were kept
+    for src, dst in (("position_x", "px"), ("position_y", "py"), ("grid_x", "gx"), ("grid_y", "gy")):   # trays cached before positions were kept
         if dst not in old.columns and src in frame.columns:
             v = pd.to_numeric(frame[src], errors="coerce").to_numpy(np.float32)
             add[dst] = np.where(pos >= 0, v[np.clip(pos, 0, None)], np.float32(np.nan)).astype(np.float32)
@@ -139,19 +140,20 @@ def build_replay(job: Job, results_dir: Path | None = None, workers: int | None 
     cols = have + missing                      # every tray file carries the same columns
     paths = {u["unit_id"]: d / f"{_safe(u['unit_id'])}.parquet" for u in sample}
     full, add = [], []
+    refresh = int(old.get("meta_v", 1)) < META_V
     for u in sample:
         p = paths[u["unit_id"]]
         if not p.exists():
             full.append(u)
-        elif missing:
+        elif missing or refresh:
             import pyarrow.parquet as pq
 
             names = set(pq.read_schema(p).names)
             if "key" not in names:             # cache from an older version: rebuild the tray
                 p.unlink()
                 full.append(u)
-            elif any(f"v:{c}" not in names for c in missing):
-                add.append(u)
+            elif any(f"v:{c}" not in names for c in missing) or (refresh and "gx" not in names and cols):
+                add.append(u)                  # missing checks, or element positions / grids not kept yet
     manifest = {"signature": sig, "created": old.get("created") or time.time(), "good_grade": good,
                 "label_mode": mode, "gates": [c.to_dict() for c in gates], "candidates": cand, "extra": extra,
                 "columns": cols, "units": [u["unit_id"] for u in sample],
@@ -168,7 +170,8 @@ def build_replay(job: Job, results_dir: Path | None = None, workers: int | None 
                   added_checks=len(missing))
         _run(store, [(cfg, str(job.base_dir), u, manifest["gates"], cols, good, mode, str(paths[u["unit_id"]]))
                      for u in full], _build_one, n, log)
-        _run(store, [(cfg, str(job.base_dir), u, missing, str(paths[u["unit_id"]])) for u in add], _add_cols, n, log)
+        _run(store, [(cfg, str(job.base_dir), u, missing or cols[:1], str(paths[u["unit_id"]])) for u in add], _add_cols, n, log)
+    manifest["meta_v"] = META_V
     manifest["complete"] = True
     manifest["bytes"] = sum(p.stat().st_size for p in d.glob("*.parquet"))
     atomic_write_json(man_p, manifest)
