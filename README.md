@@ -140,7 +140,7 @@ python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서만 �
 | 축소 | 전체 (등급, 항목) 효과에 ash(0 중심 정규 혼합 + 0 점질량, EM, 영 쪽 가중 사전) → 사후평균 θ̃, lfsr |
 | 안정성 π | 기간을 시간 블록으로 나눠(기본 10, 블록당 tray ≥ `stability_min_units_per_block`가 되도록 자동 축소) 블록마다 메타·축소 → 부호가 같고 lfsr < 기준인 블록 비율(분모 = 데이터가 있는 블록 수, 최소 3) |
 | score A | \|θ̃\| × π, lfsr < `score.lfsr_max` 그리고 π ≥ `score.pi_min`. 도달률 < 0.5인 쌍은 비례 강등(§5.11) |
-| score C | 마지널 구간 비율의 정상군 대비 로그 상승배수를 축소(ash)한 값 × π, 같은 자격 조건 |
+| score C | 마지널 구간(기준선 안쪽 `margin.k_sigma`·σ_정상 이내)에 든 원소를 기준선에 가까울수록 크게(기준선 1 → 구간 안쪽 끝 0, 선형) 세어, 등급군 비율이 정상군의 몇 배인지 로그 → 축소(ash) × π. S2 히스토그램으로 계산(재조회 없음). 구간 안 등급 원소가 `margin.min_count`(기본 10)개 미만이면 0. 보조 열: `margin_n`(구간 안 등급 원소 수), `margin_lift`(가중 배수) |
 | CASE(§5.13) | 유의 쌍을 판정항목 여부로 case1/2/3, 판정항목인데 유의하지 않으면 case1_weak, 등급 간 방향이 반대면 표시 |
 | 중요도 | volume = Σ_g w_g·score A(w_g = 불합격 원소 중 등급 g 점유율), critical = max_g score A |
 | 판정 기여율 | 등급별 최초 불합격 판정항목 비율 + 주별 비율 추세 기울기 |

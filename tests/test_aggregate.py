@@ -149,3 +149,21 @@ def test_tray_without_gate_failures_does_not_break_s3(tmp_path):
     ff_obj = ff.astype({"n_first_fail": object})          # older committed trays may still give object columns
     out = first_fail_share(ff_obj, {"t1": "2025-W01", "t2": "2025-W02", "t3": "2025-W03", "t4": "2025-W04"})
     assert np.isfinite(out["trend_slope"]).all() and abs(out["share"].groupby(out["group_grade"]).sum().iloc[0] - 1) < 1e-9
+
+
+def test_margin_band_weights_follow_distance():
+    """score C weights elements by closeness to the limit: 1 at the limit, 0 at the band's inner edge,
+    nothing beyond the limit (failing side) or deeper inside."""
+    from egg_eval_tool.adapters.base import CheckMeta
+    from egg_eval_tool.pipeline.aggregate import _band_weights
+
+    c = CheckMeta("c", 1, "s", "below", True, False, None, "g0010", None, 10.0, "u")   # upper limit 10, sigma 1, k 2
+    edges = [6.0, 7.0, 8.0, 8.5, 9.0, 9.5, 10.0, 11.0]
+    w = _band_weights(c, edges, 1.0, 2.0, 5.0, 12.0)
+    # bins: [5,6) [6,7) [7,8) [8,8.5) [8.5,9) [9,9.5) [9.5,10) [10,11) [11,12]
+    assert w[0] == w[1] == w[2] == 0 and w[7] == 0 and w[8] == 0            # outside the band
+    assert w[3] < w[4] < w[5] < w[6]                                         # closer to the limit -> heavier
+    assert abs(w[3] - 0.125) < 1e-9 and abs(w[6] - 0.875) < 1e-9             # average of the linear weight
+    lower = CheckMeta("d", 1, "s", "above", True, False, None, "g0010", 0.0, None, "u")
+    wl = _band_weights(lower, [-1.0, 0.0, 0.5, 1.0, 2.0, 3.0], 1.0, 2.0, -2.0, 4.0)
+    assert wl[0] == wl[1] == 0 and wl[2] > wl[3] > wl[4] > 0 and wl[5] == 0 and wl[6] == 0
