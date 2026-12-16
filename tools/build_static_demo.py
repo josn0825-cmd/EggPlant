@@ -43,7 +43,7 @@ output: {dir: "./out"}
 def collect(profile: str) -> dict:
     work = Path(tempfile.mkdtemp(prefix="egg_demo_"))
     try:
-        generate_dataset(work / "data", replace(SynthSpec.profile(profile), map_signals=True))   # planted map signals: see README, signal screening
+        generate_dataset(work / "data", replace(SynthSpec.profile(profile), map_signals=True, elements_per_egg=1200))   # planted map signals (see README); enough elements for a round egg map
         cfg = work / "sample.yaml"
         cfg.write_text(CONFIG, encoding="utf-8")
         run_job(cfg, workers=1)
