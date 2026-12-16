@@ -42,20 +42,31 @@ def run_post(job: Job, phase=None, log=None, build_replay: bool = True) -> dict:
     o = cfg["output"]
 
     def exports():
-        res = {}
+        """Each export on its own: one failing (a locked file, a bad path) does not stop the others."""
+        res, errors = {}, {}
+
+        def one(name, fn):
+            try:
+                res[name] = fn()
+            except Exception as exc:  # noqa: BLE001
+                errors[name] = f"{type(exc).__name__}: {exc}"
+                store.log("stage_failed", stage=f"export_{name}", error=errors[name])
+
         if o.get("excel", True):
             from ..export.excel import export_excel
 
-            res["excel"] = str(export_excel(job))
+            one("excel", lambda: str(export_excel(job)))
         if o.get("ai_bundle", True):
             from ..export.ai_bundle import export_ai_bundle
 
-            res["ai_bundle"] = str(export_ai_bundle(job))
+            one("ai_bundle", lambda: str(export_ai_bundle(job)))
         if o.get("evidence_pack", True):
             from ..export.evidence import export_evidence
             from ..export.results import ResultSource
 
-            res["evidence"] = export_evidence(ResultSource(job), top_n=int(o.get("evidence_top_n", 20)))["dir"]
+            one("evidence", lambda: export_evidence(ResultSource(job), top_n=int(o.get("evidence_top_n", 20)))["dir"])
+        if errors:
+            res["error"] = " / ".join(f"{k}: {v}" for k, v in errors.items())
         return res
 
     step("exports", exports)

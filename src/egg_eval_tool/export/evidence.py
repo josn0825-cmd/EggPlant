@@ -10,6 +10,24 @@ import pandas as pd
 
 from .results import ResultSource
 
+_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+def safe_name(raw: str, maxlen: int = 80) -> str:
+    """Folder name that every OS accepts (Windows forbids <>:"/\\|?* and control characters,
+    trailing dots/spaces, reserved names and very long paths). Changed names get a short hash
+    of the original so two codes never share a folder; the manifest keeps the original."""
+    import hashlib
+
+    raw = str(raw)
+    s = "".join(ch if (ch.isalnum() or ch in "-_.@+=,()[]") else "_" for ch in raw).rstrip(". ") or "_"
+    if s.split(".")[0].upper() in _RESERVED:
+        s = "_" + s
+    if s != raw or len(s) > maxlen:
+        h = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+        s = f"{s[: maxlen - 9]}_{h}"
+    return s
+
 
 def _write(df: pd.DataFrame, base: Path, also_json: bool) -> None:
     df.to_parquet(base.with_suffix(".parquet"), index=False)
@@ -31,9 +49,9 @@ def export_evidence(src: ResultSource, findings: list[dict] | None = None, propo
         top = meta[meta["score"] > 0].head(top_n)
         findings = [{"group_grade": r.group_grade, "check_code": r.check_code} for r in top.itertuples()]
     ctype = cases.set_index(["group_grade", "check_code"])["case_type"].to_dict()
-    written = []
+    written, items = [], []
     for f in findings:
-        fid = f"{f['group_grade']}__{f['check_code']}"
+        fid = safe_name(f"{f['group_grade']}__{f['check_code']}")
         d = out / "findings" / fid
         d.mkdir()
         dist = src.distribution(f["group_grade"], f["check_code"])
@@ -57,19 +75,23 @@ def export_evidence(src: ResultSource, findings: list[dict] | None = None, propo
         info["source"] = msrc
         (d / "meta.json").write_text(json.dumps(info, ensure_ascii=False, default=str, indent=2), encoding="utf-8")
         written.append(fid)
+        items.append({"dir": f"findings/{fid}", "group_grade": f["group_grade"], "check_code": f["check_code"]})
     impact, isrc = src.table("grade_impact")
     trade, _ = src.table("tradeoff")
     sweet, _ = src.table("sweet_spot")
     pids = proposals or sorted(impact["proposal_id"].unique())
+    pdirs = []
     for pid in pids:
-        d = out / "proposals" / str(pid)
+        d = out / "proposals" / safe_name(str(pid))
         d.mkdir()
+        pdirs.append({"dir": f"proposals/{d.name}", "proposal_id": str(pid)})
         _write(impact[impact["proposal_id"] == pid], d / "impact", also_json)
         _write(trade[trade["scenario_id"] == pid], d / "tradeoff", also_json)
         s = sweet[sweet["scenario_id"] == pid]
         (d / "sweet_spot.json").write_text(s.to_json(orient="records", force_ascii=False), encoding="utf-8")
     manifest = {"created": time.time(), "job_id": job.job_id, "config_hash": job.config_hash(),
                 "findings": written, "proposals": [str(p) for p in pids], "result_source": msrc,
+                "folders": {"findings": items, "proposals": pdirs},
                 "note": "aggregates only; no element-level values"}
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"dir": str(out), **manifest}

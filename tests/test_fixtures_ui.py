@@ -139,3 +139,24 @@ def test_evidence_bundle_roundtrip(ran):
     lo, hi = head["q"]["d_good"]
     got = lo + cols["d_good"][cols["d_off"][0]:cols["d_off"][1]] / (NULL16 - 1) * (hi - lo)
     assert np.allclose(got, cache.dist[k0]["good"], atol=(hi - lo) / 60000 + 1e-9)
+
+
+def test_evidence_export_folder_names_are_os_safe(tmp_path):
+    """Codes with characters Windows forbids (or '/') must not break the export."""
+    from conftest import write_config
+    from egg_eval_tool.config import load_job
+    from egg_eval_tool.export.evidence import export_evidence, safe_name
+    from egg_eval_tool.export.results import ResultSource
+
+    (tmp_path / "data").mkdir()
+    from egg_eval_tool.synthetic import SynthSpec, generate_dataset
+    generate_dataset(tmp_path / "data", SynthSpec(n_trays=4, eggs_per_tray=2, elements_per_egg=50, n_checks=20, n_grades=5, seed=3))
+    job = load_job(write_config(tmp_path))
+    weird = [{"group_grade": "g0010", "check_code": 'A:B/C|D?*"<>'}, {"group_grade": "g0010", "check_code": "CON"},
+             {"group_grade": "g0010", "check_code": "x" * 300}, {"group_grade": "g0010", "check_code": "end. "}]
+    r = export_evidence(ResultSource(job), findings=weird, proposals=["P_a:b/c"], out_dir=tmp_path / "ev")
+    names = [p.name for p in (tmp_path / "ev" / "findings").iterdir()] + [p.name for p in (tmp_path / "ev" / "proposals").iterdir()]
+    bad = set('<>:"/\\\\|?*')
+    assert len(names) == 5 and not any(set(n) & bad or n.endswith((".", " ")) or len(n) > 80 for n in names)
+    assert {f["check_code"] for f in r["folders"]["findings"]} == {w["check_code"] for w in weird}
+    assert safe_name("g0010__check_0016") == "g0010__check_0016"   # ordinary codes keep their names

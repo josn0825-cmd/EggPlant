@@ -86,7 +86,7 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
     good = job.policy.good_grade()
     extra = s7_sheets(res)
 
-    path = Path(path) if path else job.out_dir / f"report_{time.strftime('%Y%m%d_%H%M')}.xlsx"
+    path = Path(path) if path else job.out_dir / f"report_{time.strftime('%Y%m%d_%H%M%S')}.xlsx"
     path.parent.mkdir(parents=True, exist_ok=True)
     pair_cols = {"group_grade": "등급", "check_code": "평가항목", "stage_code": "단계", "path": "경로",
                  "theta_shrunk": "효과 δ(축소)", "ci_lo": "CI 하한", "ci_hi": "CI 상한", "lfsr": "lfsr",
