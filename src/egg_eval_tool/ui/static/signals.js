@@ -295,7 +295,7 @@ async function renderDetail(el, grade, check, opts = {}) {
       <div class="card dcard"><h3>${term("기간별 효과")}</h3><div class="d-trend"></div></div>
       <details class="dmore"><summary><b>상세 수치 ${stats.length}개</b><span class="mono">${stats.slice(0, 6).map(([k]) => k).join(" · ")} …</span>${basis}</summary>
         <div class="stats compact">${stats.map(([k, v]) => `<div class="stat"><div class="k">${term(k)}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div></details>
-      <div class="dact"><a class="btn" href="#evidence">근거 패키지</a><a class="btn pri" href="#proposals">기준 제안 보기 →</a></div>`;
+      <div class="dact"><a class="btn" href="#evidence">근거 패키지</a><a class="btn pri" href="#monitor/${encodeURIComponent(grade)}|${encodeURIComponent(check)}">모니터링 정의에서 보기 →</a></div>`;
     histCompare($(".d-hist", el), d.dist);
     trendChart($(".d-trend", el), d.trend);
     $$("[data-nav]", el).forEach((b) => b.onclick = () => sigNav(+b.dataset.nav));

@@ -35,14 +35,13 @@ def _write(df: pd.DataFrame, base: Path, also_json: bool) -> None:
         base.with_suffix(".json").write_text(df.to_json(orient="records", force_ascii=False), encoding="utf-8")
 
 
-def export_evidence(src: ResultSource, findings: list[dict] | None = None, proposals: list[str] | None = None,
+def export_evidence(src: ResultSource, findings: list[dict] | None = None, proposals: list[str] | None = None,   # unused, accepted for older callers
                     top_n: int = 10, also_json: bool = True, out_dir: Path | None = None) -> dict:
     job = src.job
     out = out_dir or (job.out_dir / "evidence")
     if out.exists():
         shutil.rmtree(out)
     (out / "findings").mkdir(parents=True)
-    (out / "proposals").mkdir(parents=True)
     meta, msrc = src.table("meta_assoc")
     cases, _ = src.table("case_table")
     if not findings:
@@ -76,19 +75,12 @@ def export_evidence(src: ResultSource, findings: list[dict] | None = None, propo
         (d / "meta.json").write_text(json.dumps(info, ensure_ascii=False, default=str, indent=2), encoding="utf-8")
         written.append(fid)
         items.append({"dir": f"findings/{fid}", "group_grade": f["group_grade"], "check_code": f["check_code"]})
-    impact, isrc = src.table("grade_impact")
-    trade, _ = src.table("tradeoff")
-    sweet, _ = src.table("sweet_spot")
-    pids = proposals or sorted(impact["proposal_id"].unique())
-    pdirs = []
-    for pid in pids:
-        d = out / "proposals" / safe_name(str(pid))
-        d.mkdir()
-        pdirs.append({"dir": f"proposals/{d.name}", "proposal_id": str(pid)})
-        _write(impact[impact["proposal_id"] == pid], d / "impact", also_json)
-        _write(trade[trade["scenario_id"] == pid], d / "tradeoff", also_json)
-        s = sweet[sweet["scenario_id"] == pid]
-        (d / "sweet_spot.json").write_text(s.to_json(orient="records", force_ascii=False), encoding="utf-8")
+    mon_p = job.out_dir / "results" / "monitor_def.parquet"     # default monitoring definitions and the decisions on them
+    if mon_p.exists():
+        _write(pd.read_parquet(mon_p), out / "monitor_def", also_json)
+    dec_p = job.out_dir / "decisions.json"
+    if dec_p.exists():
+        shutil.copyfile(dec_p, out / "decisions.json")
     from ..pipeline import basis as rb
 
     rinfo = json.loads((job.out_dir / "results" / "results_info.json").read_text(encoding="utf-8")) \
@@ -98,8 +90,8 @@ def export_evidence(src: ResultSource, findings: list[dict] | None = None, propo
                 "result_basis": {"scope": rb._range(((rinfo.get("basis") or {}).get("S3") or {}).get("scope") or {}),
                                  "basis": rinfo.get("basis"), "earlier_settings": bool(cmp.get("stale")),
                                  "changed": cmp.get("diff", [])},
-                "findings": written, "proposals": [str(p) for p in pids], "result_source": msrc,
-                "folders": {"findings": items, "proposals": pdirs},
+                "findings": written, "result_source": msrc, "folders": {"findings": items},
+                "monitor_def": mon_p.exists(), "decisions": dec_p.exists(),
                 "note": "aggregates only; no element-level values"}
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"dir": str(out), **manifest}

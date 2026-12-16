@@ -11,8 +11,8 @@ import json
 from typing import Any
 
 # result steps and the settings parts each one depends on (later steps inherit earlier ones)
-STEP_PARTS = {"S3": ["scope", "criteria", "profile", "analysis"], "S7": ["propose"], "S8": ["validate"]}
-PART_LABEL = {"scope": "분석 범위", "criteria": "기준표", "profile": "구간 설정", "analysis": "분석 설정", "propose": "기준 제안 설정",
+STEP_PARTS = {"S3": ["scope", "criteria", "profile", "analysis"], "S7": ["monitor"], "S8": ["validate"]}
+PART_LABEL = {"scope": "분석 범위", "criteria": "기준표", "profile": "구간 설정", "analysis": "분석 설정", "monitor": "모니터링 정의 설정",
               "validate": "검증 설정"}
 
 
@@ -36,7 +36,7 @@ def current(job) -> dict:
                 for c in job.checks()]
     except Exception:  # noqa: BLE001 - an unreadable catalog must not break the status view
         crit = None
-    core = {k: v for k, v in an.items() if k not in ("replay", "validation", "sweetspot")}
+    core = {k: v for k, v in an.items() if k not in ("replay", "validation", "monitor")}
     return {
         "scope": scope,
         "criteria": _h(crit) if crit is not None else None,
@@ -44,8 +44,7 @@ def current(job) -> dict:
         "profile": _h([(an.get("stats") or {}).get("hist_bins"), (an.get("margin") or {}).get("k_sigma"),
                        (cfg.get("policy_params") or {}).get("good_grade")]),
         "analysis": _h([core, cfg.get("policy_params"), cfg.get("methodology")]),
-        "propose": _h([an.get("replay"), an.get("sweetspot"), cfg.get("targets")]),
-        "n_targets": len(cfg.get("targets") or []),
+        "monitor": _h([an.get("replay"), an.get("monitor")]),
         "validate": _h(an.get("validation")),
     }
 
@@ -56,8 +55,6 @@ def stamp(job, step: str, units: int | None = None) -> dict:
     out = {p: cur[p] for p in STEP_PARTS[step]}
     if step == "S3":
         out.update(n_checks=cur["n_checks"], units=units)
-    if step == "S7":
-        out["n_targets"] = cur["n_targets"]
     return out
 
 
@@ -92,16 +89,15 @@ def compare(info: dict | None, cur: dict, units_now: int | None) -> dict:
     if units_now is not None and s3.get("units") is not None and int(units_now) != int(s3["units"]):
         diff.append({"part": "units", "label": "포함 tray", "old": str(s3["units"]), "new": str(units_now)})
     s7, s8 = b.get("S7"), b.get("S8")
-    if s7 and s7.get("propose") != cur["propose"]:
-        diff.append({"part": "propose", "label": "기준 제안 설정", "old": f"목표 {s7.get('n_targets', '–')}개",
-                     "new": f"목표 {cur['n_targets']}개" + (" · 탐색 설정 변경" if s7.get("n_targets") == cur["n_targets"] else "")})
+    if s7 and s7.get("monitor") != cur["monitor"]:
+        diff.append({"part": "monitor", "label": "모니터링 정의 설정", "old": _s(s7.get("monitor"))[:6], "new": _s(cur["monitor"])[:6]})
     if s8 and s8.get("validate") != cur["validate"]:
         diff.append({"part": "validate", "label": "검증 설정", "old": _s(s8.get("validate"))[:6], "new": _s(cur["validate"])[:6]})
     parts = {d["part"] for d in diff}
     base = bool(parts & {"scope", "criteria", "profile", "analysis", "units"})
     out["steps"] = {"S3": "stale" if base else "fresh",
-                    "S7": "none" if not s7 else ("stale" if base or "propose" in parts else "fresh"),
-                    "S8": "none" if not s8 else ("stale" if base or parts & {"propose", "validate"} else "fresh")}
+                    "S7": "none" if not s7 else ("stale" if base or "monitor" in parts else "fresh"),
+                    "S8": "none" if not s8 else ("stale" if base or "validate" in parts else "fresh")}
     out["diff"] = diff
     out["stale"] = any(v == "stale" for v in out["steps"].values())
     out["scope_changed"] = "scope" in parts

@@ -273,7 +273,7 @@ def cleanup_candidates(job: Job) -> list[dict]:
     out = []
     rp = job.state_dir / "replay"
     if _size(rp):
-        out.append({"key": "replay", "label": "재판정 캐시", "bytes": _size(rp), "note": "다음 기준 제안 때 다시 만들어짐(재조회)"})
+        out.append({"key": "replay", "label": "표본 캐시", "bytes": _size(rp), "note": "다음 모니터링 정의 계산 때 다시 만들어짐(재조회)"})
     snaps = sorted(p for p in (job.out_dir / "snapshots").glob("*") if p.is_dir()) if (job.out_dir / "snapshots").exists() else []
     if len(snaps) > 1:
         out.append({"key": "snapshots", "label": f"이전 스냅샷 {len(snaps) - 1}개", "bytes": sum(_size(p) for p in snaps[:-1]),

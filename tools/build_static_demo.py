@@ -4,9 +4,8 @@
 
 The page embeds the API responses (status, overview, all result tables, detail
 views of notable grade x check pairs) and a shim that answers ``/api/*`` in the
-browser, so it opens without the local server. Sweet-spot search runs in the
-browser with the same rules as ``methods.sweetspot``. Run it again after UI
-changes to refresh the demo. The data is synthetic; never build it from real data.
+browser, so it opens without the local server. Run it again after UI changes
+to refresh the demo. The data is synthetic; never build it from real data.
 """
 from __future__ import annotations
 
@@ -36,9 +35,6 @@ source:
   params: {data_dir: "./data"}
 criteria: {mode: "file", path: "./data/check_catalog.csv"}
 policy_params: {good_grade: "g0001", label_mode: "provided"}
-targets:
-  - {group_grade: "g0010", type: "ratio", value: 0.01}
-  - {group_grade: "g0020", type: "count", value: 20}
 work: {max_workers: 2, memory_budget_gb: 4, state_dir: "./.state", sampling_trays: 6}
 output: {dir: "./out"}
 """
@@ -57,12 +53,11 @@ def collect(profile: str) -> dict:
         for name in RESULT_TABLES:
             df, source = app.src.table(name)
             tables[name] = {"source": source, "columns": list(df.columns), "rows": df_records(df)}
-        tables["tradeoff"] = _columnar(tables["tradeoff"])
         pairs = set()
         for r in tables["meta_assoc"]["rows"]:
             if (r.get("score") or 0) > 0 or (r.get("score_C") or 0) > 0:
                 pairs.add((r["group_grade"], r["check_code"]))
-        for r in tables["case_table"]["rows"] + tables["criteria_proposal"]["rows"]:
+        for r in tables["case_table"]["rows"]:
             pairs.add((r["group_grade"], r["check_code"]))
         for r in tables["importance"]["rows"]:
             if r.get("best_grade"):

@@ -28,7 +28,6 @@ from .. import __version__
 from ..config import build_job, load_config_dict, load_job
 from ..export.evidence import export_evidence
 from ..export.results import RESULT_TABLES, ResultSource
-from ..methods.sweetspot import search
 from ..state.store import FileStateStore, atomic_write_json, read_json
 
 STATIC = Path(__file__).parent / "static"
@@ -134,9 +133,6 @@ def check_config_shape(cfg: dict) -> None:
                 load_class(path)   # import only: no connection is made
             except Exception as exc:  # noqa: BLE001
                 raise ValueError(f"{sec}.adapter_class 를 불러올 수 없습니다: {path} ({exc})") from None
-    for t in cfg.get("targets") or []:
-        if t.get("type") not in ("ratio", "count"):
-            raise ValueError(f"targets: type은 ratio 또는 count ({t})")
 
 
 class App:
@@ -475,16 +471,11 @@ class App:
             if v is None and path[-1] == "db_max_concurrent":
                 v = 0
             out[".".join(path)] = v
-        out["targets"] = [{k: t.get(k) for k in ("group_grade", "type", "value")} for t in cfg.get("targets") or []]
         return out
 
     def save_config_form(self, values: dict) -> dict:
         raw = yaml.safe_load(self.config_text()) or {}
         for key, v in values.items():
-            if key == "targets":
-                raw["targets"] = [{"group_grade": str(t["group_grade"]), "type": t["type"], "value": float(t["value"])}
-                                  for t in v if t.get("group_grade") and t.get("value") not in (None, "")]
-                continue
             path = key.split(".")
             if tuple(path) not in self.FORM_KEYS:
                 continue
@@ -499,22 +490,6 @@ class App:
             else:
                 node[path[-1]] = v
         return self.save_config(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
-
-    def set_proposal_targets(self, body: dict) -> dict:
-        """The one place targets for automatic proposals / validation are changed (sweet-spot screen)."""
-        good = self.job.policy.good_grade()
-        ts = []
-        for t in body.get("targets") or []:
-            g, typ, v = str(t.get("group_grade", "")).strip(), t.get("type"), t.get("value")
-            if not g or g in (good, "good_loss") or typ not in ("ratio", "count") or v in (None, ""):
-                continue
-            ts.append({"group_grade": g, "type": typ, "value": float(v)})
-        raw = yaml.safe_load(self.config_text()) or {}
-        raw["targets"] = ts
-        res = self.save_config(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
-        if res.get("ok"):
-            self.store.log("config_changed", msg=f"제안 기준 목표 {len(ts)}개")
-        return {**res, "targets": ts}
 
     # ---- response memo: results only change when a result/fixture file or the config changes ----
     def _sig(self) -> tuple:
@@ -574,138 +549,8 @@ class App:
         cnt = ff.groupby("group_grade")["n_first_fail"].sum().rename("n_first_fail").reset_index()
         per = per.merge(cnt, on="group_grade", how="left")
         return {"source": source, "grades": grades, "per_grade": df_records(per),
-                "targets": self.job.config.get("targets") or [], "good_grade": self.job.policy.good_grade(),
+                "good_grade": self.job.policy.good_grade(),
                 "gate_grade": {c.check_code: c.grade_code for c in self.job.checks() if c.is_gate and c.grade_code}}
-
-    def scenario_info(self, source: str) -> dict:
-        if source == "result":
-            info = read_json(self.job.out_dir / "results" / "results_info.json", {}) or {}
-            sc = dict(info.get("scenarios") or {})
-        else:
-            sc = dict(self.src.fixture_info().get("scenarios", {}))
-        sc.update(getattr(self, "_live_info", {}))
-        return sc
-
-    def replay_candidates(self) -> dict:
-        from ..methods.replay import ReplayCache
-        from ..pipeline.replay import replay_dir
-
-        man = read_json(replay_dir(self.job) / "_manifest.json", None)
-        if not man:
-            return {"available": False, "candidates": []}
-        grade = {g["check_code"]: g.get("grade_code") for g in man.get("gates", [])}
-        return {"available": bool(man.get("complete")), "trays": len(man.get("units", [])),
-                "candidates": [{"check_code": c, "grade": grade.get(c)} for c in man.get("candidates", [])]}
-
-    def _live(self, codes: list[str]):
-        """1-2 cached checks moved together, computed from the replay cache on request."""
-        from ..methods.replay import ReplayCache
-        from ..pipeline.propose import live_scenario
-        from ..pipeline.replay import replay_dir
-
-        sid = "C_" + "+".join(codes)
-        if sid in getattr(self, "_live_trade", {}):
-            return sid
-        man_p = replay_dir(self.job) / "_manifest.json"
-        if not man_p.exists():
-            raise ValueError("재판정 캐시가 없습니다. 실행(또는 다시 집계)으로 기준 제안을 먼저 만드세요")
-        sig = read_json(man_p, {}).get("signature")
-        if getattr(self, "_rc_sig", None) != sig:
-            self._rc = ReplayCache(replay_dir(self.job))
-            self._rc_sig = sig
-            self._live_trade, self._live_info = {}, {}
-        meta, _ = self.src.table("meta_assoc")
-        trade, info = live_scenario(self.job, self._rc, meta, codes)
-        if len(self._live_trade) >= 8:   # keep memory bounded
-            k = next(iter(self._live_trade))
-            self._live_trade.pop(k)
-            self._live_info.pop(k, None)
-        self._live_trade[sid] = trade
-        self._live_info.update(info)
-        return sid
-
-    def sweetspot(self, body: dict) -> dict:
-        key = json.dumps(body, sort_keys=True, default=str)
-        return self.memo(("sweetspot", key, tuple(sorted(getattr(self, "_live_trade", {})))),
-                         lambda: self._sweetspot(body))
-
-    def _sweetspot(self, body: dict) -> dict:
-        trade, source = self.src.table("tradeoff")
-        if body.get("checks"):
-            codes = [str(c) for c in body["checks"]][:2]
-            body = {**body, "scenario_id": self._live(codes)}
-        live = getattr(self, "_live_trade", {})
-        if body.get("scenario_id") in live:
-            trade = pd.concat([trade[trade["scenario_id"] == "__none__"], live[body["scenario_id"]]], ignore_index=True)
-        if not len(trade):
-            raise ValueError("기준 제안 결과가 없습니다")
-        sid = body.get("scenario_id") or sorted(trade["scenario_id"].unique())[0]
-        if not body.get("baseline"):   # real grids are centred on the current limits
-            inf = self.scenario_info(source).get(sid) or {}
-            if inf.get("n"):
-                body = {**body, "_size": {"n": inf["n"], "eggs": inf.get("eggs")}}
-            if inf.get("base"):
-                body = {**body, "baseline": inf["base"]}
-            elif inf.get("bounds"):
-                by = {c.check_code: c for c in self.job.checks()}
-                base = {}
-                for k, (code, b) in enumerate(zip(inf["checks"], inf["bounds"])):
-                    c = by.get(code)
-                    v = getattr(c, b, None) if c else None
-                    if v is not None:
-                        base[f"t{k + 1}"] = float(v)
-                body = {**body, "baseline": base or None}
-        targets = [{"group_grade": t["group_grade"], "type": t["type"], "value": float(t["value"])}
-                   for t in body.get("targets", []) if t.get("value") not in (None, "")]
-        ss_cfg = self.job.config["analysis"].get("sweetspot", {})
-        hold = body.get("hold", {"tolerance": float(ss_cfg.get("hold_tolerance", 0.001))})
-        if body.get("_size") and isinstance(hold, dict):
-            hold = {**hold, **{k: v for k, v in body["_size"].items() if v}}
-        obj = body.get("objective") or ss_cfg.get("objective", "max_good")
-        rel = body.get("side_effect_rel", self.job.config["analysis"].get("sweetspot", {}).get("side_effect_rel", 0.001))
-        res = search(trade, sid, targets, baseline=body.get("baseline"), hold=hold, side_effect_rel=float(rel),
-                     good_grade=self.job.policy.good_grade(), objective=obj)
-        sub = trade[trade["scenario_id"] == sid]
-        fset = set(res.focus or [])
-        curves = sub[[(g, m) in fset for g, m in zip(sub["grade_code"], sub["metric"])]]
-        return {"grades": sorted(set(sub["grade_code"]) - {"good_loss", self.job.policy.good_grade()}), "point_viol": res.point_viol,
-                "grade_info": res.grade_info, "good": res.good, "objective": obj,
-                "focus": [list(f) for f in res.focus or []],
-                "hold_total": sum(1 for t in res.targets if t.get("hold")),"source": source, "scenario_id": sid, "dims": res.dims, "feasible": res.feasible,
-                "targets": res.targets, "hold": hold, "side_effect_rel": float(rel),
-                "region": res.region, "bbox": res.bbox, "best": res.best_point,
-                "violation_sum": res.violation_sum, "conflicts": res.conflict_pairs,
-                "impact": df_records(res.impact), "curves": df_records(curves),
-                "checks": [c for c in (sub["check_1"].iloc[0], sub["check_2"].iloc[0]) if isinstance(c, str)],
-                "scenarios": list(dict.fromkeys(list(self.scenario_info(source)) + sorted(self.src.table("tradeoff")[0]["scenario_id"].unique()))),
-                "scenario_info": self.scenario_info(source)}
-
-    # ---- saved target sets (named presets for the sweet-spot screen) ----
-    def _sets_path(self) -> Path:
-        return self.job.state_dir / "target_sets.json"
-
-    def target_sets(self) -> dict:
-        p = self._sets_path()
-        try:
-            return {"sets": json.loads(p.read_text(encoding="utf-8"))}
-        except (OSError, ValueError):
-            return {"sets": []}
-
-    def save_target_set(self, body: dict) -> dict:
-        name = str(body.get("name", "")).strip()[:60]
-        if not name:
-            raise ValueError("이름이 필요합니다")
-        sets = [x for x in self.target_sets()["sets"] if x.get("name") != name]
-        if not body.get("delete"):
-            sets.append({"name": name, "targets": body.get("targets", []),
-                         "tolerance": float(body.get("tolerance", 0.0)),
-                         "objective": body.get("objective", "max_good"), "saved_at": int(time.time())})
-        p = self._sets_path()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(sets, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(p)
-        return {"sets": sets}
 
     @staticmethod
     def _chart_item(it: dict) -> dict:
@@ -937,8 +782,6 @@ def make_handler(app: App):
                     return self._json(app.status())
                 if u.path == "/api/storage":
                     return self._json(app.storage())
-                if u.path == "/api/replay_candidates":
-                    return self._json(app.replay_candidates())
                 if u.path == "/api/config":
                     return self._json({"path": str(app.config_path), "text": app.config_text(), "form": app.config_form()})
                 if u.path == "/api/overview":
@@ -950,8 +793,6 @@ def make_handler(app: App):
                     return self._json(app.table(name, q))
                 if u.path == "/api/evidence_bundle":
                     return self._send(200, app.evidence_bundle(), "application/octet-stream")
-                if u.path == "/api/target_sets":
-                    return self._json(app.target_sets())
                 if u.path == "/api/criteria":
                     return self._json(app.criteria_status())
                 if u.path == "/api/signals":
@@ -983,12 +824,8 @@ def make_handler(app: App):
                     return self._json(app.save_config(body.get("text", "")))
                 if u.path == "/api/config_probe":
                     return self._json(app.config_probe())
-                if u.path == "/api/target_sets":
-                    return self._json(app.save_target_set(body))
                 if u.path == "/api/aggregate":
                     return self._json(app.aggregate())
-                if u.path == "/api/proposal_targets":
-                    return self._json(app.set_proposal_targets(body))
                 if u.path == "/api/storage/cleanup":
                     return self._json(app.storage_cleanup(body))
                 if u.path == "/api/storage/retire":
@@ -1003,10 +840,8 @@ def make_handler(app: App):
                     return self._json(app.criteria_clear())
                 if u.path == "/api/decision":
                     return self._json(app.save_decision(body))
-                if u.path == "/api/sweetspot":
-                    return self._json(app.sweetspot(body))
                 if u.path == "/api/evidence":
-                    return self._json(export_evidence(app.src, body.get("findings"), body.get("proposals"),
+                    return self._json(export_evidence(app.src, body.get("findings"),
                                                       top_n=int(body.get("top_n", 10))))
                 if u.path == "/api/fixtures":
                     from ..fixtures import generate_fixtures

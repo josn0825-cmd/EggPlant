@@ -15,20 +15,10 @@ SCHEMAS: dict[str, list[str]] = {
                    "score_C", "theta_shrunk", "lfsr", "pi_stability", "tau2", "i2", "data_margin_edge"],
     "case_table": ["group_grade", "stage_code", "check_code", "case_type", "two_sided_dir",
                    "opposite_across_grades", "evidence_json"],
-    "criteria_proposal": ["group_grade", "stage_code", "check_code", "direction", "cur_lower", "cur_upper",
-                          "prop_lower", "prop_upper", "auc", "recall", "false_alarm", "ci_lo", "ci_hi", "target",
-                          "operating_point", "decision"],
-    "validation": ["group_grade", "stage_code", "check_code", "split_group", "recall", "false_alarm", "stability",
-                   "decision"],
     "first_fail_share": ["group_grade", "gate_check_code", "n_first_fail", "share", "trend_slope"],
-    "grade_impact": ["proposal_id", "changed_checks_json", "grade_code", "cur_value", "new_value", "delta",
-                     "target_type", "target_value", "status", "side_effect"],
-    "sweet_spot": ["scenario_id", "targets_json", "checks_json", "feasible", "region_json", "best_point_json",
-                   "violation_sum", "conflict_pairs_json"],
     # supporting tables (additional, allowed by spec 6)
     "importance": ["check_code", "importance_volume", "importance_critical", "best_grade", "case_type",
                    "redundancy_cluster_id"],
-    "tradeoff": ["scenario_id", "check_1", "t1", "check_2", "t2", "grade_code", "metric", "value"],
 }
 
 CASE_TYPES = ("case1", "case2", "case3", "case1_weak", "screened")

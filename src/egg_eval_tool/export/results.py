@@ -10,8 +10,7 @@ from ..config import Job
 from ..pipeline.stages import S2, load_unit_tables
 from ..state.store import FileStateStore, read_json
 
-RESULT_TABLES = ("meta_assoc", "case_table", "criteria_proposal", "validation", "first_fail_share",
-                 "grade_impact", "sweet_spot", "importance", "tradeoff")
+RESULT_TABLES = ("meta_assoc", "case_table", "first_fail_share", "importance")
 
 
 class ResultSource:

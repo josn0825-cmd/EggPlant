@@ -63,8 +63,8 @@ def mapped(tmp_path_factory):
     spec = SynthSpec(n_trays=30, eggs_per_tray=6, elements_per_egg=900, n_checks=120, n_grades=14, seed=5,
                      map_signals=True)
     truth = generate_dataset(d / "data", spec)
-    cfg = write_config(d, targets=[], work={"max_workers": 2, "memory_budget_gb": 4, "state_dir": "./.state",
-                                             "sampling_trays": 6, "propose_after_aggregate": False})
+    cfg = write_config(d, work={"max_workers": 2, "memory_budget_gb": 4, "state_dir": "./.state",
+                                             "sampling_trays": 6, "monitor_after_aggregate": False})
     st = run_job(cfg)
     assert st["state"] == "completed"
     return d, cfg, truth["map"]

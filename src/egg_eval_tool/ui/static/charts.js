@@ -100,10 +100,9 @@ const GLOSS = {
   "조임": "제안 기준이 현행보다 좁아짐 → 더 많이 걸러냄",
   "완화": "제안 기준이 현행보다 넓어짐 → 덜 걸러냄",
   "변경": "한쪽은 좁아지고 다른 쪽은 넓어짐 (범위 이동)",
-  "현행 기준표": "평가환경별 등급 × 아이템 기준(하한·상한). 저장하면 판정 재현 · 마진 · 기준 제안의 ‘현행’ 값으로 쓰임",
+  "현행 기준표": "평가환경별 등급 × 아이템 기준(하한·상한). 저장하면 판정 재현 · 마진 · 모니터링 정의의 ‘현행’ 값으로 쓰임",
   "제안 판정": "채택 권장 = 시간 구간 검증에서 대부분 통과 · 제안 = 목표 충족, 검증 전 · 검토 = 목표 미달이나 다른 등급 상승 · 유지 = 바꿀 필요 없음",
   "보존 기간": "집계 대상 기간(최근 tray 기준). 지난 주차는 월 요약으로 줄이고 tray 결과는 지움",
-  "유지": "이 항목 하나만 움직여서는 목표를 맞출 수 없어 현행 기준 그대로 둠 · 스윗스팟에서 다른 항목과 함께 조정해 보세요",
   "처리 속도": "최근 5분 동안 완료된 tray로 계산한 분당 처리 수. 워커 수 · 조회 속도 변화가 5분 안에 반영됨 (tray가 아주 느려 5분에 3개 미만이면 최근 완료 40개 간격으로 계산)",
   "tray당 조회": "tray 1개를 데이터 소스에서 받아오는 시간(최근 값 쪽에 무게를 둔 평균)",
   "꼬리 거리 σ": "정상군 상·하위 0.1% 꼬리에서 기준선까지의 거리 (정상군 σ 단위). 평균 거리(마지널 σ)보다 작으면 꼬리가 기준선에 붙어 있음",
@@ -355,72 +354,6 @@ function trendChart(el, pts) {
   ov.addEventListener("mouseleave", () => { hl.style.display = "none"; });
 }
 
-/* sweet spot 1-D: value / target per targeted grade */
-function curves1D(el, res, targets) {
-  const W = el.clientWidth || 720, H = 320, L = 46, R = 16, T = 16, B = 30;
-  const cols = [C.teal, C.coral, C.violet, C.amber];
-  const tg = targets.filter((t) => res.curves.some((c) => c.grade_code === t.group_grade && c.metric === t.type));
-  if (!tg.length) { el.innerHTML = `<div class="empty">목표를 입력하세요</div>`; return; }
-  let ci = 0;
-  const series = tg.map((t) => ({ t, color: t.hold ? C.ink3 : cols[ci++ % cols.length],
-    pts: res.curves.filter((c) => c.grade_code === t.group_grade && c.metric === t.type).sort((a, b) => a.t1 - b.t1).map((c) => ({ t: c.t1, r: c.value / t.value, v: c.value })) }));
-  const ts = series[0].pts.map((p) => p.t);
-  const ymax = Math.max(1.3, ...series.flatMap((s) => s.pts.map((p) => p.r))) * 1.05;
-  const x = scale(Math.min(...ts), Math.max(...ts), L, W - R), y = scale(0, ymax, H - B, T);
-  let s = `<svg width="${W}" height="${H}" role="img" aria-label="목표 대비 곡선"><defs><linearGradient id="fz" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.tealHi}" stop-opacity=".18"/><stop offset="1" stop-color="${C.tealHi}" stop-opacity=".03"/></linearGradient></defs>`;
-  (res.region || []).forEach(([a, b]) => { s += `<rect x="${x(a)}" y="${T}" width="${Math.max(x(b) - x(a), 3)}" height="${H - B - T}" fill="url(#fz)" stroke="${C.teal}" stroke-opacity=".35"/>`; });
-  niceTicks(0, ymax, 5).forEach((t) => { s += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="${C.grid}"/><text x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t, 2)}</text>`; });
-  niceTicks(Math.min(...ts), Math.max(...ts), 6).forEach((t) => { s += `<text x="${x(t)}" y="${H - 8}" text-anchor="middle">${fmt(t, 2)}</text>`; });
-  s += `<line x1="${L}" x2="${W - R}" y1="${y(1)}" y2="${y(1)}" stroke="${C.amberHi}" stroke-dasharray="5 5" stroke-width="1.5"/><text class="lab" x="${W - R}" y="${y(1) - 8}" text-anchor="end" style="fill:${C.amberHi}">목표</text>`;
-  series.forEach((sr) => { s += `<path d="${sr.pts.map((p, i) => `${i ? "L" : "M"}${x(p.t)},${y(p.r)}`).join("")}" fill="none" stroke="${sr.color}" stroke-width="${sr.t.hold ? 1.2 : 2.5}" ${sr.t.hold ? 'stroke-dasharray="3 3" stroke-opacity=".7"' : ""} stroke-linejoin="round"/>`; });
-  if (res.best && res.best.t1 != null) {
-    const bx = x(res.best.t1);
-    s += `<line x1="${bx}" x2="${bx}" y1="${T}" y2="${H - B}" stroke="${C.ink}" stroke-width="1.5"/>`;
-    series.forEach((sr) => { const p = sr.pts.find((q) => q.t === res.best.t1); if (p) s += `<circle cx="${bx}" cy="${y(p.r)}" r="5" fill="${sr.color}" stroke="${C.panel}" stroke-width="2"/>`; });
-    if (res.feasible) s += `<g transform="translate(${bx} ${T + 9})"><g transform="translate(0 -6) scale(5.2)">${eggArt("gold", "sw")}</g><path d="M-14 -1q14 8 28 0l-3 6.5q-11 5-22 0z" fill="#c99a62" stroke="#9a6f3e" stroke-width=".8" stroke-linejoin="round"/></g>`;
-    s += `<text class="lab" x="${bx + (res.feasible ? 20 : 8)}" y="${T + 14}">${res.feasible ? "권장점" : "최소 위반"}</text>`;
-  }
-  ts.forEach((t) => {
-    const rows = series.map((sr) => { const p = sr.pts.find((q) => q.t === t); return `${esc(sr.t.group_grade)} ${fmt(p.v, 4)} (${fmt(p.r * 100, 0)}%)`; });
-    s += `<rect x="${x(t) - 5}" y="${T}" width="10" height="${H - B - T}" fill="transparent"${tip(`기준선 ${fmt(t, 3)}<br>${rows.join("<br>")}`)}/>`;
-  });
-  const nh = series.filter((sr) => sr.t.hold).length, NH = res.hold_total ?? nh;
-  el.innerHTML = legend(series.filter((sr) => !sr.t.hold).map((sr) => ({ label: `${sr.t.group_grade} ÷ 목표`, color: sr.color, line: true }))
-    .concat(nh ? [{ label: `현상 유지 중 상승 상위 ${nh}개 ÷ 현행 (유지 ${NH}개)`, color: C.ink3, line: true }] : []).concat([{ label: "달성 구간", color: C.tealRamp[2] }])) + s + "</svg>";
-}
-
-/* sweet spot 2-D feasibility map */
-function heat2D(el, res, targets) {
-  const W = Math.min(el.clientWidth || 600, 600), L = 50, B = 40, T = 8, R = 8, H = W - 40;
-  const pts = {};
-  res.curves.forEach((c) => { const k = c.t1 + "|" + c.t2; (pts[k] = pts[k] || { t1: c.t1, t2: c.t2, v: {} }).v[c.grade_code + "|" + c.metric] = c.value; });
-  const cells = Object.values(pts);
-  const t1s = [...new Set(cells.map((c) => c.t1))].sort((a, b) => a - b), t2s = [...new Set(cells.map((c) => c.t2))].sort((a, b) => a - b);
-  cells.forEach((c) => { c.viol = targets.reduce((a, t) => { const v = c.v[t.group_grade + "|" + t.type]; return v === undefined ? a : a + Math.max(0, v / t.value - 1); }, 0); });
-  if (res.point_viol) { const pv = new Map(res.point_viol.map(([a, b, v]) => [a + "|" + b, v])); cells.forEach((c) => { const v = pv.get(c.t1 + "|" + c.t2); if (v !== undefined) c.viol = v; }); }
-  targets = targets.filter((t) => cells.some((c) => c.v[t.group_grade + "|" + t.type] !== undefined));
-  const vmax = Math.max(...cells.map((c) => c.viol), 1e-9), cw = (W - L - R) / t1s.length, ch = (H - T - B) / t2s.length;
-  let s = `<svg width="${W}" height="${H}" role="img" aria-label="2차원 달성 영역">`;
-  cells.forEach((c) => {
-    const i = t1s.indexOf(c.t1), j = t2s.indexOf(c.t2);
-    const col = c.viol === 0 ? C.tealRamp[5] : C.coralRamp[Math.min(6, 1 + Math.floor((c.viol / vmax) * 5))];
-    const rows = targets.map((t) => `${esc(t.group_grade)} ${fmt(c.v[t.group_grade + "|" + t.type], 4)} / ${t.value}`);
-    s += `<rect x="${L + i * cw + 1}" y="${H - B - (j + 1) * ch + 1}" width="${cw - 2}" height="${ch - 2}" rx="3" fill="${col}" fill-opacity="${c.viol === 0 ? 0.85 : 0.9}"${tip(
-      `${fmt(c.t1, 2)}, ${fmt(c.t2, 2)}<br>${c.viol === 0 ? "모든 목표 달성" : "초과 " + fmt(c.viol, 3)}<br>${rows.join("<br>")}`)}/>`;
-  });
-  if (res.best) {
-    const i = t1s.indexOf(res.best.t1), j = t2s.indexOf(res.best.t2);
-    s += `<circle cx="${L + (i + .5) * cw}" cy="${H - B - (j + .5) * ch}" r="${Math.max(Math.min(cw, ch) * .7, 6)}" fill="none" stroke="${C.ink}" stroke-width="2.5"/>`;
-  }
-  [0, .5, 1].forEach((t) => {
-    s += `<text x="${L + t * (W - L - R)}" y="${H - B + 16}" text-anchor="middle">${fmt(t, 1)}</text><text x="${L - 8}" y="${H - B - t * (H - T - B) + 4}" text-anchor="end">${fmt(t, 1)}</text>`;
-  });
-  s += `<text class="lab" x="${L + (W - L - R) / 2}" y="${H - 4}" text-anchor="middle">${esc(res.checks[0] || "")}</text>`;
-  s += `<text class="lab" transform="translate(12 ${T + (H - T - B) / 2}) rotate(-90)" text-anchor="middle">${esc(res.checks[1] || "")}</text>`;
-  el.innerHTML = legend([{ label: "모든 목표 달성", color: C.tealRamp[5] }, { label: "목표 초과 (진할수록 큼)", color: C.coralRamp[5] }, { label: res.feasible ? "권장점" : "최소 위반", color: C.ink }]) + s + "</svg>";
-}
-
-/* ---------------------------------------------------------------- eggs -- */
 /* unit egg (width 2, height ~2.55) drawn inside <g transform="translate(cx cy) scale(r)"> */
 const EGG_D = "M0,-1.3C0.66,-1.3 1,-0.4 1,0.3C1,0.9 0.56,1.25 0,1.25C-0.56,1.25 -1,0.9 -1,0.3C-1,-0.4 -0.66,-1.3 0,-1.3Z";
 const EGG_KINDS = [

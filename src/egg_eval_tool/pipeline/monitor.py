@@ -27,6 +27,7 @@ from ..config import Job
 from ..methods.replay import ReplayCache, _safe
 from ..state.store import FileStateStore, atomic_write_json, read_json, safe_replace
 
+S7 = "S7_monitor"
 TYPES = {"case3": "new", "case1": "tighten", "case2": "other"}
 COLS = ["group_grade", "check_code", "type", "side", "limit", "sigma", "line_k", "line", "alert", "eggs", "eggs_with",
         "with_rule", "share_with", "share_without", "rho", "capture", "burden", "lift", "val_capture", "val_burden",
@@ -305,15 +306,19 @@ def mix(sm: Sample, grade: str, rows: list[dict]) -> dict | None:
     return row
 
 
-def run_monitor(job: Job, out_dir: Path | None = None, log=None) -> dict:
-    """Default definitions for every candidate pair -> ``monitor_def``."""
-    from .replay import replay_dir
+def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=None) -> dict:
+    """S7: complete the sample cache, then default definitions for every candidate pair -> ``monitor_def``."""
+    from .replay import build_replay, replay_dir
 
     t0 = time.time()
     out_dir = Path(out_dir) if out_dir else job.out_dir / "results"
     pairs = pick_pairs(job, out_dir)
+    man_p = replay_dir(job) / "_manifest.json"
+    if build and len(pairs):
+        build_replay(job, out_dir, log=log)
     rows = []
-    if len(pairs):
+    sm = None
+    if len(pairs) and man_p.exists():
         sm = Sample(job, ReplayCache(replay_dir(job)))
         have = set(sm.rc.manifest.get("columns") or [])
         for r in pairs.itertuples(index=False):
@@ -335,10 +340,15 @@ def run_monitor(job: Job, out_dir: Path | None = None, log=None) -> dict:
     info = read_json(info_p, {}) or {}
     s = {"seconds": round(time.time() - t0, 2), "pairs": int(len(df)), "defined": int(df["capture"].notna().sum()) if len(df) else 0,
          "grades": int(df["group_grade"].nunique()) if len(df) else 0}
-    info["monitor"] = s
+    s.update(replay_trays=len(sm.rc.units) if sm else 0, replay_elements=int(sm.rc.n) if sm else 0,
+             replay_checks=len(sm.rc.manifest.get("columns") or []) if sm else 0, cache=bool(sm))
+    info["monitor"] = info["s7"] = s
+    from .basis import stamp
+
+    info.setdefault("basis", {})["S7"] = stamp(job, "S7")
     info["tables"] = sorted(set(info.get("tables", [])) | {"monitor_def"})
     atomic_write_json(info_p, info)
-    FileStateStore(job.state_dir).log("stage_done", stage="S7_monitor", **s)
+    FileStateStore(job.state_dir).log("stage_done", stage=S7, **s)
     if log:
         log(s)
     return s

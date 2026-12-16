@@ -1,4 +1,4 @@
-"""Everything after S2: S3-S6 aggregation, S7 proposals, S8 validation, exports, snapshot,
+"""Everything after S2: S3-S6 aggregation, S7 monitoring definitions, S8 ranking check, exports, snapshot,
 retention and the storage budget. Each step is recorded; a failing step does not undo the
 others (S2 results always stay valid and the chain can be rerun alone)."""
 from __future__ import annotations
@@ -32,13 +32,10 @@ def run_post(job: Job, phase=None, log=None, build_replay: bool = True) -> dict:
     if "error" in s3:
         return out
     cfg = job.config
-    if cfg["work"].get("propose_after_aggregate", True):
-        from .propose import S7, run_propose
+    if cfg["work"].get("monitor_after_aggregate", cfg["work"].get("propose_after_aggregate", True)):
+        from .monitor import S7, run_monitor
 
-        step(S7, lambda: run_propose(job, build=build_replay, log=log))
-        from .monitor import run_monitor
-
-        step("S7_monitor", lambda: run_monitor(job, log=log))
+        step(S7, lambda: run_monitor(job, build=build_replay, log=log))
     from .validate import S8, run_validate
 
     step(S8, lambda: run_validate(job, log=log))

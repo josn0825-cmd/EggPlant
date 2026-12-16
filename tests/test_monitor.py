@@ -54,7 +54,7 @@ def mon_job(tmp_path_factory):
     d = tmp_path_factory.mktemp("mon")
     spec = SynthSpec(n_trays=20, eggs_per_tray=6, elements_per_egg=900, n_checks=110, n_grades=12, seed=5, map_signals=True)
     truth = generate_dataset(d / "data", spec)
-    cfg = write_config(d, targets=[], work={"max_workers": 2, "memory_budget_gb": 4, "state_dir": "./.state", "sampling_trays": 6})
+    cfg = write_config(d, work={"max_workers": 2, "memory_budget_gb": 4, "state_dir": "./.state", "sampling_trays": 6})
     assert run_job(cfg)["state"] == "completed"
     return d, cfg, truth["map"]
 

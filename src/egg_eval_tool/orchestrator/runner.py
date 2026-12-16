@@ -141,7 +141,7 @@ def _run_job(config_path: str | Path, max_units: int | None = None, workers: int
 
     prog = Progress(len(units), done_before, n_workers,
                     replay_trays=min(int(cfg["analysis"]["replay"].get("sample_trays", 40)), len(units))
-                    if cfg["work"].get("propose_after_aggregate", True) else 0)
+                    if cfg["work"].get("monitor_after_aggregate", cfg["work"].get("propose_after_aggregate", True)) else 0)
     status["progress"] = prog.snapshot(state="running")
     queue = list(pending)
 

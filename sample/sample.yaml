@@ -17,9 +17,6 @@ data:
   trays: null
   stages: null
   checks: null
-targets:
-  - {group_grade: "g0010", type: "ratio", value: 0.01}
-  - {group_grade: "g0020", type: "count", value: 20}
 analysis:
   stats:
     hist_bins: 20

@@ -24,7 +24,6 @@ DEFAULTS: dict[str, Any] = {
     },
     "data": {"date_from": None, "date_to": None, "trays": None, "stages": None, "checks": None},
     "policy_params": {"good_grade": "g0001", "label_mode": "provided"},
-    "targets": [],
     "analysis": {
         "item_pairs": {"enabled": False, "top_k": 50},
         "stats": {"hist_bins": 20, "compaction": "weekly"},
@@ -45,12 +44,7 @@ DEFAULTS: dict[str, Any] = {
         "monitor": {"per_grade": 6, "max_checks": 150, "lines": [0.5, 1.0, 1.5, 2.0, 2.5, 3.0],
                     "burden_target": 0.05, "min_eggs": 5, "discovery_share": 0.7, "body_sigma": 4.0,
                      "extreme_sigma": 6.0, "valley_min": 0.2},
-        "replay": {"sample_trays": 40, "max_candidate_checks": 100, "cluster_top_k": 30, "scenarios_top": 12,
-                   "scenarios_2d": 3, "proposal_objective": "min_change",
-                   "min_fidelity": 0.95},   # below: proposals are kept as 'review' (criteria table vs recorded grades)
-        "validation": {"groups": 10, "discovery_share": 0.7, "pass_share": 0.8, "rank_top": 50, "rank_check": True,
-                       "min_val_trays": 3},   # groups shrink so each keeps >= 3 validation trays
-        "sweetspot": {"hold_tolerance": 0.001, "side_effect_rel": 0.001, "objective": "max_good", "noise_z": 2.0},
+        "replay": {"sample_trays": 40},   # trays whose raw values are kept for the monitoring definitions
         "rare_grade": {"min_n_unit": 30, "min_units_meta": 20, "min_n_total": 30},
         # signal screening (pipeline.screen): 0/1-like checks, effects owed to extreme values with nothing
         # in between, effects that vanish after smoothing over map neighbours, effects below min_effect
@@ -74,7 +68,7 @@ DEFAULTS: dict[str, Any] = {
         "threads_per_worker": 1,
         "aggregate_after_s2": True,    # run S3-S8 right after every tray is committed
         "max_failed_share": 0.02,      # ...also when only this share of trays failed (they are left out)
-        "propose_after_aggregate": True,  # S7 (builds the replay cache: re-queries the sample trays)
+        "monitor_after_aggregate": True,  # S7 (builds the sample cache: re-queries the sample trays)
         "auto_resume": True,           # UI restarts a run that died abnormally (resumes from committed units)
         "auto_resume_max_per_hour": 5,
         "supervisor": {},  # see orchestrator.supervisor.SUP_DEFAULTS (memory governor, respawn, hang guard)

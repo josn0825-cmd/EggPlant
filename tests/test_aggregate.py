@@ -123,7 +123,6 @@ def test_ui_prefers_real_tables_and_excel(aggregated):
     d, truth, job, *_ = aggregated
     app = App(str(d / "job.yaml"))
     assert app.table("meta_assoc", {})["source"] == "result"
-    assert app.table("criteria_proposal", {})["source"] == "fixture"   # S7 is M3
     p = export_excel(job)
     sheets = pd.ExcelFile(p).sheet_names
     for s in ("README", "등급요약", "CASE1", "CASE3", "판정기여율", "CASE1_약함"):
