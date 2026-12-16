@@ -474,7 +474,7 @@ function workersCard(s, st) {
   const ad = ADMIT[g.admission] || [g.admission, "warn"];
   const sec = (v) => v == null ? "" : v < 90 ? `${fmt(v, 0)}s` : `${fmt(v / 60, 1)}분`;
   const tiles = ws.map((w) => {
-    const [lab, cls] = WSTATE[w.state] || [w.state, "off"];
+    const [lab, cls] = w.state === "empty" && w.last_exit === "memory" ? ["메모리로 쉼", "off"] : WSTATE[w.state] || [w.state, "off"];
     return `<div class="wt ${cls}">
       <div class="wh">${henIcon(cls)}<b>W${w.slot}</b><span class="wst">${lab}${w.state === "backoff" && w.backoff_s != null ? ` · ${fmt(w.backoff_s, 0)}s` : ""}</span>${w.restarts ? `<span class="wr" data-tip="비정상 종료 후 다시 띄운 횟수${w.last_exit ? `<br>최근: ${esc(w.last_exit)}` : ""}">↻${w.restarts}</span>` : ""}</div>
       <div class="wu mono">${w.unit ? esc(w.unit) : "–"}${w.attempt > 1 ? `<span class="dim"> #${w.attempt}</span>` : ""}</div>
@@ -493,6 +493,7 @@ function workersCard(s, st) {
       <div class="stat"><div class="k">${term("DB 동시 조회")}</div><div class="v">${g.db_limit ? `${g.db_in_use}<small> / ${g.db_limit}</small>` : `${g.db_in_use}<small> · 제한 없음</small>`}</div></div>
       <div class="stat"><div class="k">${term("자동 재개")}</div><div class="v">${st.auto_resumes || 0}</div></div>
     </div>
+    ${g.grow_wait ? `<div class="growwait">${henIcon("idle").replace('<svg', '<svg width="18" height="18"')}${esc(g.grow_wait)}</div>` : ""}
     <div class="wgrid">${tiles}</div>
     ${ev ? `<div class="wev log">${ev}</div>` : ""}</div></div>`;
 }
