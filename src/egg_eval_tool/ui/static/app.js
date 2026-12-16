@@ -479,7 +479,9 @@ const V = {
       const st = await api.get("/api/status"); STATUS = st;
       const s = st.status || {}, p = s.units_total ? (s.units_done || 0) / s.units_total : 0;
       const stg = s.stages || {}, ph = s.phase || "";
-      const step = (code, name, done, now) => `<div class="step ${done ? "done" : now ? "now" : ""}"><div class="t">${code}</div><div class="n">${name}</div></div>`;
+      const step = (code, name, done, now) => { const k = done ? "done" : now ? "now" : "wait";
+        const ic = { done: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`, now: "", wait: "" }[k];
+        return `<div class="step ${k}"><span class="si">${ic}</span><div class="sx"><div class="t">${code}<span class="ss">${{ done: "완료", now: "진행 중", wait: "대기" }[k]}</span></div><div class="n">${name}</div></div></div>`; };
       if (!location.hash.startsWith("#run") || !$("#run-top")) return;
       $("#run-top").innerHTML = (`<div class="grid"><div class="card s12" style="display:flex;gap:32px;align-items:center;flex-wrap:wrap">
           ${ring(p, fmt(p * 100, 0) + "%", `${s.units_done ?? 0} / ${s.units_total ?? "–"} tray`)}
