@@ -51,8 +51,36 @@ function notify(msg, err = true) {
   t.className = err ? "err" : ""; t.textContent = msg; t.style.display = "block";
   clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = "none"; }, 4500);
 }
+/* results made under earlier settings: shared wording for the run page and the result pages */
+const IC_CLOCK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>`;
+function staleInfo() {
+  const B = STATUS && STATUS.basis;
+  return B && B.stale ? B : null;
+}
+function staleDiffTable(B) {
+  return `<div class="stdet"><span class="h">항목</span><span class="h">이 결과</span><span class="h">현재</span>
+    ${B.diff.map((d) => `<span>${esc(d.label)}</span><span>${esc(d.old)}</span><span class="chg">${esc(d.new)}</span>`).join("")}</div>`;
+}
+const staleAction = (B) => B.needs_run ? "실행에서 ‘재개’를 누르면 tray 목록을 다시 확인하고, 이미 처리한 tray는 다시 쓴 뒤 자동으로 다시 집계합니다"
+  : "실행에서 ‘다시 집계’만 누르면 됩니다 (tray 재조회 없음)";
+let STALE_OPEN = false;
+function drawStaleBand(show) {
+  const el = $("#staleband"), B = show && staleInfo();
+  if (!el) return;
+  if (!B) { el.innerHTML = ""; return; }
+  const when = B.generated ? new Date(B.generated * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  const main = B.diff.filter((d) => d.part !== "units").map((d) => d.label);
+  el.innerHTML = `<div class="stband${STALE_OPEN ? " open" : ""}" role="button" tabindex="0">${IC_CLOCK}
+      <span><b>이전 설정 결과</b> · 지금 보시는 결과는 ${esc(B.result_scope)} · tray ${B.result_units ?? "–"} 기준입니다 (${when} 집계).
+      ${main.length ? `바뀐 설정: ${esc(main.join(", "))}` : "그 뒤에 tray가 더 쌓였습니다"}</span>
+      <a href="#run" class="go">실행으로 ›</a><span class="tg">${STALE_OPEN ? "접기" : "자세히"}</span></div>
+    ${STALE_OPEN ? staleDiffTable(B) + `<div class="stact">${staleAction(B)}</div>` : ""}`;
+  const band = el.querySelector(".stband");
+  band.onclick = (e) => { if (e.target.closest(".go")) return; STALE_OPEN = !STALE_OPEN; drawStaleBand(true); };
+}
 function setSource(s) {
   SRC = s;
+  drawStaleBand(s === "result");
   const demo = window.DEMO_MODE;
   const fin = STATUS && STATUS.status && STATUS.status.finished;
   const when = fin ? new Date(fin * 1000).toLocaleDateString("ko-KR", { month: "short", day: "numeric" }) : "";
@@ -407,7 +435,9 @@ function postLine(s, st) {
   const when = R ? new Date(R.generated * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
   const s7 = R && R.s7, s8 = R && R.s8, ra = s8 && s8.rank_agreement;
   const NAME = { S3_aggregate: "집계", S7_proposal: "기준 제안", S8_validation: "검증", exports: "내보내기", snapshot: "스냅샷", retention: "보존 정리", storage: "용량 점검" };
-  return `<div class="aggline">${R ? `집계 ${when} · tray ${R.units} · 등급×항목 ${(R.pairs || 0).toLocaleString()}쌍 · 유의 ${R.scored}` : ""}
+  const B = st.basis && st.basis.stale ? st.basis : null;
+  const stale = B ? `<div class="stline">${IC_CLOCK}<b>이전 설정 결과</b> · ${esc(B.result_scope)} · tray ${B.result_units ?? "–"} 기준 · ${staleAction(B)}</div>` : "";
+  return `<div class="aggline">${stale}${R ? `집계 ${when} · tray ${R.units} · 등급×항목 ${(R.pairs || 0).toLocaleString()}쌍 · 유의 ${R.scored}` : ""}
     ${s7 ? ` · 제안 ${s7.proposals}건 · <span class="term"${tip(`표본 tray ${s7.replay_trays}개 · 원소 ${(s7.replay_elements || 0).toLocaleString()}개<br>현행 기준으로 다시 판정했을 때 실제 등급과 같은 비율 ${fmt((s7.replay_fidelity || 0) * 100, 2)}%`)}>재판정 ${s7.replay_trays} tray</span>` : ""}
     ${s8 ? ` · 채택 권장 ${s8.adopt || 0}건` : ""}${s7 && s7.warning ? `<div class="warn-t">⚠ ${esc(s7.warning)}</div>` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
     ${errs.map(([k, v]) => `<div class="bad-t">${eggIcon("cracked", 14)} ${NAME[k] || k} 실패 · ${esc(v.error)}</div>`).join("")}</div>`;
@@ -529,9 +559,26 @@ const V = {
       const st = await api.get("/api/status"); STATUS = st;
       const s = st.status || {}, p = s.units_total ? (s.units_done || 0) / s.units_total : 0;
       const stg = s.stages || {}, ph = s.phase || "";
-      const step = (code, name, done, now) => { const k = done ? "done" : now ? "now" : "wait";
-        const ic = stepEgg(code.slice(0, 2)) + (k === "done" ? `<i class="ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i>` : "");
-        return `<div class="step ${k}"><span class="si">${ic}</span><div class="sx"><div class="t">${code}<span class="ss">${{ done: "완료", now: "진행 중", wait: "대기" }[k]}</span></div><div class="n">${name}</div></div></div>`; };
+      const B = st.basis && st.basis.stale ? st.basis : null;
+      const running = st.worker_alive || st.post_running;
+      // which steps show 'earlier settings' (results) or 'needed again' (S0-S2 after a range / criteria change)
+      const mark = (code, done) => {
+        if (!B || !done) return null;
+        const rs = { "S3–S6": B.steps.S3, S7: B.steps.S7, S8: B.steps.S8 }[code];
+        if (rs === "stale") return "stale";
+        if (["S0", "S1", "S2"].includes(code) && B.needs_run && !(st.worker_alive && !B.run_scope_changed)) return "need";
+        return null;
+      };
+      const when = B && B.generated ? new Date(B.generated * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+      const staleTip = B ? `<b>이전 설정으로 완료된 결과</b><br>${B.diff.map((d) => `${esc(d.label)} ${esc(d.old)} → <b>${esc(d.new)}</b>`).join("<br>")}<br>${when} 집계` : "";
+      const needTip = B ? (B.diff.some((d) => ["criteria", "profile"].includes(d.part)) ? "기준표·구간 설정이 바뀌어 재개하면 tray 통계를 다시 계산합니다"
+        : "분석 범위가 바뀌어 재개하면 tray 목록을 다시 확인합니다 · 이미 처리한 tray는 다시 씁니다") : "";
+      const step = (code, name, done, now) => {
+        const m = now ? null : mark(code, done), k = m || (done ? "done" : now ? "now" : "wait");
+        const ic = stepEgg(code.slice(0, 2)) + (k === "done" ? `<i class="ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i>` : k === "stale" ? `<i class="ck">${IC_CLOCK}</i>` : "");
+        const lab = { done: "완료", now: "진행 중", wait: "대기", stale: "이전 설정", need: code === "S2" ? "다시 확인" : "다시 필요" }[k];
+        const t = k === "stale" ? tip(staleTip) : k === "need" ? tip(needTip) : "";
+        return `<div class="step ${k}"${t}><span class="si">${ic}</span><div class="sx"><div class="t">${code}<span class="ss">${lab}</span></div><div class="n">${name}</div></div></div>`; };
       if (!location.hash.startsWith("#run") || !$("#run-top")) return;
       $("#run-top").innerHTML = (`<div class="grid"><div class="card s12" style="display:flex;gap:32px;align-items:center;flex-wrap:wrap">
           ${eggPile(p, fmt(p * 100, 0) + "%", `${s.units_done ?? 0} / ${s.units_total ?? "–"} tray`, s.units_total,
@@ -546,7 +593,7 @@ const V = {
             ${progressBlock(s, st)}
             </div></div></div></div>`);
       $("#run-rest").innerHTML = (`<div class="grid"><div class="card s12"><h3>단계<span class="sp"></span>
-            ${s.units_done ? `<button class="btn sm" id="reagg" ${st.post_running || st.worker_alive ? "disabled" : ""} title="쌓인 tray 통계로 S3~S8을 다시 돌립니다. 재판정 캐시가 없을 때만 표본 tray를 다시 조회합니다">${st.post_running ? "집계 중…" : "다시 집계"}</button>` : ""}
+            ${s.units_done ? `<button class="btn sm${B && !B.needs_run && !running ? " pri" : ""}" id="reagg" ${st.post_running || st.worker_alive ? "disabled" : ""} title="쌓인 tray 통계로 S3~S8을 다시 돌립니다. 재판정 캐시가 없을 때만 표본 tray를 다시 조회합니다">${st.post_running ? "집계 중…" : "다시 집계"}</button>` : ""}
             ${st.results ? `<button class="btn sm" id="xlsx" title="집계 결과를 엑셀 보고서로 저장">엑셀 보고서</button>` : ""}</h3><div class="steps">
           ${step("S0", "검증", !!stg.S0_validate, ph === "S0_validate")}
           ${step("S1", "프로파일", !!stg.S1_coverage, ph === "S1_coverage")}

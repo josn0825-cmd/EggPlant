@@ -221,13 +221,26 @@ class App:
         return {"ok": False, "message": f"unknown command {cmd}"}
 
     # ---------------------------------------------------------------- views
+    def basis(self, info: dict | None, st: dict, n_s2: int) -> dict:
+        from ..pipeline import basis as rb
+
+        try:
+            cur = rb.current(self.job)
+            out = rb.compare(info, cur, n_s2 if info else None)
+            out["run_scope_changed"] = bool(st.get("scope")) and st.get("scope") != cur["scope"]
+            return out
+        except Exception as exc:  # noqa: BLE001 - never break the status view
+            return {"recorded": False, "error": str(exc)}
+
     def status(self) -> dict:
         st = self.store.read_status()
+        info = read_json(self.job.out_dir / "results" / "results_info.json", None)
+        n_s2 = len(self.src.s2_units())
         return {"status": st, "control": self.store.get_control(), "worker_alive": self.running(),
                 "auto_resumes": len(self.restarts),
-                "results": read_json(self.job.out_dir / "results" / "results_info.json", None),
+                "results": info, "basis": self.basis(info, st, n_s2),
                 "log": self.store.tail_log(300), "version": __version__, "job_id": self.job.job_id,
-                "fixture": self.src.fixture_info(), "s2_units": len(self.src.s2_units()),
+                "fixture": self.src.fixture_info(), "s2_units": n_s2,
                 "post_running": self.post_running(),
                 "s1": {k: v for k, v in (self.store.read_global("s1_profile") or {}).items()
                        if k in ("bin_edges_version", "stage_mode", "unit_peak_gb", "sample_units")}}

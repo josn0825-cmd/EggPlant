@@ -277,3 +277,34 @@ def test_hold_allows_sampling_noise_and_fidelity_guard(full):
     props = pd.read_parquet(d / "out" / "results" / "criteria_proposal.parquet")
     assert info["warning"] and not props["decision"].isin(["propose", "adopt"]).any()
     assert props["warning"].notna().all() if len(props) else True
+
+
+def test_results_marked_when_settings_change(full):
+    import yaml
+    from egg_eval_tool.ui.server import App
+
+    d, cfg, job, truth = full
+
+    def basis(**edit):
+        raw = yaml.safe_load(cfg.read_text(encoding="utf-8"))
+        for path, v in edit.items():
+            node = raw
+            keys = path.split("__")
+            for k in keys[:-1]:
+                node = node.setdefault(k, {})
+            node[keys[-1]] = v
+        p = d / "edited.yaml"
+        p.write_text(yaml.safe_dump(raw, allow_unicode=True), encoding="utf-8")
+        return App(p).status()["basis"]
+
+    same = App(cfg).status()["basis"]
+    assert same["recorded"] and not same["stale"] and same["steps"] == {"S3": "fresh", "S7": "fresh", "S8": "fresh"}
+    b = basis(data__date_to="2001-01-01")
+    assert b["stale"] and b["needs_run"] and b["steps"]["S3"] == "stale" and b["steps"]["S8"] == "stale"
+    assert any(x["label"] == "분석 기간" for x in b["diff"])
+    b = basis(analysis__score__pi_min=0.9)   # scoring only: re-aggregate is enough
+    assert b["stale"] and not b["needs_run"] and [x["part"] for x in b["diff"]] == ["analysis"]
+    b = basis(targets=[{"group_grade": "g0010", "type": "ratio", "value": 0.02}])   # proposals only
+    assert b["steps"] == {"S3": "fresh", "S7": "stale", "S8": "stale"} and not b["needs_run"]
+    b = basis(work__max_workers=3)   # no effect on results
+    assert not b["stale"]

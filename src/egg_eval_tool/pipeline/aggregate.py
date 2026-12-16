@@ -475,6 +475,8 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
             "scored": int((m["score"] > 0).sum()), "weeks_merged": merged,
             "stability_blocks": int(m.attrs.get("stability_blocks", 0)), "tables": written,
             "method": METHOD_NOTE}
+    from .basis import stamp
+    info["basis"] = {"S3": stamp(job, "S3", units=len(ids))}   # S7/S8 add theirs when they run
     atomic_write_json(out_dir / "results_info.json", info)
     store.log("stage_done", stage=S3, seconds=info["seconds"], pairs=info["pairs"], scored=info["scored"])
     if log:
