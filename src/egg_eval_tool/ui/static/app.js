@@ -893,20 +893,44 @@ const V = {
         <div class="tgth"><b>기준 제안 목표</b><a class="lnk" href="#sweetspot">스윗스팟에서 바꾸기 ›</a></div>
         <div class="tgro">${(f.targets || []).length ? f.targets.map((t) => `<span class="pchip">${esc(t.group_grade)} ≤ ${t.type === "ratio" ? fmt(t.value * 100, 3) + " [%]" : fmt(t.value, 2) + " [ea]"}</span>`).join("")
           : `<span class="dim">없음 · 목표가 없으면 자동 기준 제안이 만들어지지 않습니다</span>`}</div>
-        <div class="bar" style="margin:16px 0 0"><button class="btn pri" id="fsave">검증 후 저장</button><span id="fmsg"></span></div>
-        <div class="dim note">폼으로 저장하면 YAML이 다시 쓰여 주석은 남지 않습니다. 저장 전 이전 파일은 .bak 으로 보관됩니다.</div></div>
+        <div class="bar" style="margin:16px 0 0"><button class="btn pri" id="fsave">설정 저장</button>
+          <button class="btn" id="probe" title="저장된 설정으로 평가항목 목록과 해당 기간의 tray 목록을 지금 조회해 봅니다 (데이터 소스 접속)">데이터 소스 확인</button></div>
+        <div id="fmsg" class="savemsg"></div>
+        <div class="dim note">저장은 형식만 확인하고 바로 끝납니다(데이터 조회 없음). 실제 조회는 실행 화면의 ‘시작’ · ‘재개’ 때 합니다. 폼으로 저장하면 YAML이 다시 쓰여 주석은 남지 않고, 이전 파일은 .bak 으로 보관됩니다.</div></div>
       <div class="card s5"><h3>${real ? "" : `<span class="sp"></span>`}${real ? "" : `<button class="btn" id="fx" title="실제 결과가 나오기 전 화면 확인용 샘플 결과를 현재 설정으로 다시 만듭니다">샘플 결과 다시 만들기</button>`}</h3>
         <div class="dim" style="font-size:12.5px;line-height:1.6">${real ? "실제 결과가 있어 샘플 결과는 쓰이지 않습니다." : "집계가 끝나기 전까지 화면은 샘플 결과로 표시됩니다."}</div><span id="msg"></span></div></div>
       <details class="card adv"><summary><b>고급 · YAML 직접 편집</b><span class="dim">모든 설정</span></summary>
         <textarea class="cfg" id="cfg" spellcheck="false">${esc(c.text)}</textarea>
-        <div class="bar" style="margin:14px 0 0"><button class="btn pri" id="save">검증 후 저장</button><span id="ymsg"></span></div></details>`);
-    const res = (el, r) => { $(el).innerHTML = r.ok ? `<span class="ok-t">저장됨 · check ${r.checks} · tray ${r.units}</span>` : `<span class="bad-t">${esc(r.message)}</span>`; };
-    $("#fsave").onclick = async () => {
-      const values = {};
-      $$(".cfgform [data-k]").forEach((i) => { values[i.dataset.k] = i.value === "" ? null : i.type === "number" ? +i.value : i.value; });
-      res("#fmsg", await api.post("/api/config_form", { values }).catch((e) => ({ ok: false, message: e.message })));
+        <div class="bar" style="margin:14px 0 0"><button class="btn pri" id="save">설정 저장</button></div><div id="ymsg" class="savemsg"></div></details>`);
+    const NAMES = { "data.date_from": "분석 시작일", "data.date_to": "분석 종료일", "work.max_workers": "최대 워커",
+      "work.memory_budget_gb": "메모리 한도", "work.supervisor.db_max_concurrent": "DB 동시 조회 상한" };
+    const res = (el, r) => {
+      if (!r.ok) { $(el).innerHTML = `<span class="bad-t">✕ 저장하지 않았습니다 · ${esc(r.message)}</span>`; return; }
+      const t = new Date(r.saved_at * 1000).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      const ch = r.changed || [], names = ch.map((k) => NAMES[k] || k);
+      $(el).innerHTML = `<div class="ok-t"><b>✓ 설정을 저장했습니다</b> · ${t}</div>
+        <div class="dim">${ch.length ? `바뀐 항목: ${names.slice(0, 6).map(esc).join(", ")}${ch.length > 6 ? ` 외 ${ch.length - 6}개` : ""}` : "바뀐 항목 없음"} ·
+        ${r.running ? "실행 중인 작업에는 다음 ‘시작’ 또는 ‘재개’ 때 적용됩니다" : "실행 화면에서 ‘시작’ 또는 ‘재개’를 누르면 이 설정으로 조회합니다"}</div>`;
+      notify("설정을 저장했습니다", false);
     };
-    $("#save").onclick = async () => res("#ymsg", await api.post("/api/config", { text: $("#cfg").value }).catch((e) => ({ ok: false, message: e.message })));
+    const saving = (b, on) => { b.disabled = on; b.textContent = on ? "저장 중…" : "설정 저장"; };
+    $("#fsave").onclick = async () => {
+      const values = {}, b = $("#fsave");
+      $$(".cfgform [data-k]").forEach((i) => { values[i.dataset.k] = i.value === "" ? null : i.type === "number" ? +i.value : i.value; });
+      saving(b, true);
+      res("#fmsg", await api.post("/api/config_form", { values }).catch((e) => ({ ok: false, message: e.message })));
+      saving(b, false);
+    };
+    $("#save").onclick = async () => { const b = $("#save"); saving(b, true);
+      res("#ymsg", await api.post("/api/config", { text: $("#cfg").value }).catch((e) => ({ ok: false, message: e.message }))); saving(b, false); };
+    $("#probe").onclick = async () => {
+      const b = $("#probe"); b.disabled = true; b.textContent = "조회 중…";
+      $("#fmsg").innerHTML = `<span class="dim">저장된 설정으로 데이터 소스를 조회하는 중입니다…</span>`;
+      const r = await api.post("/api/config_probe").catch((e) => ({ ok: false, message: e.message }));
+      $("#fmsg").innerHTML = r.ok ? `<div class="ok-t"><b>✓ 데이터 소스 확인</b> · 평가항목 ${r.checks.toLocaleString()}개 · 해당 기간 tray ${r.units.toLocaleString()}개</div><div class="dim">${r.seconds}초 걸림 · 저장된 설정 기준</div>`
+        : `<span class="bad-t">✕ 데이터 소스 확인 실패 · ${esc(r.message)}</span>`;
+      b.disabled = false; b.textContent = "데이터 소스 확인";
+    };
     const fx = $("#fx"); if (fx) fx.onclick = async () => { try { await api.post("/api/fixtures"); $("#msg").innerHTML = `<span class="ok-t">다시 만들었습니다</span>`; } catch (e) { notify(e.message); } };
   },
 };

@@ -17,7 +17,10 @@ def test_catalog_cached_until_config_or_table_changes(job_dir):
     a = job.checks()
     b = job.checks()
     assert a == b and len(calls) == 1
-    job.config["targets"] = []            # any config change re-reads
+    job.config["data"]["date_to"] = "2099-01-01"   # dates / workers do not change the catalog
+    job.checks()
+    assert len(calls) == 1
+    job.config["criteria"]["extra"] = 1             # a criteria change re-reads
     job.checks()
     assert len(calls) == 2
 

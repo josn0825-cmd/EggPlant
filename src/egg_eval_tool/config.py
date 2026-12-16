@@ -129,7 +129,9 @@ class Job:
         the UI asks often, and a database-backed catalog would otherwise be queried each time."""
         import time as _t
 
-        key = (self.config_hash(), self._criteria_files_sig())
+        # only the criteria part decides the catalog: date / worker changes keep the cache
+        crit = json.dumps(self.config.get("criteria") or {}, sort_keys=True, default=str)
+        key = (hashlib.sha256(crit.encode()).hexdigest()[:16], self._criteria_files_sig())
         hit = getattr(self, "_checks_cache", None)
         if hit and hit[0] == key and _t.time() - hit[1] < self.CHECKS_TTL:
             return list(hit[2])
