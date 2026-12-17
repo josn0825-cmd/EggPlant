@@ -671,7 +671,7 @@ const V = {
         <div class="dim note" style="margin-top:6px">판정 기준은 저장 후 ‘다시 집계’ 때 반영됩니다. ‘기존 tray 다시 처리’를 켜고 ‘재개’하면 정밀 통계가 없는 tray를 전부 다시 조회합니다. 맵 연속성 판정에는 조회 결과에 position_x · position_y 컬럼이 있어야 합니다.</div>
         <div class="tgth"><b>모니터링 정의</b><a class="lnk" href="#monitor">정의 보기 ›</a></div>
         <div class="fgrid">
-          ${fld("analysis.monitor.per_grade", "등급별 후보 수", "number", "비우면 6", 'min="1" max="30" step="1" placeholder="6"')}
+          ${fld("analysis.monitor.per_grade", "등급별 후보 수", "number", "비우면 15", 'min="1" max="40" step="1" placeholder="15"')}
           ${fld("analysis.monitor.burden_target", "부담률 목표", "number", "주의 기준의 기본값을 정하는 값 · 비우면 0.05", 'min="0.01" max="0.5" step="0.01" placeholder="0.05"')}
           ${fld("analysis.replay.sample_trays", "표본 tray 수", "number", "원본 값을 보관하는 tray · 비우면 40", 'min="4" max="400" step="1" placeholder="40"')}
         </div>

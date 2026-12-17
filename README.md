@@ -239,7 +239,7 @@ python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서만 �
 - **포착률 / 부담률**: 그 등급이 나온 egg 중 주의인 비율 / 나오지 않은 egg 중 주의인 비율. 등급이 거의 모든 egg에 나오면 "평소보다 많이 나온 egg"와 나머지를 비교합니다(화면에 표시).
 - **기본값**: 선은 `lines`(판정 기준에서 정상 σ의 몇 배 안쪽)의 후보 중에서, 주의 기준은 부담률이 `burden_target`이 되는 값으로 잡고 포착률이 가장 높은 선을 고릅니다. 기간의 앞부분(`discovery_share`) egg로 정하고, 나머지 egg에서 다시 잰 값을 "뒤 기간"으로 같이 보여 줍니다.
 
-후보는 등급별 상위 `per_grade`쌍(걸러진 쌍 제외)이고 네 유형으로 묶입니다.
+후보는 등급마다 기준을 통과한 쌍(유의하고, 가비지 후보 · 재검토가 아닌 쌍) 중 종합 점수 상위 `per_grade`(15)쌍이고 네 유형으로 묶입니다. 통과한 쌍이 그보다 적으면 그만큼만 나옵니다.
 
 | 유형 | 뜻 |
 |---|---|
@@ -255,8 +255,8 @@ python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서만 �
 ```yaml
 analysis:
   monitor:
-    per_grade: 6          # 등급별 후보 쌍 수
-    max_checks: 150       # 표본 캐시에 더 담을 항목 수 상한
+    per_grade: 15         # 등급별 후보 쌍 수
+    max_checks: 300       # 표본 캐시에 담을 항목 수 상한 (넘치면 점수 낮은 쌍부터 빠지고 화면에 표시됨)
     lines: [0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
     burden_target: 0.05
     discovery_share: 0.7

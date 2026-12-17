@@ -41,7 +41,7 @@ DEFAULTS: dict[str, Any] = {
         # monitoring definitions on the sample cache: candidates per grade, the lines tried (good
         # sigmas inside the limit), the share of unaffected eggs a definition may flag, and the
         # part of the period used to choose a definition (the rest checks it)
-        "monitor": {"per_grade": 6, "max_checks": 150, "lines": [0.5, 1.0, 1.5, 2.0, 2.5, 3.0],
+        "monitor": {"per_grade": 15, "max_checks": 300, "lines": [0.5, 1.0, 1.5, 2.0, 2.5, 3.0],
                     "burden_target": 0.05, "min_eggs": 5, "discovery_share": 0.7, "body_sigma": 4.0,
                     "extreme_sigma": 6.0, "valley_min": 0.2,
                     # grids: how much the marginal elements must pile up (lift) or agree inside a grid (align)
