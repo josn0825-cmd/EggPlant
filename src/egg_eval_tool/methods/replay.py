@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -132,13 +133,34 @@ class ReplayCache:
         self._vals: dict[str, np.ndarray] = {}
 
     # -------------------------------------------------------------- basics
+    VALS_KEEP = 12      # item columns kept in memory (one is 4 bytes per sample element)
+
     def values(self, code: str) -> np.ndarray:
-        if code not in self._vals:
-            col = f"v:{code}"
-            parts = [pd.read_parquet(self.dir / f"{_safe(u)}.parquet", columns=[col])[col].to_numpy(np.float32)
-                     for u in self.units]
-            self._vals[code] = np.concatenate(parts)
-        return self._vals[code]
+        """One item's values for every sample element. The last few items stay in memory; the
+        bookkeeping is locked so that two threads may read at once (the file reads are not)."""
+        lock = self.__dict__.setdefault("_vlock", threading.Lock())
+        with lock:
+            if code in self._vals:
+                self._vals[code] = self._vals.pop(code)          # most recently used last
+                return self._vals[code]
+        col = f"v:{code}"
+
+        def one(u):
+            return pd.read_parquet(self.dir / f"{_safe(u)}.parquet", columns=[col])[col].to_numpy(np.float32)
+
+        if len(self.units) > 4:               # the reads release the interpreter: a few at a time is quicker
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                parts = list(ex.map(one, self.units))
+        else:
+            parts = [one(u) for u in self.units]
+        v = np.concatenate(parts)
+        with lock:
+            self._vals[code] = v
+            while len(self._vals) > self.VALS_KEEP:
+                self._vals.pop(next(iter(self._vals)))
+        return v
 
     def mask_for(self, trays: list[int] | None) -> np.ndarray | None:
         return None if trays is None else np.isin(self.tray, np.asarray(trays, dtype=np.int32))

@@ -304,6 +304,10 @@ async function renderDetail(el, grade, check, opts = {}) {
     if (el._tok !== tok) return;   // a newer selection replaced this one
     const m = d.meta || {}, key = grade + "|" + check, row = t && t._by.get(key), ctype = row && row.case_type;
     if (d.dist) { DISTC.set(key, d.dist); sparkPaint(key); }
+    { // the rows below the one opened are the likely next: have their data at hand
+      const rs = $$(".slist .srow"), at = rs.findIndex((x) => x.dataset.k === key);
+      if (at >= 0) prefetch(rs.slice(at + 1, at + 3).map((x) => { const i = x.dataset.k.indexOf("|"); return `/api/detail?grade=${encodeURIComponent(x.dataset.k.slice(0, i))}&check=${encodeURIComponent(x.dataset.k.slice(i + 1))}`; }));
+    }
     const th = m.theta_shrunk, a = Math.abs(th || 0), st = strengthOf(th), up = th == null || th >= 0;
     const T = ((STATUS && STATUS.results && STATUS.results.screen) || {}).thresholds || {};
     const minEff = T.min_effect ?? 0.05, retMin = T.retention_min ?? 0.5;

@@ -1018,3 +1018,7 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .ovsteps span { display: block; font-size: 11.5px; color: var(--ink-2); } .ovsteps .mpgbar { height: 6px; margin: 4px 0; } .ovsteps a.go { border-color: var(--hi); box-shadow: 0 0 0 2px var(--hi-bg); } .ovsteps .nx { color: var(--hi-ink); font-weight: 600; }
 @media (max-width: 1100px) { .ovsteps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 #nav a .nc.todo { background: #f6e3c8; color: #8a5a10; border-radius: 9px; padding: 1px 7px; font-family: var(--sans); font-weight: 600; } #nav a .nc.ok { background: var(--hi); color: #fff; border-radius: 9px; padding: 1px 7px; }
+
+/* ---- a card being replaced: the old one stays, dimmed, under the name of the next ---- */
+.mdet.busy > :not(.mload) { opacity: .45; pointer-events: none; transition: opacity .12s; }
+.mload { display: flex; align-items: center; gap: 8px; margin: -4px 0 10px; padding: 7px 10px; border-radius: 8px; background: var(--hi-bg); color: var(--hi-ink); font-size: 12.5px; }

@@ -17,6 +17,7 @@ Everything here is computed on the sample trays of the replay cache.
 """
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 
@@ -165,7 +166,18 @@ class Sample:
         cut = max(1, int(round(nt * float(self.P["discovery_share"])))) if nt > 3 else nt
         self.egg_val = self.egg_tray >= cut
         self._pos = self._grid = None
+        self._eorder = None                # elements grouped by egg (per-egg quantiles), built on first use
+        self._shares: dict = {}            # the shares of the items looked at last
+        self._slock = threading.Lock()
         self.kept: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}   # (grade, check) -> share, usable eggs
+
+    def prepare(self) -> "Sample":
+        """Build what is otherwise built on first use (positions, grids, the egg index), so that cards
+        may then be computed by several threads without one of them finding it half built."""
+        self.positions()
+        self.grid()
+        self.egg_quantiles(np.zeros(len(self.egg)), (0.5,))
+        return self
 
     def side(self, check: str, theta: float) -> tuple[str, float] | None:
         """The limit the grade leans to (upper for higher values); None when the check has none there."""
@@ -187,13 +199,36 @@ class Sample:
         v = v[np.isfinite(v)]
         return float(np.std(v)) if len(v) > 10 and np.std(v) > 0 else None
 
+    def egg_quantiles(self, v: np.ndarray, qs: tuple[float, ...]) -> np.ndarray:
+        """Per egg the quantiles of its measured values (linear interpolation; NaN for an egg with none)."""
+        if getattr(self, "_eorder", None) is None:              # elements grouped by egg, found once
+            self._eorder = np.argsort(self.egg, kind="stable")
+            self._estart = np.searchsorted(self.egg[self._eorder], np.arange(self.n_eggs + 1))
+        vs, st = v[self._eorder], self._estart
+        out = np.full((self.n_eggs, len(qs)), np.nan)
+        q = np.asarray(qs, float)
+        m = np.diff(st)
+        if self.n_eggs and m.min() == m.max() and m[0] > 0:        # every egg has the same number of elements: one sort
+            a = np.sort(vs.reshape(self.n_eggs, int(m[0])), axis=1)                 # NaN sorts to the end of its row
+            n = np.isfinite(a).sum(axis=1)
+            pos = np.clip(n - 1, 0, None)[:, None] * q[None, :]
+            lo = np.floor(pos).astype(np.int64)
+            hi = np.minimum(lo + 1, np.clip(n - 1, 0, None)[:, None])
+            x0, x1 = np.take_along_axis(a, lo, axis=1), np.take_along_axis(a, hi, axis=1)
+            out = np.where(n[:, None] > 0, x0 + (x1 - x0) * (pos - lo), np.nan)
+            return out
+        for e in range(self.n_eggs):
+            a = vs[st[e]:st[e + 1]]
+            a = a[a == a]
+            if a.size:
+                out[e] = np.quantile(a, q)
+        return out
+
     def cut_off(self, v: np.ndarray, side: str) -> np.ndarray:
         """Elements that are abrupt outliers of their own egg on the limit's side."""
         ok = np.isfinite(v)
-        s = pd.Series(np.where(ok, v, np.nan))
-        q = s.groupby(self.egg).quantile([0.16, 0.5, 0.84]).unstack()
-        q = q.reindex(range(self.n_eggs))
-        med, sr = q[0.5].to_numpy(), ((q[0.84] - q[0.16]) / 2).to_numpy()
+        q = self.egg_quantiles(v, (0.16, 0.5, 0.84))
+        med, sr = q[:, 1], (q[:, 2] - q[:, 0]) / 2
         with np.errstate(divide="ignore", invalid="ignore"):
             t = (v - med[self.egg]) / sr[self.egg] * (1 if side == "upper" else -1)
         t = np.where(ok, np.where(np.isfinite(t), t, np.where(v == med[self.egg], 0.0, np.inf)), -np.inf)
@@ -210,20 +245,35 @@ class Sample:
         return ok & ~out_el & ((v >= line) & (v < limit) if side == "upper" else (v <= line) & (v > limit))
 
     def shares(self, check: str, side: str, limit: float, sd: float) -> dict:
-        """Per egg, for every line: the marginal share. Plus measured counts and the cut-off share."""
+        """Per egg, for every line: the marginal share. Plus measured counts and the cut-off share.
+
+        The result of the last few items is kept: a definition and its card, or the same item for
+        several grades, are computed from one pass over the values."""
+        key = (check, side, float(limit), float(sd), tuple(float(k) for k in self.P["lines"]),
+               float(self.P["extreme_sigma"]), float(self.P["body_sigma"]), float(self.P["valley_min"]))
+        with self._slock:
+            if key in self._shares:
+                self._shares[key] = self._shares.pop(key)
+                return self._shares[key]
         v = self.rc.values(check).astype(np.float64)
         ok = np.isfinite(v)
         out_el = self.cut_off(v, side)
         n = np.bincount(self.egg[ok], minlength=self.n_eggs).astype(float)
         res, gres, G = {}, {}, self.grid()
+        gn = G.measured(ok) if G is not None else None
         for k in self.P["lines"]:
             band = self.band(v, ok, out_el, side, limit, sd, k)
             res[float(k)] = np.bincount(self.egg[band], minlength=self.n_eggs) / np.maximum(n, 1)
             if G is not None:
-                gres[float(k)] = G.worst(band, ok)
+                gres[float(k)] = G.worst(band, ok, gn)
         beyond = ok & ((v >= limit) if side == "upper" else (v <= limit))
-        return {"n": n, "shares": res, "gshares": gres, "ok": ok, "cut": float(out_el.sum() / max(ok.sum(), 1)),
-                "beyond": np.bincount(self.egg[beyond], minlength=self.n_eggs) / np.maximum(n, 1), "v": v, "out_el": out_el}
+        out = {"n": n, "shares": res, "gshares": gres, "ok": ok, "cut": float(out_el.sum() / max(ok.sum(), 1)),
+               "beyond": np.bincount(self.egg[beyond], minlength=self.n_eggs) / np.maximum(n, 1), "v": v, "out_el": out_el}
+        with self._slock:
+            self._shares[key] = out
+            while len(self._shares) > 3:
+                self._shares.pop(next(iter(self._shares)))
+        return out
 
     def grade_eggs(self, grade: str) -> tuple[np.ndarray, np.ndarray, str]:
         """Per egg: the grade's element count, whether the egg counts as affected, and the rule used."""
@@ -453,9 +503,10 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
     if len(pairs) and man_p.exists():
         sm = Sample(job, ReplayCache(replay_dir(job)))
         have = set(sm.rc.manifest.get("columns") or [])
-        for r in pairs.itertuples(index=False):
-            if r.check_code not in have:
-                continue
+        todo = [r for r in pairs.itertuples(index=False) if r.check_code in have]
+        at = {id(r): i for i, r in enumerate(todo)}
+        done: dict[int, dict] = {}
+        for r in sorted(todo, key=lambda r: r.check_code):        # one item's pairs together: its values are read once
             d = define(sm, r.group_grade, r.check_code, float(r.theta))
             d.update(type=r.type, score=float(r.score), position=r.position or "", via=r.via or "", similar_to="",
                      theta=float(r.theta), family=r.family, family_of="", family_n=int(r.family_n))
@@ -465,7 +516,8 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
                 d["similar"] = best[0]
                 if best[0] >= float(sm.P.get("similar_min", 0.6)):
                     d["similar_to"] = best[1]
-            rows.append(d)
+            done[at[id(r)]] = d
+        rows = [done[i] for i in sorted(done)]                    # back in candidate order
         fold_families(sm, rows)
         for g in dict.fromkeys(r["group_grade"] for r in rows):
             m = mix(sm, g, [r for r in rows if r["group_grade"] == g and not r.get("similar_to") and not r.get("family_of")])
@@ -490,6 +542,7 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
     s.update(per_grade=int(mcfg(job)["per_grade"]), max_checks=int(mcfg(job)["max_checks"]), cut_by_budget=int(pairs.attrs.get("cut", 0)))
     s.update(replay_trays=len(sm.rc.units) if sm else 0, replay_elements=int(sm.rc.n) if sm else 0,
              replay_checks=len(sm.rc.manifest.get("columns") or []) if sm else 0, cache=bool(sm))
+    s["cards_first"] = write_first_cards(job, sm, df) if sm is not None and len(df) else 0
     info["monitor"] = info["s7"] = s
     from .basis import stamp
 
@@ -500,6 +553,37 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
     if log:
         log(s)
     return s
+
+
+def write_first_cards(job: Job, sm: Sample, df: pd.DataFrame) -> int:
+    """Store the cards a grade opens with (its best separating candidates), so that picking a grade
+    shows a card at once. Every other card is computed, and stored, when it is first opened."""
+    import json
+
+    from ..export.cards import FIRST_PER_GRADE, card_dump, card_tag, card_write
+
+    tag = card_tag(job)
+    if tag is None:
+        return 0
+    d = df[df["capture"].notna()].copy()
+    if not len(d):
+        return 0
+    d["_gain"] = np.where(d["val_capture"].notna(), (d["capture"] + d["val_capture"].fillna(0)) / 2, d["capture"]) - d["burden"].fillna(0)
+    d["_back"] = (d["family_of"] != "").astype(int) * 2 + (d["similar_to"] != "").astype(int)     # shown later in the list
+    n = 0
+    for g, rows in d.sort_values(["_back", "_gain"], ascending=[True, False], kind="stable").groupby("group_grade", sort=False):
+        for r in rows.head(FIRST_PER_GRADE).itertuples(index=False):
+            try:
+                if r.type == "mix":
+                    payload = detail_mix(sm, g, json.loads(r.parts))
+                else:
+                    k = r.g_line_k if r.unit == "grid" else r.line_k
+                    payload = detail(sm, g, r.check_code, float(r.theta), None if pd.isna(k) else float(k))
+                card_write(job, tag, g, r.check_code, card_dump(payload))
+                n += 1
+            except Exception:  # noqa: BLE001 - the card is then computed when it is opened
+                continue
+    return n
 
 
 def detail_mix(sm: Sample, grade: str, parts: list[dict]) -> dict:
@@ -537,9 +621,17 @@ def detail(sm: Sample, grade: str, check: str, theta: float, k: float | None = N
     edges = np.linspace(lo, hi, 81)
     nb = len(edges)
 
+    # bin of every measured value (the number of edges at or below it), found once for both groups.
+    # The edges are evenly spaced: the bin comes from a division, then is put right where rounding missed
+    vo = v[ok]
+    b = np.clip(np.floor((vo - lo) / ((hi - lo) / (nb - 1) or 1.0)).astype(np.int64) + 1, 0, nb)
+    b -= (b > 0) & (vo < edges[np.clip(b - 1, 0, nb - 1)])
+    b += (b < nb) & (vo >= edges[np.clip(b, 0, nb - 1)])
+    binned = np.full(len(v), -1, np.int64)
+    binned[ok] = b
+
     def counts(sel):                      # [below] + bins + [above], as the signal explorer's distribution
-        b = np.searchsorted(edges, v[sel], side="right")
-        return np.bincount(b, minlength=nb + 1)[: nb + 1].tolist()
+        return np.bincount(binned[sel], minlength=nb + 1)[: nb + 1].tolist()
 
     c = sm.checks.get(check)
     good_i = sm.rc.good_i

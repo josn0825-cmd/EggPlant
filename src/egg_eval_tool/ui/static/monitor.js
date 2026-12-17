@@ -180,7 +180,13 @@ function drawMonitor() {
     if (n) { e.preventDefault(); pickGrade(n.dataset.g); requestAnimationFrame(() => { const l = $("#mglist"); if (l) l.focus(); }); }
   };
   $$(".mfamb").forEach((b) => b.onclick = () => { const f = b.dataset.f; MON.famOpen.has(f) ? MON.famOpen.delete(f) : MON.famOpen.add(f); MON.lscroll = ml.scrollTop; MON.lkeep = true; MON.gscroll = gl.scrollTop; drawMonitor(); });
-  $$(".mrow").forEach((b) => b.onclick = () => { MON.lscroll = ml.scrollTop; MON.lkeep = true; MON.gscroll = gl.scrollTop; MON.key = b.dataset.k; MON.k = MON.alert = null; drawMonitor(); });
+  // another candidate of the same grade: only the card changes, the lists stay as they are
+  $$(".mrow").forEach((b) => b.onclick = () => {
+    if (b.dataset.k === MON.key) return;
+    MON.key = b.dataset.k; MON.k = MON.alert = null;
+    $$("#mlist .mrow").forEach((x) => x.classList.toggle("on", x === b));
+    loadMonDetail();
+  });
   drawGradeInfo();
   loadMonDetail();
 }
@@ -272,14 +278,24 @@ function pairSummary(theta, cap, bur, status, extra) {
     <div><small>정의 상태</small>${status && MSTAT[status] ? `<span class="mst ${MSTAT[status][1]}" style="margin:0">${MSTAT[status][0]}</span>` : `<span class="mst st-h" style="margin:0">없음</span>`}</div>${extra || ""}</div>`;
 }
 
+const monDetUrl = (key) => { const i = key.indexOf("|"); return `/api/monitor_detail?grade=${encodeURIComponent(key.slice(0, i))}&check=${encodeURIComponent(key.slice(i + 1))}`; };
 async function loadMonDetail() {
-  const gen = ++MON.gen, [g, c] = MON.key.split("|");
+  const gen = ++MON.gen;
   const r = MON.data.rows.find((x) => mkey(x) === MON.key), el = $("#mdet");
+  el.classList.remove("busy");
   if (r.capture == null && !monOpen(r)) { el.innerHTML = monHead(r) + `<div class="empty">${esc(MNOTE[r.note] || "계산할 수 없습니다")}</div>` + monBar(r); bindMonHead(r); return; }
   let det;
-  try { det = await api.get(`/api/monitor_detail?grade=${encodeURIComponent(g)}&check=${encodeURIComponent(c)}`); }
-  catch (e) { if (gen === MON.gen) el.innerHTML = `<div class="bad-t">${esc(e.message)}</div>`; return; }
+  // the card on screen stays (dimmed, with the new name on top) until the next one can be drawn in one go
+  const wait = setTimeout(() => {
+    if (gen !== MON.gen || !el.isConnected || !el.querySelector(".mhd")) return;
+    el.classList.add("busy");
+    el.insertAdjacentHTML("afterbegin", `<div class="mload"><span class="spin"></span><b class="mono">${esc(r.group_grade)} × ${esc(r.check_code)}</b> 불러오는 중…</div>`);
+  }, 90);
+  try { det = await api.get(monDetUrl(MON.key)); }
+  catch (e) { clearTimeout(wait); if (gen === MON.gen) { el.classList.remove("busy"); el.innerHTML = `<div class="bad-t">${esc(e.message)}</div>`; } return; }
+  clearTimeout(wait);
   if (gen !== MON.gen || !$("#mdet")) return;
+  el.classList.remove("busy");
   MON.det = det;
   const saved = (MON.data.decisions || {})[MON.key] || {};
   const hasGrid = !det.mix && det.eggs.gshares && Object.keys(det.eggs.gshares).length > 0;
@@ -295,6 +311,18 @@ async function loadMonDetail() {
     MON.alert = saved.alert != null ? +saved.alert : +(g ? r.g_alert : r.alert);
   }
   paintMon();
+  if (!MON.drawer) {
+    // tell the server the order the candidates are listed in (from the one after this card, then around):
+    // it prepares them in that order; the next two are also brought into this page
+    const rows = $$("#mlist .mrow").filter((b) => !b.classList.contains("off") || monOpen(MON.data.rows.find((x) => mkey(x) === b.dataset.k) || {}));
+    const at = rows.findIndex((b) => b.dataset.k === MON.key), g = MON.grade;
+    const order = rows.slice(at + 1).concat(rows.slice(0, Math.max(at, 0))).map((b) => b.dataset.k).filter((k) => !api.has(monDetUrl(k)));
+    if (order.length && MON.warmed !== g + "|" + MON.key) {
+      MON.warmed = g + "|" + MON.key;
+      fetch(`/api/monitor_warm?grade=${encodeURIComponent(g)}&checks=${encodeURIComponent(order.map((k) => k.slice(g.length + 1)).join("\x1f"))}`).catch(() => {});
+    }
+    prefetch(order.slice(0, 2).map(monDetUrl));
+  }
 }
 
 function monHead(r) {

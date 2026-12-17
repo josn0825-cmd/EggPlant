@@ -81,6 +81,7 @@
       if (path === "/api/item_grades") return json({ check: q.get("check"), grades: (D.item_grades || {})[q.get("check")] || [] });
       if (path === "/api/grade_info") return json(D.grade_info[q.get("grade")] || { grade: q.get("grade"), gates: [], alike: [], rate: [] });
       if (path === "/api/monitor") return json({ ...D.monitor, decisions: loadDec() });
+      if (path === "/api/monitor_warm") return json({ queued: 0 });
       if (path === "/api/monitor_detail") {
         const k = q.get("grade") + "|" + q.get("check");
         return D.monitor_details[k] ? json(D.monitor_details[k]) : json({ error: "데모에 없는 항목입니다" }, 404);

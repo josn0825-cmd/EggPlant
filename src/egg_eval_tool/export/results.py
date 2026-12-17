@@ -68,16 +68,41 @@ class ResultSource:
         units = (self.store.read_global("s0_resolved", {}) or {}).get("units", [])
         return [u["unit_id"] for u in units if u["unit_id"] in done] or sorted(done)
 
-    def distribution(self, grade: str, check: str) -> dict | None:
-        ids = self.s2_units()
-        if not ids:
+    def _profile(self) -> dict:
+        """S1's profile (bin edges, sigmas); read again only when the file changes."""
+        p = self.store.root / "s1_profile.json"
+        try:
+            mt = p.stat().st_mtime_ns
+        except OSError:
+            return self.store.read_global("s1_profile") or {}
+        hit = self._cache.get(("s1_profile",))
+        if not hit or hit[0] != mt:
+            hit = (mt, self.store.read_global("s1_profile") or {})
+            self._cache[("s1_profile",)] = hit
+        return hit[1]
+
+    def _lookup(self, name: str, check: str) -> pd.DataFrame | None:
+        """One item's rows of a per-pair lookup table written by the aggregation (None: not there)."""
+        p = self.results_dir / f"{name}.parquet"
+        if not p.exists():
             return None
-        prof = self.store.read_global("s1_profile") or {}
+        try:
+            return pd.read_parquet(p, filters=[("check_code", "==", check)])
+        except Exception:  # noqa: BLE001 - fall back to the tray files
+            return None
+
+    def distribution(self, grade: str, check: str) -> dict | None:
+        prof = self._profile()
         edges = prof.get("bin_edges", {}).get(check)
         if edges is None:
             return None
         good = self.job.policy.good_grade()
-        st = load_unit_tables(self.store, ids, "unit_stats", filters=[("check_code", "==", check)])
+        st = self._lookup("stats_total", check)         # pooled by the aggregation: no tray file is opened
+        if st is None:
+            ids = self.s2_units()
+            if not ids:
+                return None
+            st = load_unit_tables(self.store, ids, "unit_stats", filters=[("check_code", "==", check)])
         st = st[st["group_grade"].isin([good, grade])]
         nb = len(edges) + 1
         out = {}
@@ -93,6 +118,10 @@ class ResultSource:
                 "source": "s2_results"}
 
     def trend(self, grade: str, check: str) -> list[dict]:
+        wk = self._lookup("trend_weekly", check)        # week by week for every pair, from the aggregation
+        if wk is not None:
+            wk = wk[wk["group_grade"] == grade].sort_values("week")
+            return [{"label": r.week, "effect": float(r.effect), "se": float(r.se), "n": int(r.n)} for r in wk.itertuples()]
         ids = self.s2_units()
         if not ids:
             return []

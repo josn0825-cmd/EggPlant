@@ -406,9 +406,65 @@ def compute_meta(job: Job, a: pd.DataFrame, st: pd.DataFrame, profile: dict, n_u
     return m
 
 
+def write_lookup_tables(out_dir: Path, stats: pd.DataFrame, assoc: pd.DataFrame, week_of_ord: dict) -> list[str]:
+    """What a screen needs to draw one pair, for every pair, readable without touching the tray files:
+
+    * ``stats_total``: the pooled histogram of every grade x item (summed over stages);
+    * ``trend_weekly``: the effect of every grade x item week by week (inverse-variance pooled).
+
+    Both are sorted by item and written in small row groups, so reading one item's rows opens one
+    group. They are by-products of tables S3 has in memory anyway."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    out_dir = Path(out_dir)
+    written = []
+
+    def put(df: pd.DataFrame, name: str, rows: int) -> None:
+        tmp = out_dir / f".{name}.parquet.tmp"
+        pq.write_table(pa.Table.from_pandas(df, preserve_index=False), tmp, row_group_size=rows, compression="zstd")
+        safe_replace(tmp, out_dir / f"{name}.parquet")
+        written.append(name)
+
+    if len(stats):
+        st = stats[["group_grade", "check_code", "hist_idx", "hist_cnt"]].copy()
+        st["group_grade"], st["check_code"] = st["group_grade"].astype(str), st["check_code"].astype(str)
+        put(st.sort_values(["check_code", "group_grade"], kind="stable").reset_index(drop=True), "stats_total", 2000)
+    if len(assoc):
+        gcat, ccat = assoc["group_grade"].cat, assoc["check_code"].cat
+        weeks = sorted({w for w in week_of_ord.values() if w})
+        wi = {w: i for i, w in enumerate(weeks)}
+        lut = np.full(int(assoc["ord"].max()) + 1, -1, np.int64)
+        for o, w in week_of_ord.items():
+            if w and 0 <= o < len(lut):
+                lut[o] = wi[w]
+        g, c, w = gcat.codes.to_numpy(np.int64), ccat.codes.to_numpy(np.int64), lut[assoc["ord"].to_numpy(np.int64)]
+        eff, se = assoc["effect_size"].to_numpy(np.float64), assoc["se"].to_numpy(np.float64)
+        ok = (g >= 0) & (c >= 0) & (w >= 0) & np.isfinite(eff) & np.isfinite(se)
+        nG, nW = len(gcat.categories), max(len(weeks), 1)
+        code = ((c * nG + g) * nW + w)[ok]
+        size = len(ccat.categories) * nG * nW
+        wt = 1.0 / np.clip(se[ok], 1e-4, None) ** 2
+        sw = np.bincount(code, wt, minlength=size)
+        swt = np.bincount(code, wt * eff[ok], minlength=size)
+        nn = np.bincount(code, assoc["n"].to_numpy(np.float64)[ok], minlength=size)
+        nu = np.bincount(code, minlength=size)
+        hit = np.flatnonzero(nu > 0)                          # ascending: item, grade, week
+        tr = pd.DataFrame({"check_code": np.asarray(ccat.categories, dtype=object)[hit // (nG * nW)],
+                           "group_grade": np.asarray(gcat.categories, dtype=object)[(hit // nW) % nG],
+                           "week": np.asarray(weeks, dtype=object)[hit % nW] if weeks else "",
+                           "effect": (swt[hit] / sw[hit]).astype(np.float32), "se": (1 / np.sqrt(sw[hit])).astype(np.float32),
+                           "n": nn[hit].astype(np.int64), "n_units": nu[hit].astype(np.int32)})
+        # the catalog order of the items is not their name order: sort so that a name maps to one stretch of rows
+        put(tr.sort_values(["check_code", "group_grade", "week"], kind="stable").reset_index(drop=True), "trend_weekly", 20000)
+    return written
+
+
 def meta_for_units(job: Job, store: FileStateStore, ids: list[str], order: dict, profile: dict,
-                   groups: pd.DataFrame | None = None) -> pd.DataFrame:
-    """S3 on the given trays (all of them, or a discovery / validation subset in S8)."""
+                   groups: pd.DataFrame | None = None, lookup: dict | None = None) -> pd.DataFrame:
+    """S3 on the given trays (all of them, or a discovery / validation subset in S8).
+
+    ``lookup`` = {"out_dir", "week_of_ord"}: also write the per-pair lookup tables (``write_lookup_tables``)."""
     if groups is None:
         groups = load_table(store, ids, "groups")
     grades = sorted(set(groups["group_grade"].astype(str))) if len(groups) else []
@@ -437,6 +493,11 @@ def meta_for_units(job: Job, store: FileStateStore, ids: list[str], order: dict,
     del parts
     stats = compact(sum_stats_streaming(store, ids, keys=["stage_code", "group_grade", "check_code"]))
     acc = collect_screen(store, ids, grades, list(cats["check_code"].categories))
+    if lookup:
+        try:
+            lookup["written"] = write_lookup_tables(lookup["out_dir"], stats, assoc, lookup["week_of_ord"])
+        except Exception as exc:  # noqa: BLE001 - the screens fall back to reading the tray files
+            lookup["error"] = f"{type(exc).__name__}: {exc}"
     m = compute_meta(job, assoc, stats, profile, len(ids), acc)
     attrs = dict(m.attrs)
     m = apply_grid(job, m, collect_grid(store, ids))
@@ -464,7 +525,10 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
 
     groups = load_table(store, ids, "groups")
     ff = load_table(store, ids, "first_fail")
-    m = meta_for_units(job, store, ids, order, profile, groups)
+    out_dir = Path(out_dir) if out_dir else job.out_dir / "results"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lookup = {"out_dir": out_dir, "week_of_ord": {order[u]: week.get(u) for u in ids if u in order}}
+    m = meta_for_units(job, store, ids, order, profile, groups, lookup)
     for k in ("group_grade", "check_code", "stage_code"):
         m[k] = m[k].astype(str)
     extra = [c for c in ["margin_n", "margin_lift", "margin_tail_sigma", "margin_good_share"] + SCREEN_COLS + GRID_COLS
@@ -492,7 +556,8 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
             "scored": int((m["score"] > 0).sum()), "weeks_merged": merged,
             "stability_blocks": int(m.attrs.get("stability_blocks", 0)), "tables": written,
             "method": METHOD_NOTE, "screen": m.attrs.get("screen"), "grid": m.attrs.get("grid"),
-            "cases": {str(k): int(v) for k, v in cases["case_type"].value_counts().items()}}
+            "cases": {str(k): int(v) for k, v in cases["case_type"].value_counts().items()},
+            "lookup": {"tables": lookup.get("written", []), "error": lookup.get("error")}}
     from .basis import stamp
     info["basis"] = {"S3": stamp(job, "S3", units=len(ids))}   # S7/S8 add theirs when they run
     atomic_write_json(out_dir / "results_info.json", info)

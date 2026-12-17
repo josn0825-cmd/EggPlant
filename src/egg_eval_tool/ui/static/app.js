@@ -4,22 +4,47 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const GETC = new Map();
+/* what a pair's card is drawn from only changes with the results: kept apart from the short-lived
+   answers, longer, and not thrown away when a decision is saved */
+const isDetailPath = (p) => p.startsWith("/api/monitor_detail") || p.startsWith("/api/detail?");
+const DETC = new Map();
 const api = {
   async get(p) {
     // result tables and the overview only change when results are rebuilt: reuse them between screens
-    const cacheable = p.startsWith("/api/table/") || p === "/api/overview" || p === "/api/signals" || p.startsWith("/api/monitor_detail");
+    const det = isDetailPath(p);
+    const cacheable = det || p.startsWith("/api/table/") || p === "/api/overview" || p === "/api/signals" || p === "/api/monitor" || p.startsWith("/api/item_grades");
     const gen = (STATUS && STATUS.results && STATUS.results.generated) || 0;
-    const hit = cacheable && GETC.get(p);
-    if (hit && hit.gen === gen && Date.now() - hit.t < 60000) return hit.v;
+    const C = det ? DETC : GETC, hit = cacheable && C.get(p);
+    if (hit && hit.gen === gen && Date.now() - hit.t < (det ? 1800000 : 60000)) { if (det) { C.delete(p); C.set(p, hit); } return hit.v; }
     const v = (async () => { const r = await fetch(p); const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j; })();
-    if (cacheable) { GETC.set(p, { v, gen, t: Date.now() }); v.catch(() => GETC.delete(p)); if (GETC.size > 60) GETC.delete(GETC.keys().next().value); }
+    if (cacheable) { C.set(p, { v, gen, t: Date.now() }); v.catch(() => C.delete(p)); if (C.size > (det ? 48 : 60)) C.delete(C.keys().next().value); }
     return v;
   },
+  has(p) { const h = (isDetailPath(p) ? DETC : GETC).get(p); return !!h && h.gen === ((STATUS && STATUS.results && STATUS.results.generated) || 0); },
   async post(p, b) { GETC.clear();
     const r = await fetch(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) });
     const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j;
   },
 };
+/* Cards likely to be opened next, asked for ahead when the browser is idle. The server only hands
+   over what it has ready (and prepares the rest in the background), so asking ahead never makes the
+   card being waited for slower. A card not ready yet is asked for once more a little later. */
+function prefetch(paths, again = true) {
+  const gen = (STATUS && STATUS.results && STATUS.results.generated) || 0;
+  const run = async () => {
+    const late = [];
+    for (const p of paths) {
+      if (api.has(p)) continue;
+      try {
+        const r = await fetch(p + (p.includes("?") ? "&" : "?") + "pre=1");
+        if (r.status === 200) { const j = await r.json(); if (!j.error) { DETC.set(p, { v: Promise.resolve(j), gen, t: Date.now() }); if (DETC.size > 48) DETC.delete(DETC.keys().next().value); } }
+        else if (r.status === 204) late.push(p);
+      } catch (e) { /* fetched when it is opened */ }
+    }
+    if (late.length && again) setTimeout(() => prefetch(late, false), 1500);
+  };
+  if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 800 }); else setTimeout(run, 120);
+}
 const TITLES = { overview: "요약", run: "실행", signals: "신호 탐색", gradecard: "등급 카드", monitor: "모니터링 정의", decided: "확정 목록", evidence: "근거 패키지", storage: "저장소", config: "설정" };
 /* screens that were merged into the signal explorer: old links keep working */
 const MOVED = { proposals: () => "#monitor", sweetspot: () => "#monitor", ranking: () => "#signals", grade: (p) => "#signals/grade" + (p ? "/" + encodeURIComponent(p) : ""), firstfail: (p) => "#signals/fail" + (p ? "/" + encodeURIComponent(p) : ""),
