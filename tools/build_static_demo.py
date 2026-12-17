@@ -71,6 +71,14 @@ def collect(profile: str) -> dict:
         for r in monitor.get("rows", []):
             if r.get("capture") is not None:
                 mon_details[f"{r['group_grade']}|{r['check_code']}"] = app.monitor_detail(r["group_grade"], r["check_code"])
+        ladders = {}                      # items that are a candidate for several grades
+        by_check: dict = {}
+        for r in monitor.get("rows", []):
+            if r.get("capture") is not None and r.get("type") != "mix":
+                by_check.setdefault(r["check_code"], []).append(r)
+        for c, rs in by_check.items():
+            if len(rs) > 1:
+                ladders[c] = app.item_ladder(c, rs[0]["side"], [r["group_grade"] for r in rs])
         status = app.status()
         status["worker_alive"] = True   # demo: frozen "running" snapshot (controls answer with the demo notice)
         status["status"].update(_demo_workers(time.time()))  # illustrative live-pool snapshot (demo only)
@@ -78,7 +86,7 @@ def collect(profile: str) -> dict:
         storage["disk_free"] = 200e9
         config = {"path": "sample/sample.yaml (demo)", "text": CONFIG, "form": app.config_form()}
         return {"status": status, "storage": storage, "config": config, "overview": app.overview(), "criteria": app.criteria_status(),
-                "tables": tables, "details": details, "evidence_keys": ek, "signals": app.signals(), "monitor": monitor, "monitor_details": mon_details,
+                "tables": tables, "details": details, "evidence_keys": ek, "signals": app.signals(), "monitor": monitor, "monitor_details": mon_details, "ladders": ladders,
                 "grade_space": json.loads((app.job.out_dir / "results" / "grade_space.json").read_text()),
                 "grade_info": {g: app.grade_info(g) for g in sorted({r["group_grade"] for r in monitor.get("rows", [])})},
                 "evidence_bundle_b64": base64.b64encode(app.evidence_bundle()).decode()}

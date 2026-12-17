@@ -672,6 +672,23 @@ class App:
         return {"available": True, "rows": df_records(df), "decisions": self.decisions(), "info": info,
                 "trays": len(man.get("units", [])), "burden_target": float(self._mon_cfg()["burden_target"])}
 
+    def item_ladder(self, check: str, side: str, grades: list[str]) -> dict:
+        from ..methods.replay import ReplayCache
+        from ..pipeline.monitor import Sample, ladder
+        from ..pipeline.replay import replay_dir
+
+        man_p = replay_dir(self.job) / "_manifest.json"
+        if not man_p.exists():
+            raise ValueError("표본 캐시가 없습니다. 실행(또는 다시 집계)을 먼저 하세요")
+        sig = (read_json(man_p, {}).get("signature"), man_p.stat().st_mtime)
+        with self.mon_lock:
+            if getattr(self, "_mon_sig", None) != sig:
+                self._mon = Sample(self.job, ReplayCache(replay_dir(self.job)))
+                self._mon_sig = sig
+            if check not in set(self._mon.rc.manifest.get("columns") or []):
+                raise ValueError("이 항목의 원본 값이 표본 캐시에 없습니다")
+            return ladder(self._mon, check, side if side in ("upper", "lower") else "upper", [g for g in grades if g][:12])
+
     def grade_info(self, grade: str) -> dict:
         from ..pipeline.gradeinfo import grade_info
 
@@ -819,6 +836,8 @@ def make_handler(app: App):
                     return self._json(app.evidence_items([k for k in q.get("keys", "").split(",") if k], q.get("cached") == "1"))
                 if u.path == "/api/monitor":
                     return self._json(app.monitor())
+                if u.path == "/api/item_ladder":
+                    return self._json(app.item_ladder(q["check"], q.get("side", "upper"), q.get("grades", "").split(",")))
                 if u.path == "/api/grade_info":
                     return self._json(app.grade_info(q["grade"]))
                 if u.path == "/api/grade_space":

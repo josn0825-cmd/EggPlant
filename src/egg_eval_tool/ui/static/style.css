@@ -905,3 +905,16 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .mtt .mtn { overflow-wrap: anywhere; min-width: 0; font-size: 16px; } .mtt { min-width: 0; }
 .psum { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr; gap: 10px; align-items: center; border: 1.5px solid var(--ink); border-radius: 8px; padding: 8px 12px; margin-top: 10px; }
 .psum small { display: block; font-size: 11px; color: var(--ink-3); } .psum span { display: inline-flex; align-items: center; gap: 8px; } .psum b.big { font-size: 17px; font-weight: 500; }
+
+/* ---- definition panel on the right, signal search, decided list by item ---- */
+.defdrawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(780px, 94vw); background: var(--panel); border-left: 1px solid var(--line-2); box-shadow: -12px 0 32px rgba(51, 48, 46, .16); z-index: 60; overflow-y: auto; }
+.ddbar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 14px; }
+.defdrawer .mdet { padding: 14px 18px 26px; }
+.sigsearch { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; } .sigsearch .mgq { max-width: 460px; height: 34px; } .sigsearch small { font-size: 12px; color: var(--ink-3); }
+.snm b { overflow-wrap: anywhere; } .snm mark, .dih mark { background: #ffe08a; color: inherit; padding: 0; border-radius: 2px; } .scb { font: 500 12px var(--mono); } .scb b { font-weight: 700; }
+.dhead .dnm { font-family: var(--mono); overflow-wrap: anywhere; } .dopen { cursor: pointer; overflow-wrap: anywhere; }
+.ditem { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; } .dih { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; }
+.dih b { font-size: 13.5px; overflow-wrap: anywhere; } .dih small { font-size: 11.5px; color: var(--ink-3); overflow-wrap: anywhere; } .dih .gn { font-size: 12px; }
+.dlad2 { background: var(--panel-3); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; } .dladt { border-collapse: collapse; margin-top: 8px; font-size: 12px; }
+.dladt th { text-align: left; font-weight: 600; padding: 2px 14px 2px 0; white-space: nowrap; } .dladt thead th { text-align: center; padding: 2px 10px; } .dladt th small { display: block; font-weight: 500; font-size: 11px; color: var(--ink-3); }
+.dladt td { text-align: center; vertical-align: bottom; height: 54px; padding: 0 10px; min-width: 92px; } .dladt td i { display: block; width: 46px; margin: 0 auto; border-radius: 2px 2px 0 0; } .dladt td em { font: 500 11px var(--mono); font-style: normal; } .dladt td.na { color: var(--ink-3); }
