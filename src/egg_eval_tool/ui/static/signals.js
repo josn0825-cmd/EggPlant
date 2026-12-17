@@ -244,6 +244,7 @@ function verdictOf(grade, m, ctype, gate, cont) {
   const pts = [];
   if (grid) pts.push(["ok", `그리드 신호: ${esc(grade)} 원소 자신은 차이가 없고 같은 그리드의 정상 원소에서 보임 · tray ${fmt(m.grid_trays, 0)}개 중 ${fmt((m.grid_sign || 0) * 100, 0)}%가 같은 방향`]);
   else if (m.grid_score > 0) pts.push(["ok", "같은 그리드의 정상 원소도 같은 쪽으로 쏠림"]);
+  if (grid && !(m.n_total > 0)) pts.push(["na", `${esc(grade)} 원소는 이 항목에서 측정되지 않음 · 아래 분포에는 정상 원소만 나옵니다`]);
   if (m.pi_stability != null && !grid) pts.push([m.pi_stability >= 0.7 ? "ok" : "warn", `기간 블록의 ${fmt(m.pi_stability * 100, 0)}%에서 같은 방향`]);
   if (cont.none) pts.push(["na", "맵 통계 없음"]);
   else if (!cont.bad) pts.push(["ok", cont.pos === "region" ? "맵에서 한 영역으로 모임 (영역형)" : "위치는 무작위, 값은 분포와 이어짐 (산발형)"]);
@@ -363,4 +364,5 @@ async function viewOverview() {
   $$("[data-k]", root).forEach((el) => el.onclick = (e) => { e.preventDefault(); const r = t._by.get(el.dataset.k); if (r) openDetail(r.group_grade, r.check_code); });
   $$(".find .spk", root).forEach((el) => { const w = Math.max(160, Math.floor(el.parentElement.clientWidth)); el.dataset.w = w; el.style.height = "78px"; });
   sparkWant(picks.map((r) => r.key));
+  overviewMon(rows);
 }
