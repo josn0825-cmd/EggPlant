@@ -817,14 +817,14 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 @media (max-width: 1100px) { .mon { grid-template-columns: 1fr; } }
 .mlist { padding: 14px 12px; position: sticky; top: 70px; max-height: calc(100dvh - 90px); overflow-y: auto; }
 .mlh { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--ink-3); padding: 0 8px 6px; }
-.mlh b.w { color: var(--lo-ink); } .mlh b.o { color: var(--hi-ink); }
+.mlh b.w { color: var(--lo-ink); } .mlh b.o { color: #a8947f; } .mlh > span:first-child { font-weight: 700; color: var(--ink); font-size: 13px; }
 .mgrp h4 { margin: 12px 8px 4px; font-size: 13px; } .mgrp h4 small, .mbox h4 small { font-weight: 500; font-size: 11.5px; color: var(--ink-3); margin-left: 8px; }
 .mnone { font-size: 12px; color: var(--ink-3); padding: 2px 8px 6px; }
 .mrow { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 10px; align-items: center; text-align: left; border: 0; border-left: 3px solid transparent; background: none; padding: 8px 8px 8px 7px; border-radius: 4px; cursor: pointer; border-bottom: 1px solid var(--line); }
 .mrow:hover { background: var(--hover); } .mrow.on { background: var(--hi-bg); border-left-color: var(--hi); } .mrow.off { opacity: .6; }
 .mn b { font-size: 13.5px; } .mn small { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 1px; }
-.mshrs { display: grid; gap: 4px; } .mshr { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 6px; }
-.mshr i { height: 7px; border-radius: 2px; min-width: 2px; } .mshr i.w { background: var(--lo); } .mshr i.o { background: var(--hi); }
+.mshrs { display: grid; gap: 4px; } .mshr { display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 6px; }
+.mshr i { height: 7px; border-radius: 4px; min-width: 2px; } .mshr i.w { background: var(--lo); } .mshr i.o { background: #c9b8a8; }
 .mshr em { font: 500 11.5px var(--mono); font-style: normal; color: var(--ink-2); text-align: right; }
 .mrn { font-size: 11.5px; color: var(--ink-3); } .mcap { font-size: 12px; color: var(--ink-2); text-align: right; } .mcap b { font: 600 14px var(--mono); color: var(--ink); }
 .mst { display: inline-block; margin-left: 6px; padding: 0 7px; height: 18px; line-height: 18px; border-radius: 9px; font-size: 10.5px; font-weight: 700; vertical-align: 1px; }
@@ -836,7 +836,8 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .tag.side { background: var(--s4-bg); color: var(--s4-ink); } .mact { display: flex; gap: 6px; }
 .mmemo { width: 100%; margin: 10px 0 2px; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: 12.5px; }
 /* the detail column is one of three, so the chart always gets the full card width; the egg map sits above it */
-.mtwo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; } .mtwo .mmap { max-width: 300px; }
+.mdet { container-type: inline-size; } .mtwo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; } .mtwo .mmap { max-width: 300px; }
+@container (min-width: 860px) { .mtwo:not(.one) { grid-template-columns: minmax(0, 1fr) 300px; align-items: start; } }
 .mbox { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-top: 12px; } .mtwo .mbox { margin-top: 0; }
 .mbox h4 { margin: 0 0 8px; font-size: 13.5px; }
 .mmap { display: block; width: 100%; margin: 0 auto; } .mmap .s { fill: #cfe6e3; } .mmap .m { fill: #e8962e; } .mmap .g { fill: var(--lo); } .mmap .b { fill: #7a6a5e; } .mmap .x { fill: none; stroke: var(--ink-3); stroke-width: .6; } .mmap .n { fill: var(--panel-3); opacity: .55; }
@@ -989,3 +990,12 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .moth { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 2px; } .moth > small { font-size: 11.5px; color: var(--ink-2); margin-right: 2px; }
 .mog { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line-2); border-radius: 14px; padding: 2px 9px; font-size: 12px; cursor: pointer; background: var(--panel); }
 .mog:hover { border-color: var(--ink-3); } .mog i { font-style: normal; font-size: 10px; color: var(--hi-ink); } .mog.opp { opacity: .6; border-style: dashed; } .mog.opp i { color: var(--lo-ink); } .mog em { font-style: normal; color: var(--ink-2); font-size: 11.5px; } .mog .mst { margin: 0; }
+
+/* ---- monitoring sheet: work order (look, set the line, decide) ---- */
+.mprog { flex: 1 1 100%; height: 6px; border-radius: 3px; background: var(--panel-2); display: flex; overflow: hidden; } .mprog i { display: block; height: 100%; } .mprog i.ok { background: var(--hi); } .mprog i.ca { background: #e8c58a; }
+.mgpn { margin-left: auto; color: var(--hi-ink); font-size: 12px; } .mgatebox { position: relative; } .mgmore { position: absolute; right: 12px; top: 9px; font-size: 11.5px; cursor: pointer; }
+.mdbar { position: sticky; bottom: 10px; z-index: 3; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 16px; padding: 9px 12px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 6px 18px rgba(60,35,10,.16); }
+.mdbar > b { font-size: 13px; } .mdbar .mmemo { flex: 1 1 180px; width: auto; margin: 0; } .mdbar .mnext { cursor: pointer; font-size: 12.5px; white-space: nowrap; }
+.mdet > .mctl:first-of-type { margin-top: 14px; } .mlist .mreuse { max-height: none; overflow: visible; padding: 0 2px; } .mlist .mreuse h4 { margin: 14px 6px 4px; font-size: 13px; }
+.mlist .mreuse .mnone { padding: 0 6px; }
+.mctl label small { font-weight: 400; color: var(--ink-3); font-size: 11.5px; }
