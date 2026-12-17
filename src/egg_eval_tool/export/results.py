@@ -99,7 +99,8 @@ class ResultSource:
         a = load_unit_tables(self.store, ids, "unit_assoc",
                              filters=[("check_code", "==", check), ("group_grade", "==", grade)])
         units = {u["unit_id"]: u.get("unit_time") for u in (self.store.read_global("s0_resolved", {}) or {}).get("units", [])}
-        a = a.assign(unit_time=a["tray_id"].map(units))
-        a = a.sort_values("unit_time")
-        return [{"label": f"{r.tray_id} · {r.unit_time}", "effect": float(r.effect_size), "se": float(r.se),
-                 "n": int(r.n)} for r in a.itertuples()]
+        if not len(a):
+            return []
+        from .evidence_cache import weekly_effect
+        wk = weekly_effect(a.assign(key=f"{grade}|{check}"), units).sort_values("week")
+        return [{"label": r.week, "effect": float(r.effect), "se": float(r.se), "n": int(r.n)} for r in wk.itertuples()]
