@@ -26,6 +26,7 @@ import pandas as pd
 from ..config import Job
 from ..methods.replay import ReplayCache, _safe
 from ..state.store import FileStateStore, atomic_write_json, read_json, safe_replace
+from .gradeinfo import build as build_background, name_likeness
 
 S7 = "S7_monitor"
 TYPES = {"case3": "new", "case1": "tighten", "case2": "other"}
@@ -34,8 +35,10 @@ COLS = ["group_grade", "check_code", "type", "side", "limit", "sigma", "line_k",
         "cut_off", "score", "position", "note", "parts",
         # the same definition counted on the egg's worst grid, and how the marginal elements follow the grids
         "unit", "g_line_k", "g_alert", "g_capture", "g_burden", "g_val_capture", "g_val_burden",
-        "grid_type", "fold_lift", "stack_lift", "align_ratio", "mate_with", "mate_expected", "via"]
-TEXT_COLS = ("group_grade", "check_code", "type", "side", "with_rule", "position", "note", "parts", "unit", "grid_type", "via")
+        "grid_type", "fold_lift", "stack_lift", "align_ratio", "mate_with", "mate_expected", "via",
+        # the grade's own gate item this candidate's name is most alike, and how alike (share of common '_' tokens)
+        "similar_to", "similar", "theta"]
+TEXT_COLS = ("group_grade", "check_code", "type", "side", "with_rule", "position", "note", "parts", "unit", "grid_type", "via", "similar_to")
 MIX_MAX, MIX_GAIN = 3, 0.03          # parts in a mixed index; capture a further part has to add
 
 
@@ -220,7 +223,7 @@ def choose(sh: dict, w: np.ndarray, use: np.ndarray, P: dict) -> tuple[float, fl
 def define(sm: Sample, grade: str, check: str, theta: float) -> dict:
     """One candidate's default definition and its figures (NaN where the sample is too thin)."""
     row = {c: np.nan for c in COLS}
-    row.update(group_grade=grade, check_code=check, side="", with_rule="", note="", parts="", unit="", grid_type="", via="")
+    row.update(group_grade=grade, check_code=check, side="", with_rule="", note="", parts="", unit="", grid_type="", via="", similar_to="")
     sl = sm.side(check, theta)
     sd = sm.sd(check)
     if sl is None or sd is None:
@@ -338,7 +341,7 @@ def mix(sm: Sample, grade: str, rows: list[dict]) -> dict | None:
     cap, bur, lift = rates(x, w, use, alert)
     vcap, vbur, _ = rates(x, w, use & sm.egg_val, alert)
     row.update(group_grade=grade, check_code=" + ".join(p["check"] for p in parts), type="mix", side="", with_rule=rule,
-               note="", position="", unit="", grid_type="", via="", alert=alert, eggs=int(use.sum()), eggs_with=int((use & w).sum()),
+               note="", position="", unit="", grid_type="", via="", similar_to="", alert=alert, eggs=int(use.sum()), eggs_with=int((use & w).sum()),
                share_with=float(x[use & w].mean()), share_without=float(x[use & ~w].mean()), capture=cap, burden=bur,
                lift=lift, val_capture=vcap, val_burden=vbur, score=max(r["score"] for r in rows),
                parts=json.dumps([{k: p[k] for k in ("check", "type", "weight", "line_k", "side", "center", "scale")}
@@ -358,6 +361,10 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
         build_replay(job, out_dir, log=log)
     rows = []
     sm = None
+    gates: dict[str, list[str]] = {}
+    for c in job.checks():
+        if getattr(c, "grade_code", None):
+            gates.setdefault(str(c.grade_code), []).append(c.check_code)
     if len(pairs) and man_p.exists():
         sm = Sample(job, ReplayCache(replay_dir(job)))
         have = set(sm.rc.manifest.get("columns") or [])
@@ -365,10 +372,17 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
             if r.check_code not in have:
                 continue
             d = define(sm, r.group_grade, r.check_code, float(r.theta))
-            d.update(type=r.type, score=float(r.score), position=r.position or "", via=r.via or "")
+            d.update(type=r.type, score=float(r.score), position=r.position or "", via=r.via or "", similar_to="",
+                     theta=float(r.theta))
+            if r.type in ("new", "other"):      # alike a gate item of this grade by name: an expected candidate
+                best = max(((name_likeness(r.check_code, g), g) for g in gates.get(r.group_grade, []) if g != r.check_code),
+                           default=(0.0, ""))
+                d["similar"] = best[0]
+                if best[0] >= float(sm.P.get("similar_min", 0.6)):
+                    d["similar_to"] = best[1]
             rows.append(d)
         for g in dict.fromkeys(r["group_grade"] for r in rows):
-            m = mix(sm, g, [r for r in rows if r["group_grade"] == g])
+            m = mix(sm, g, [r for r in rows if r["group_grade"] == g and not r.get("similar_to")])
             if m:
                 rows.append(m)
     df = pd.DataFrame(rows, columns=COLS) if rows else pd.DataFrame(columns=COLS)
@@ -382,6 +396,7 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
     info = read_json(info_p, {}) or {}
     s = {"seconds": round(time.time() - t0, 2), "pairs": int(len(df)), "defined": int(df["capture"].notna().sum()) if len(df) else 0,
          "grades": int(df["group_grade"].nunique()) if len(df) else 0}
+    s["background"] = build_background(job, out_dir, sm)
     s.update(replay_trays=len(sm.rc.units) if sm else 0, replay_elements=int(sm.rc.n) if sm else 0,
              replay_checks=len(sm.rc.manifest.get("columns") or []) if sm else 0, cache=bool(sm))
     info["monitor"] = info["s7"] = s

@@ -45,7 +45,9 @@ DEFAULTS: dict[str, Any] = {
                     "burden_target": 0.05, "min_eggs": 5, "discovery_share": 0.7, "body_sigma": 4.0,
                     "extreme_sigma": 6.0, "valley_min": 0.2,
                     # grids: how much the marginal elements must pile up (lift) or agree inside a grid (align)
-                    "grid_lift_min": 3.0, "grid_align_min": 2.0},
+                    "grid_lift_min": 3.0, "grid_align_min": 2.0,
+                    # a new item whose name shares this share of '_' tokens with a gate item of the grade is "alike"
+                    "similar_min": 0.6},
         # grid-mates (methods.gridmates): good elements of grids in which a grade occurs against the same places
         # without it. A pair counts when enough trays agree; backfill processes earlier trays again
         "grid": {"enabled": True, "min_trays": 5, "z_min": 4.0, "min_effect": 0.1, "sign_min": 0.7, "core_min": 0.5,

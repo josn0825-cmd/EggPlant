@@ -51,6 +51,7 @@ const monBest = (rows) => rows.filter((r) => r.capture != null).sort((a, b) => m
 
 async function viewMonitor(param) {
   const d = await loadMonitor();
+  try { await loadGradeSpace(); } catch (e) { /* the background is optional */ }
   if (!d.available || !(d.rows || []).length) {
     view(`<div class="card"><div class="empty"><b>모니터링 정의는 표본 tray의 원본 값으로 계산합니다</b><br>
       실행을 마치거나 <a class="lnk" href="#run">실행</a>에서 '다시 집계'를 누르면 등급별 후보가 여기에 나옵니다</div></div>`);
@@ -61,49 +62,135 @@ async function viewMonitor(param) {
   const [g, c] = (param || "").split("|");
   MON.grade = grades.includes(g) ? g : (grades.includes(MON.grade) ? MON.grade : grades[0]);
   const mine = d.rows.filter((r) => r.group_grade === MON.grade);
-  const first = monBest(mine) || mine[0];
+  const first = monPick(mine) || mine[0];
   const prev = MON.key;
   MON.key = c && mine.some((r) => r.check_code === c) ? MON.grade + "|" + c : (mine.some((r) => mkey(r) === MON.key) ? MON.key : mkey(first));
   if (MON.key !== prev) MON.k = MON.alert = null;      // another item: start from its own line and level
   drawMonitor();
 }
 
+/* long item names: break after '_' so a 50-character name wraps cleanly */
+const wrapName = (n) => esc(n).replace(/_/g, "_<wbr>");
+const monDots = (r) => (r.theta != null && isFinite(r.theta) ? seg5(strengthOf(r.theta)) : "");
+const monStatusOf = (g) => {
+  const dec = (MON.data.decisions || {}), ks = Object.keys(dec).filter((k) => k.startsWith(g + "|"));
+  const ok = ks.filter((k) => dec[k].status === "confirmed").length, ca = ks.filter((k) => dec[k].status === "candidate").length;
+  return { ok, ca, cls: ok ? "st-ok" : ca ? "st-c" : "st-h", text: ok ? `확정 ${ok}` : ca ? `후보 ${ca}` : "정의 없음" };
+};
+/* the candidate to start from: the best one that is not merely alike an existing gate item */
+const monPick = (rows) => monBest(rows.filter((r) => !r.similar_to)) || monBest(rows);
+
+function monGradeList() {
+  const d = MON.data, sp = GS.data || {}, q = (MON.gq || "").trim().toLowerCase();
+  let gs = [...new Set(d.rows.map((r) => r.group_grade))].map((g) => {
+    const rows = d.rows.filter((r) => r.group_grade === g), best = monPick(rows);
+    return { g, st: monStatusOf(g), gain: best ? monGain(best) : -1, rank: (sp.rank || {})[g] || 9999, rate: (sp.egg_rate || {})[g] };
+  });
+  if (q) gs = gs.filter((x) => x.g.toLowerCase().includes(q));
+  if (MON.gfilter === "open") gs = gs.filter((x) => !x.st.ok);
+  if (MON.gfilter === "done") gs = gs.filter((x) => x.st.ok);
+  gs.sort(MON.gsort === "rank" ? (a, b) => a.rank - b.rank : MON.gsort === "name" ? (a, b) => a.g.localeCompare(b.g) : (a, b) => b.gain - a.gain);
+  return gs.map((x) => `<button class="mgr ${x.g === MON.grade ? "on" : ""}" data-g="${esc(x.g)}">${gdot(x.g)}<b class="mono">${esc(x.g)}</b><span class="mst ${x.st.cls}">${x.st.text}</span>
+      <small>${x.rate != null ? `egg의 ${mpc(x.rate)}에서 발생` : ""}${x.rank < 9999 ? ` · 발생 ${x.rank}위` : ""}</small></button>`).join("") || `<div class="mnone" style="padding:10px 12px">일치하는 등급 없음</div>`;
+}
+
 function drawMonitor() {
   const d = MON.data, dec = d.decisions || {};
-  const grades = [...new Set(d.rows.map((r) => r.group_grade))];
-  const cnt = (g, s) => Object.keys(dec).filter((k) => k.startsWith(g + "|") && dec[k].status === s).length;
-  const chips = grades.map((g) => {
-    const n = d.rows.filter((r) => r.group_grade === g && r.capture != null).length, ok = cnt(g, "confirmed"), ca = cnt(g, "candidate");
-    return `<button class="mgc ${g === MON.grade ? "on" : ""}" data-g="${esc(g)}">${gdot(g)}<b class="mono">${esc(g)}</b>
-      <em>항목 ${n}${ok ? ` · 확정 ${ok}` : ""}${ca ? ` · 후보 ${ca}` : ""}</em></button>`;
-  }).join("");
+  const all = [...new Set(d.rows.map((r) => r.group_grade))], nOk = all.filter((g) => monStatusOf(g).ok).length;
   const mine = d.rows.filter((r) => r.group_grade === MON.grade);
   const top = Math.max(0.0001, ...mine.filter((r) => r.type !== "mix").map((r) => Math.max(r.share_with || 0, r.share_without || 0)));
+  const rec = monPick(mine);
   const row = (r) => {
-    const k = mkey(r), off = r.capture == null, mix = r.type === "mix";
+    const k = mkey(r), off = r.capture == null, mix = r.type === "mix", ug = r.unit === "grid";
     const bars = off ? `<span class="mrn">${esc(MNOTE[r.note] || "계산할 수 없음")}</span>`
       : mix ? `<span class="mcap"><b>${mpc(r.capture)}</b> 포착 · 부담 ${mpc(r.burden)}</span>`
         : `<span class="mshr"><i class="w" style="width:${(r.share_with / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_with)}</em></span>
            <span class="mshr"><i class="o" style="width:${(r.share_without / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_without)}</em></span>`;
-    const ug = r.unit === "grid";
-    const sub = off ? "" : mix ? `항목 ${r.check_code.split(" + ").length}개의 가중 합` : `포착 ${mpc(ug ? r.g_capture : r.capture)} · 부담 ${mpc(ug ? r.g_burden : r.burden)}${ug ? " · 그리드 단위" : ""}${posName(r) ? " · " + posName(r) : ""}${r.via === "grid" ? " · 그리드 신호" : ""}`;
-    return `<button class="mrow ${k === MON.key ? "on" : ""} ${off ? "off" : ""}" data-k="${esc(k)}">
-      <span class="mn"><b class="mono">${esc(mix ? r.check_code.replace(/check_/g, "") : r.check_code)}</b>${statBadge((dec[k] || {}).status)}<small>${sub}</small></span>
+    const tags = `${rec && mkey(rec) === k && !off ? `<span class="tag trec">추천</span>` : ""}${r.similar_to ? `<span class="tag tsim"${tip(`이 등급의 기존 판정항목 <b>${esc(r.similar_to)}</b>와 이름 토큰이 ${(r.similar * 100).toFixed(0)}% 겹칩니다. 후보로 나오는 것이 당연한 항목이라 추천에서 뒤로 둡니다`)}>기존판정 유사 ${(+r.similar).toFixed(2)}</span>` : ""}${GTYPE[r.grid_type] ? `<span class="tag side">${GTYPE[r.grid_type]}</span>` : posName(r) ? `<span class="tag tpos">${posName(r)}</span>` : ""}${r.via === "grid" ? `<span class="tag side">그리드 신호</span>` : ""}${statBadge((dec[k] || {}).status)}`;
+    const sub = off ? "" : mix ? `항목 ${r.check_code.split(" + ").length}개의 가중 합` : `${monDots(r)}<span>포착 <b>${mpc(ug ? r.g_capture : r.capture)}</b> · 부담 ${mpc(ug ? r.g_burden : r.burden)}${ug ? " · 그리드 단위" : ""}</span>`;
+    return `<button class="mrow ${k === MON.key ? "on" : ""} ${off ? "off" : ""} ${r.similar_to ? "sim" : ""}" data-k="${esc(k)}">
+      <span class="mn"><b class="mono">${mix ? esc(r.check_code) : wrapName(r.check_code)}</b><span class="mtags">${tags}</span><small>${sub}</small></span>
       <span class="mbars">${bars}</span></button>`;
   };
+  const byGain = (a, b) => monGain(b) - monGain(a);
   const groups = Object.keys(MTYPE).map((t) => {
-    const rs = mine.filter((r) => r.type === t).sort((a, b) => monGain(b) - monGain(a));
+    const rs = mine.filter((r) => r.type === t && !r.similar_to).sort(byGain);
     return `<div class="mgrp"><h4>${MTYPE[t][0]}<small>${MTYPE[t][1]}</small></h4>${rs.length ? rs.map(row).join("") : `<div class="mnone">후보 없음</div>`}</div>`;
   }).join("");
-  view(`<div class="mgchips">${chips}</div>
-    <div class="mon">
-      <div class="card mlist"><div class="mlh"><span>후보 · 유형별</span><span>egg별 마지널 비율 <b class="w">등급 나온</b> / <b class="o">그 외</b></span></div>${groups}
+  const sims = mine.filter((r) => r.similar_to).sort(byGain);
+  const simBox = sims.length ? `<div class="mgrp msim"><h4>기존 판정과 유사 ${sims.length}개<small>이름이 닮아 당연한 후보 · 추천에서 뒤로</small></h4>${sims.map(row).join("")}</div>` : "";
+  const seg = (key, cur, opts) => `<span class="seg mini" data-seg="${key}">${opts.map(([v, l]) => `<button class="${cur === v ? "on" : ""}" data-v="${v}">${l}</button>`).join("")}</span>`;
+  view(`<div class="mon3">
+      <div class="card mgpanel"><div class="mgph"><b>등급 ${all.length}개</b><span>확정 ${nOk}</span>
+          <input id="mgq" class="mgq" placeholder="등급 검색" value="${esc(MON.gq || "")}">
+          ${seg("gsort", MON.gsort || "rec", [["rec", "추천순"], ["rank", "발생 많은 순"], ["name", "이름순"]])}
+          ${seg("gfilter", MON.gfilter || "all", [["all", "전체"], ["open", "미확정"], ["done", "확정"]])}</div>
+        <div class="mglist" id="mglist" tabindex="0">${monGradeList()}</div></div>
+      <div class="card mlist" id="mlist"><div id="mgates"></div>
+        <div class="mlh"><span>후보 · 유형별</span><span>egg별 마지널 비율 <b class="w">등급 나온</b> / <b class="o">그 외</b></span></div>${groups}${simBox}
         <div class="mfoot">표본 tray ${d.trays}개의 원본 값 기준 · 판정 기준은 바꾸지 않습니다</div></div>
-      <div class="card mdet" id="mdet"><div class="empty loading"><span class="spin"></span>불러오는 중…</div></div>
+      <div class="mdcol"><div class="card mginfo" id="mginfo"></div>
+        <div class="card mdet" id="mdet"><div class="empty loading"><span class="spin"></span>불러오는 중…</div></div></div>
     </div>`);
-  $$(".mgc").forEach((b) => b.onclick = () => { location.hash = "#monitor/" + encodeURIComponent(b.dataset.g); });
-  $$(".mrow").forEach((b) => b.onclick = () => { MON.key = b.dataset.k; MON.k = MON.alert = null; drawMonitor(); });
+  const gl = $("#mglist"), ml = $("#mlist");
+  gl.scrollTop = MON.gscroll || 0;                       // choosing a grade must not move the list
+  if (MON.lkeep) ml.scrollTop = MON.lscroll || 0;
+  MON.lkeep = false;
+  const pickGrade = (g) => {
+    MON.gscroll = gl.scrollTop; MON.grade = g;
+    const rows = d.rows.filter((r) => r.group_grade === g), b = monPick(rows) || rows[0];
+    MON.key = mkey(b); MON.k = MON.alert = null;
+    history.replaceState(null, "", "#monitor/" + encodeURIComponent(g));
+    drawMonitor();
+  };
+  MON.pickGrade = pickGrade;
+  const bindGrades = () => $$("#mglist .mgr").forEach((b) => b.onclick = () => pickGrade(b.dataset.g));
+  bindGrades();
+  const redoList = () => { gl.innerHTML = monGradeList(); bindGrades(); };
+  $("#mgq").oninput = (e) => { MON.gq = e.target.value; redoList(); };
+  $$("[data-seg] button").forEach((b) => b.onclick = () => { MON[b.parentElement.dataset.seg] = b.dataset.v; b.parentElement.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); redoList(); });
+  gl.onkeydown = (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const bs = $$("#mglist .mgr"), i = bs.findIndex((b) => b.dataset.g === MON.grade), n = bs[i + (e.key === "ArrowDown" ? 1 : -1)];
+    if (n) { e.preventDefault(); pickGrade(n.dataset.g); requestAnimationFrame(() => { const l = $("#mglist"); if (l) l.focus(); }); }
+  };
+  $$(".mrow").forEach((b) => b.onclick = () => { MON.lscroll = ml.scrollTop; MON.lkeep = true; MON.gscroll = gl.scrollTop; MON.key = b.dataset.k; MON.k = MON.alert = null; drawMonitor(); });
+  drawGradeInfo();
   loadMonDetail();
+}
+
+/* what is known about the grade itself: how often it occurs, its gate items, the grades alike it */
+async function drawGradeInfo() {
+  const g = MON.grade, box = $("#mginfo");
+  MON.ginfo = MON.ginfo || {};
+  let info = MON.ginfo[g];
+  if (!info) { try { info = MON.ginfo[g] = await api.get("/api/grade_info?grade=" + encodeURIComponent(g)); } catch (e) { info = { grade: g, gates: [], alike: [], rate: [] }; } }
+  if (MON.grade !== g || !box.isConnected) return;
+  const fmtLim = (x) => [x.lower != null ? `하한 ${fmt(x.lower, 3)}` : "", x.upper != null ? `상한 ${fmt(x.upper, 3)}` : ""].filter(Boolean).join(" · ");
+  const gates = info.gates || [];
+  $("#mgates").innerHTML = `<div class="mgatebox"><b>${esc(g)}의 현행 판정항목 ${gates.length}개</b><small>기준표에서 이 등급으로 판정하는 항목</small>
+    ${gates.length ? gates.map((x) => `<div><span class="mono">${wrapName(x.check)}</span><em>${fmtLim(x)}${x.share != null ? ` · 판정의 ${mpc(x.share)}` : ""}</em></div>`).join("") : `<div><em>기준표에 이 등급의 판정항목이 없습니다</em></div>`}</div>`;
+  const r = info.rate || [], mx = Math.max(1e-12, ...r), W = 260, H = 40, k = (info.recent || {}).weeks || 0;
+  const path = r.map((v, i) => `${i ? "L" : "M"}${(r.length > 1 ? i * W / (r.length - 1) : W / 2).toFixed(1)},${(H - 3 - v / mx * (H - 6)).toFixed(1)}`).join("");
+  const ch = (info.recent || {}).change;
+  box.innerHTML = `<div class="mgi">
+      <div class="mgit wide"><small>${esc(g)} 발생 추이 (주별 원소 비율)</small>${r.length > 1 ? `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;max-width:${W}px;height:${H}px">${k ? `<rect x="${((r.length - k - 0.5) * W / (r.length - 1)).toFixed(1)}" y="0" width="${W}" height="${H}" fill="var(--zone)"/>` : ""}<path d="${path}" fill="none" stroke="var(--lo)" stroke-width="1.8"/></svg>` : `<em>주별 자료 없음</em>`}
+        <span class="mgtr">${ch != null ? `최근 ${k}주 <b class="${ch > 0 ? "up" : "dn"}">${ch > 0 ? "+" : ""}${(ch * 100).toFixed(0)}%</b> (그 전 평균 대비)` : r.length ? `${r.length}주` : ""}</span></div>
+      <div class="mgit"><small>발생 순위</small><b class="big">${info.rank != null ? info.rank + "위" : "–"}</b><span>${info.grades ? `등급 ${info.grades}개 중 · 원소 수 기준` : ""}</span></div>
+      <div class="mgit"><small>egg 발생률</small><b class="big">${info.egg_rate != null ? mpc(info.egg_rate) : "–"}</b><span>${info.eggs ? `표본 egg ${info.eggs.toLocaleString()}개 기준` : ""}</span></div>
+      <div class="mgit wide"><small class="term"${tip("등급마다 전 항목에 대한 효과를 벡터로 놓고, 두 벡터의 방향이 닮은 정도(코사인)를 잰 값입니다. 1에 가까울수록 같은 항목들에서 같은 쪽으로 반응합니다")}>항목 연관이 닮은 등급</small>
+        <div class="mgal">${(info.alike || []).slice(0, 6).map(([o, s]) => `<a data-g="${esc(o)}">${gdot(o)}<span class="mono">${esc(o)}</span><em>${(+s).toFixed(2)}</em></a>`).join("") || `<em>없음</em>`}</div></div>
+    </div><div class="mgs3" id="mgs3"></div>`;
+  $$("#mginfo [data-g]").forEach((a) => a.onclick = () => { if (MON.data.rows.some((x) => x.group_grade === a.dataset.g)) MON.pickGrade(a.dataset.g); else notify(`${a.dataset.g}에는 모니터링 후보가 없습니다`, false); });
+  mountGradeSpace($("#mgs3"), g, (o) => { if (MON.data.rows.some((x) => x.group_grade === o)) MON.pickGrade(o); else notify(`${o}에는 모니터링 후보가 없습니다`, false); });
+}
+
+/* the same line on every screen: element-level strength first, then the egg-level figures, then the decision */
+function pairSummary(theta, cap, bur, status, extra) {
+  const st = theta != null && isFinite(theta) ? strengthOf(theta) : 0;
+  return `<div class="psum"><div><small>신호 세기 (원소 단위)</small><span>${st ? seg5(st) : ""}<b>${st ? `${STRENGTH[st]} · ${theta >= 0 ? "높음" : "낮음"}` : "–"}</b></span></div>
+    <div><small>포착 (egg 단위)</small><b class="mono big">${mpc(cap)}</b></div><div><small>부담</small><b class="mono big">${mpc(bur)}</b></div>
+    <div><small>정의 상태</small>${status && MSTAT[status] ? `<span class="mst ${MSTAT[status][1]}" style="margin:0">${MSTAT[status][0]}</span>` : `<span class="mst st-h" style="margin:0">없음</span>`}</div>${extra || ""}</div>`;
 }
 
 async function loadMonDetail() {
@@ -130,10 +217,10 @@ function monHead(r) {
   const dec = (MON.data.decisions || {})[MON.key] || {}, t = MTYPE[r.type] || ["", "", ""];
   const side = r.side === "upper" ? "판정 상한 쪽" : r.side === "lower" ? "판정 하한 쪽" : "";
   const btn = (s) => `<button class="btn sm ${dec.status === s ? "pri" : ""}" data-st="${s}">${MSTAT[s][0]}</button>`;
-  return `<div class="mhd"><div class="mtt">${gdot(r.group_grade)}<b class="mono">${esc(r.group_grade)}</b><i>×</i><b class="mono">${esc(r.check_code)}</b>
+  return `<div class="mhd"><div class="mtt">${gdot(r.group_grade)}<b class="mono">${esc(r.group_grade)}</b><i>×</i><b class="mono mtn">${r.type === "mix" ? esc(r.check_code) : wrapName(r.check_code)}</b>
       <span class="tag ${t[2]}">${t[0]}</span>${side ? `<span class="tag side">${side}</span>` : ""}</div>
     <div class="mact">${["candidate", "confirmed", "hold", "excluded"].map(btn).join("")}${dec.status ? `<button class="btn sm ghost" data-st="">지우기</button>` : ""}</div></div>
-    <input class="mmemo" id="mmemo" maxlength="300" placeholder="메모 (판단과 함께 저장됩니다)" value="${esc(dec.memo || "")}">`;
+    <input class="mmemo" id="mmemo" maxlength="300" placeholder="메모 (판단과 함께 저장됩니다)" value="${esc(dec.memo || "")}"><div id="mpsum"></div>`;
 }
 function bindMonHead(r, cur) {
   $$("#mdet [data-st]").forEach((b) => b.onclick = async () => {
@@ -184,6 +271,7 @@ function paintMon() {
     <div class="mtiles">${tiles}</div>
     <div class="mfoot">${hasVal ? "선과 주의 기준의 기본값은 앞 기간 egg로 정했고, '뒤 기간' 값은 나머지 egg에서 다시 잰 것입니다 · " : ""}egg ${x.length.toLocaleString()}개</div>`;
   bindMonHead(r, cur);
+  $("#mpsum").innerHTML = pairSummary(r.theta, all.cap, all.bur, ((MON.data.decisions || {})[MON.key] || {}).status);
   if (!det.mix) { if (det.map) drawMonMap(det, line); drawMonHist(det, line); if (det.grid) drawMonGrid(det); }
   $$("#munit button").forEach((b) => b.onclick = () => {
     if (b.dataset.u === MON.unit) return;
