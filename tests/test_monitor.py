@@ -124,3 +124,31 @@ def test_ladder_shows_where_a_grade_sets_in(mon_job):
     assert L["grades"]["no_such_grade"] == [0.0, 0.0, 0.0, 0.0] and sum(L["dist"]["all"]) > 0
     with pytest.raises(ValueError):
         app.item_ladder("not_cached_item", "upper", [mp["regional_grade"]])
+
+
+def test_candidates_without_a_definition_say_why_and_still_open(mon_job, monkeypatch):
+    from egg_eval_tool.config import load_job
+    from egg_eval_tool.methods.replay import ReplayCache
+    from egg_eval_tool.pipeline import monitor
+    from egg_eval_tool.pipeline.replay import replay_dir
+
+    d, cfg, mp = mon_job
+    job = load_job(cfg)
+    sm = monitor.Sample(job, ReplayCache(replay_dir(job)))
+    g, c = mp["regional_grade"], mp["halo"]
+    assert monitor.define(sm, g, c, 1.0)["note"] == ""
+    # lines so close to the limit that nothing lies between them and the limit
+    sm.P = {**sm.P, "lines": [1e-9]}
+    row = monitor.define(sm, g, c, 1.0)
+    assert row["note"] == "no_margin" and np.isnan(row["capture"]) and np.isfinite(row["gap_sigma"]) and row["side"] == "upper"
+    # values near the limit in every egg alike: nothing to tell the eggs apart
+    sm.P = {**sm.P, "lines": [3.0]}
+    monkeypatch.setattr(monitor.Sample, "grade_eggs", lambda self, grade: (np.zeros(self.n_eggs, int), np.arange(self.n_eggs) % 2 == 0, "present"))
+    monkeypatch.setattr(monitor.Sample, "shares", lambda self, *a: {**orig(self, *a), "shares": {3.0: np.full(self.n_eggs, 0.02)}, "gshares": {}})
+    assert monitor.define(sm, g, c, 1.0)["note"] == "no_split"
+    monkeypatch.undo()
+    det = monitor.detail(sm, g, c, 1.0)                # the card's data does not depend on a definition
+    assert det["eggs"]["shares"] and sum(det["dist"]["grade_counts"]) > 0
+
+
+orig = __import__("egg_eval_tool.pipeline.monitor", fromlist=["Sample"]).Sample.shares

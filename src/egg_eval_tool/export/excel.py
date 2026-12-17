@@ -52,7 +52,7 @@ def monitor_sheets(job: Job) -> dict[str, pd.DataFrame]:
                      grid_type=m["grid_type"].map({"fixed": "고정 그리드형", "inner": "그리드 내 위치형", "whole": "그리드형"}).fillna("") if "grid_type" in m.columns else "",
                      unit=m["unit"].map({"egg": "egg 전체", "grid": "가장 나쁜 그리드"}).fillna("") if "unit" in m.columns else "",
                      note=m["note"].map({"no_limit": "그 방향의 판정 기준 없음", "no_sigma": "산포를 알 수 없음",
-                                         "few_eggs": "egg 수 부족", "no_margin": "기준 근처 값이 없음"}).fillna(""))
+                                         "few_eggs": "egg 수 부족", "no_margin": "기준 근처(안쪽 3σ)에 값이 없음", "no_split": "기준 근처 값이 등급 유무로 갈리지 않음"}).fillna(""))
         out["모니터링 정의"] = d[[k for k in MON_COLS if k in d.columns]].rename(columns=MON_COLS)
     dec = read_json(job.out_dir / "decisions.json", {}) or {}
     if dec:
