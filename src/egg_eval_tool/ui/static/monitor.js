@@ -174,7 +174,7 @@ async function drawGradeInfo() {
   const path = r.map((v, i) => `${i ? "L" : "M"}${(r.length > 1 ? i * W / (r.length - 1) : W / 2).toFixed(1)},${(H - 3 - v / mx * (H - 6)).toFixed(1)}`).join("");
   const ch = (info.recent || {}).change;
   box.innerHTML = `<div class="mgi">
-      <div class="mgit wide"><small>${esc(g)} 발생 추이 (주별 원소 비율)</small>${r.length > 1 ? `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;max-width:${W}px;height:${H}px">${k ? `<rect x="${((r.length - k - 0.5) * W / (r.length - 1)).toFixed(1)}" y="0" width="${W}" height="${H}" fill="var(--zone)"/>` : ""}<path d="${path}" fill="none" stroke="var(--lo)" stroke-width="1.8"/></svg>` : `<em>주별 자료 없음</em>`}
+      <div class="mgit wide"><small>${esc(g)} 발생 추이 (주별 원소 비율)</small>${r.length > 1 ? `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;max-width:${W}px;height:${H}px">${k ? `<rect x="${((r.length - k - 0.5) * W / (r.length - 1)).toFixed(1)}" y="0" width="${(W - (r.length - k - 0.5) * W / (r.length - 1)).toFixed(1)}" height="${H}" fill="var(--zone)"/>` : ""}<path d="${path}" fill="none" stroke="var(--lo)" stroke-width="1.8"/></svg>` : `<em>주별 자료 없음</em>`}
         <span class="mgtr">${ch != null ? `최근 ${k}주 <b class="${ch > 0 ? "up" : "dn"}">${ch > 0 ? "+" : ""}${(ch * 100).toFixed(0)}%</b> (그 전 평균 대비)` : r.length ? `${r.length}주` : ""}</span></div>
       <div class="mgit"><small>발생 순위</small><b class="big">${info.rank != null ? info.rank + "위" : "–"}</b><span>${info.grades ? `등급 ${info.grades}개 중 · 원소 수 기준` : ""}</span></div>
       <div class="mgit"><small>egg 발생률</small><b class="big">${info.egg_rate != null ? mpc(info.egg_rate) : "–"}</b><span>${info.eggs ? `표본 egg ${info.eggs.toLocaleString()}개 기준` : ""}</span></div>
