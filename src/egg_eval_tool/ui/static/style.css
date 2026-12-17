@@ -551,7 +551,7 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2);
   color: var(--hi-ink); background: var(--hi-bg); border: 1px solid rgba(0,145,156,.35); vertical-align: 1px; cursor: help; }
 .casef { margin-left: 10px; } .casef button b { margin-left: 6px; font: 600 11px var(--mono); color: var(--ink-3); }
 .casef button.on b { color: inherit; } .topf:empty { display: none; } .topf { margin: -4px 0 8px; } .topf .casef { margin-left: 0; }
-.histhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .histhead > :first-child { flex: 1; } .histmode button { font-size: 12px; }
+.histhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .histhead > :first-child { flex: 1 1 190px; min-width: 150px; } .d-hist svg { display: block; max-width: 100%; overflow: hidden; } .histmode button { font-size: 12px; }
 .zones { display: grid; gap: 2px; margin-top: 8px; font-size: 12px; }
 .zones > div { padding: 5px 8px; background: var(--panel-2, rgba(0,0,0,.025)); border-radius: 6px; }
 .zones .zh { color: var(--ink-2); font-weight: 600; text-align: center; } .zones .zh.out { color: #b0413e; } .zones .zh.mg { color: #9a6a12; }
@@ -919,3 +919,18 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .dladt th { text-align: left; font-weight: 600; padding: 2px 14px 2px 0; white-space: nowrap; } .dladt thead th { text-align: center; padding: 2px 10px; } .dladt th small { display: block; font-weight: 500; font-size: 11px; color: var(--ink-3); }
 .dladt td { text-align: center; vertical-align: bottom; height: 54px; padding: 0 10px; min-width: 92px; } .dladt td i { display: block; width: 46px; margin: 0 auto; border-radius: 2px 2px 0 0; } .dladt td em { font: 500 11px var(--mono); font-style: normal; } .dladt td.na { color: var(--ink-3); }
 .mwhy { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--neutral-bg); font-size: 12.5px; line-height: 1.55; color: var(--ink-2); } .mwhy b { color: var(--ink); }
+
+/* ---- long item names ---- */
+.midn { white-space: nowrap; }
+.srow.c .snm b { display: block; white-space: normal; overflow: visible; text-overflow: clip; font-size: 12px; line-height: 1.3; }
+.find .fnm { display: block; font: 650 13.5px/1.3 var(--mono); overflow-wrap: anywhere; margin: 6px 0 2px; min-height: 2.6em; }
+.ck { max-width: 240px; } .ck span { overflow: visible; }
+.gb b { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; } .gb small { white-space: normal; }
+.pa-i .nm { overflow: hidden; white-space: nowrap; } .pa-i { grid-template-columns: 52px minmax(0, 1fr) auto; }
+.mparts > div { grid-template-columns: 96px 92px minmax(60px, 1fr) 56px; } .mparts > div > b { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.dtbl td a.dopen { display: block; } .dhead h2 { min-width: 0; overflow-wrap: anywhere; } .dhead { flex-wrap: wrap; }
+.ev h3, .vcard h3 { overflow-wrap: anywhere; min-width: 0; } .lrow .nm, .nm { overflow-wrap: anywhere; }
+.mono { overflow-wrap: anywhere; }
+.srow .snmf { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font: 650 13.5px/1.3 var(--mono); min-width: 0; margin-bottom: 4px; }
+.srow .snmf > span:first-child { overflow-wrap: anywhere; min-width: 0; } .srow .snmf .tag { flex: none; }
+.srow:not(.c) > .no { grid-row: span 2; align-self: start; padding-top: 2px; } .srow:not(.c) .snm small { margin-top: 0; white-space: normal; }

@@ -234,7 +234,7 @@ const EV = (() => {
     root.innerHTML = `<div class="split">
       <div class="pa card" id="pa"><div class="pa-h"><b>근거 항목</b><span class="dim mono">${items.length}</span><span class="sp"></span><button class="btn sm" id="exp">내보내기</button></div>
         <div class="pa-g">발견</div>${items.map((it, n) => (n === firstS ? `<div class="pa-g">기준 시나리오</div>` : "") + (it.kind === "f"
-          ? `<button class="pa-i" data-i="${n}"><span class="nm">${esc(it.m.group_grade)}</span><span class="nm">${esc(it.m.check_code)}</span>${tagDir(it.m.theta_shrunk)}</button>`
+          ? `<button class="pa-i" data-i="${n}"><span class="nm">${esc(it.m.group_grade)}</span><span class="nm">${midName(it.m.check_code, 21)}</span>${tagDir(it.m.theta_shrunk)}</button>`
           : `<button class="pa-i" data-i="${n}"><span class="nm" style="grid-column:span 2">${esc(it.checks.map((c) => c.replace("check_", "")).join(" + "))}</span><span class="tag c2">◎</span></button>`)).join("")}</div>
       <div class="pb" id="pb"><div class="vin" style="height:${total + 0.45 * innerHeight}px"></div></div></div>`;
     const pa = root.querySelector("#pa"), pb = root.querySelector("#pb"), vin = pb.firstElementChild;
