@@ -672,6 +672,7 @@ const V = {
         <div class="tgth"><b>모니터링 정의</b><a class="lnk" href="#monitor">정의 보기 ›</a></div>
         <div class="fgrid">
           ${fld("analysis.monitor.per_grade", "등급별 후보 수", "number", "비우면 15", 'min="1" max="40" step="1" placeholder="15"')}
+          ${fld("analysis.monitor.family_tokens", "계열로 묶는 이름 토큰 수", "number", "이름 앞 몇 토큰이 같으면 한 계열 · 비우면 3 · 0이면 묶지 않음", 'min="0" max="12" step="1" placeholder="3"')}
           ${fld("analysis.monitor.burden_target", "부담률 목표", "number", "주의 기준의 기본값을 정하는 값 · 비우면 0.05", 'min="0.01" max="0.5" step="0.01" placeholder="0.05"')}
           ${fld("analysis.replay.sample_trays", "표본 tray 수", "number", "원본 값을 보관하는 tray · 비우면 40", 'min="4" max="400" step="1" placeholder="40"')}
         </div>
@@ -694,7 +695,7 @@ const V = {
       "work.memory_budget_gb": "메모리 한도", "work.supervisor.db_max_concurrent": "DB 동시 조회 상한",
       "analysis.screen.min_effect": "최소 효과", "analysis.screen.tail_share_max": "꼬리 기여율 상한", "analysis.screen.valley_min": "중간값 비율 하한",
       "analysis.screen.retention_min": "영역형 기준 (평활 유지율)", "analysis.screen.mode_mass_max": "한 값 쏠림 상한", "analysis.screen.backfill": "기존 tray 다시 처리", "analysis.grid.backfill": "기존 tray에 그리드 통계 채우기",
-      "analysis.monitor.per_grade": "등급별 후보 수", "analysis.monitor.burden_target": "부담률 목표", "analysis.replay.sample_trays": "표본 tray 수",
+      "analysis.monitor.per_grade": "등급별 후보 수", "analysis.monitor.family_tokens": "계열 토큰 수", "analysis.monitor.burden_target": "부담률 목표", "analysis.replay.sample_trays": "표본 tray 수",
       "source.columns.position_x": "원소 좌표 x 컬럼", "source.columns.position_y": "원소 좌표 y 컬럼", "source.columns.grid_x": "그리드 x 컬럼", "source.columns.grid_y": "그리드 y 컬럼" };
     const res = (el, r) => {
       if (!r.ok) { $(el).innerHTML = `<span class="bad-t">✕ 저장하지 않았습니다 · ${esc(r.message)}</span>`; return; }

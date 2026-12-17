@@ -37,13 +37,14 @@ criteria: {mode: "file", path: "./data/check_catalog.csv"}
 policy_params: {good_grade: "g0001", label_mode: "provided"}
 work: {max_workers: 2, memory_budget_gb: 4, state_dir: "./.state", sampling_trays: 6}
 output: {dir: "./out"}
+analysis: {monitor: {family_tokens: 2}}
 """
 
 
 def collect(profile: str) -> dict:
     work = Path(tempfile.mkdtemp(prefix="egg_demo_"))
     try:
-        generate_dataset(work / "data", replace(SynthSpec.profile(profile), map_signals=True, elements_per_egg=1200))   # planted map signals (see README); enough elements for a round egg map
+        generate_dataset(work / "data", replace(SynthSpec.profile(profile), map_signals=True, elements_per_egg=1200, siblings=3))   # planted map signals (see README); enough elements for a round egg map
         cfg = work / "sample.yaml"
         cfg.write_text(CONFIG, encoding="utf-8")
         run_job(cfg, workers=1)

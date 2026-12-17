@@ -81,7 +81,8 @@ const monStatusOf = (g) => {
   return { ok, ca, cls: ok ? "st-ok" : ca ? "st-c" : "st-h", text: ok ? `확정 ${ok}` : ca ? `후보 ${ca}` : "정의 없음" };
 };
 /* the candidate to start from: the best one that is not merely alike an existing gate item */
-const monPick = (rows) => monBest(rows.filter((r) => !r.similar_to)) || monBest(rows);
+/* rows folded under their name family's representative are not candidates of their own */
+const monPick = (rows) => { rows = rows.filter((r) => !r.family_of); return monBest(rows.filter((r) => !r.similar_to)) || monBest(rows); };
 
 function monGradeList() {
   const d = MON.data, sp = GS.data || {}, q = (MON.gq || "").trim().toLowerCase();
@@ -109,19 +110,37 @@ function drawMonitor() {
       : mix ? `<span class="mcap"><b>${mpc(r.capture)}</b> 포착 · 부담 ${mpc(r.burden)}</span>`
         : `<span class="mshr"><i class="w" style="width:${(r.share_with / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_with)}</em></span>
            <span class="mshr"><i class="o" style="width:${(r.share_without / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_without)}</em></span>`;
-    const tags = `${rec && mkey(rec) === k && !off ? `<span class="tag trec">추천</span>` : ""}${r.similar_to ? `<span class="tag tsim"${tip(`이 등급의 기존 판정항목 <b>${esc(r.similar_to)}</b>와 이름 토큰이 ${(r.similar * 100).toFixed(0)}% 겹칩니다. 후보로 나오는 것이 당연한 항목이라 추천에서 뒤로 둡니다`)}>기존판정 유사 ${(+r.similar).toFixed(2)}</span>` : ""}${GTYPE[r.grid_type] ? `<span class="tag side">${GTYPE[r.grid_type]}</span>` : posName(r) ? `<span class="tag tpos">${posName(r)}</span>` : ""}${r.via === "grid" ? `<span class="tag side">그리드 신호</span>` : ""}${statBadge((dec[k] || {}).status)}`;
+    const famTag = r.family_of ? `<span class="tag tfam"${tip(`대표 <b>${esc(r.family_of)}</b>와 같은 계열이고, 이 항목만 새로 잡는 등급 egg가 ${r.family_new != null ? mpc(r.family_new) : "확인되지 않아"}${r.family_new != null ? "뿐이라" : ""} 대표 아래로 접었습니다`)}>같은 egg</span>`
+      : r.family_new != null ? `<span class="tag tfam2"${tip(`같은 계열(<b>${esc(r.family)}</b>)이지만 대표가 못 잡는 등급 egg를 ${mpc(r.family_new)} 더 잡아 별도 후보로 둡니다`)}>같은 계열 · 다른 egg +${mpc(r.family_new)}</span>` : "";
+    const tags = `${famTag}${rec && mkey(rec) === k && !off ? `<span class="tag trec">추천</span>` : ""}${r.similar_to ? `<span class="tag tsim"${tip(`이 등급의 기존 판정항목 <b>${esc(r.similar_to)}</b>와 이름 토큰이 ${(r.similar * 100).toFixed(0)}% 겹칩니다. 후보로 나오는 것이 당연한 항목이라 추천에서 뒤로 둡니다`)}>기존판정 유사 ${(+r.similar).toFixed(2)}</span>` : ""}${GTYPE[r.grid_type] ? `<span class="tag side">${GTYPE[r.grid_type]}</span>` : posName(r) ? `<span class="tag tpos">${posName(r)}</span>` : ""}${r.via === "grid" ? `<span class="tag side">그리드 신호</span>` : ""}${statBadge((dec[k] || {}).status)}`;
     const sub = off ? "" : mix ? `항목 ${r.check_code.split(" + ").length}개의 가중 합` : `${monDots(r)}<span>포착 <b>${mpc(ug ? r.g_capture : r.capture)}</b> · 부담 ${mpc(ug ? r.g_burden : r.burden)}${ug ? " · 그리드 단위" : ""}</span>`;
-    return `<button class="mrow ${k === MON.key ? "on" : ""} ${off ? "off" : ""} ${r.similar_to ? "sim" : ""}" data-k="${esc(k)}">
+    return `<button class="mrow ${k === MON.key ? "on" : ""} ${off ? "off" : ""} ${r.similar_to ? "sim" : ""} ${r.family_of ? "fam" : ""}" data-k="${esc(k)}">
       <span class="mn"><b class="mono">${mix ? r.check_code.split(" + ").map(wrapName).join(" +<br>") : wrapName(r.check_code)}</b><span class="mtags">${tags}</span><small>${sub}</small></span>
       <span class="mbars">${bars}</span></button>`;
   };
   const byGain = (a, b) => monGain(b) - monGain(a);
+  /* a representative, then one line for the rest of its name family: folded members open in place */
+  MON.famOpen = MON.famOpen || new Set();
+  const cur = mine.find((r) => mkey(r) === MON.key);
+  if (cur && cur.family_of) MON.famOpen.add(`${cur.group_grade}|${cur.type}|${cur.family}`);
+  const rowFam = (r) => {
+    if (r.type === "mix" || !(r.family_n > 1)) return row(r);
+    const kin = mine.filter((x) => x.type === r.type && x.family === r.family);
+    const anyFold = kin.some((x) => x.family_of), mineFold = kin.some((x) => x.family_of === r.check_code);
+    if (anyFold ? !mineFold : kin.filter((x) => !x.family_of).sort(byGain)[0] !== r) return row(r);   // a split-out member
+    const fold = kin.filter((x) => x.family_of === r.check_code).sort(byGain), fk = `${r.group_grade}|${r.type}|${r.family}`;
+    const rest = Math.max(0, r.family_n - kin.length), open = MON.famOpen.has(fk);
+    if (!fold.length && !rest) return row(r);
+    return `${row(r)}<div class="mfam ${open ? "open" : ""}"><button class="mfamb" data-f="${esc(fk)}" ${fold.length ? "" : "disabled"}${tip(`이름 앞 ${(d.info || {}).family_tokens || 3}토큰(<b>${esc(r.family)}</b>)이 같은 항목입니다. 잡는 egg가 대표와 겹치는 것은 접고, 다른 egg를 잡는 것만 별도 후보로 둡니다`)}>
+        <i>${fold.length ? (open ? "▾" : "▸") : "·"}</i>같은 계열 외 <b>${fold.length + rest}</b>개${rest ? `<small>${fold.length ? `그중 ${rest}개는` : ""} 점수가 낮아 표본에 없음</small>` : ""}</button>
+      ${open ? fold.map(row).join("") : ""}</div>`;
+  };
   const groups = Object.keys(MTYPE).map((t) => {
-    const rs = mine.filter((r) => r.type === t && !r.similar_to).sort(byGain);
-    return `<div class="mgrp"><h4>${MTYPE[t][0]}<small>${MTYPE[t][1]}</small></h4>${rs.length ? rs.map(row).join("") : `<div class="mnone">후보 없음</div>`}</div>`;
+    const rs = mine.filter((r) => r.type === t && !r.similar_to && !r.family_of).sort(byGain);
+    return `<div class="mgrp"><h4>${MTYPE[t][0]}<small>${MTYPE[t][1]}</small></h4>${rs.length ? rs.map(rowFam).join("") : `<div class="mnone">후보 없음</div>`}</div>`;
   }).join("");
-  const sims = mine.filter((r) => r.similar_to).sort(byGain);
-  const simBox = sims.length ? `<div class="mgrp msim"><h4>기존 판정과 유사 ${sims.length}개<small>이름이 닮아 당연한 후보 · 추천에서 뒤로</small></h4>${sims.map(row).join("")}</div>` : "";
+  const sims = mine.filter((r) => r.similar_to && !r.family_of).sort(byGain);
+  const simBox = sims.length ? `<div class="mgrp msim"><h4>기존 판정과 유사 ${sims.length}개<small>이름이 닮아 당연한 후보 · 추천에서 뒤로</small></h4>${sims.map(rowFam).join("")}</div>` : "";
   const seg = (key, cur, opts) => `<span class="seg mini" data-seg="${key}">${opts.map(([v, l]) => `<button class="${cur === v ? "on" : ""}" data-v="${v}">${l}</button>`).join("")}</span>`;
   view(`<div class="mon3">
       <div class="card mgpanel"><div class="mgph"><b>등급 ${all.length}개</b><span>확정 ${nOk}</span>
@@ -131,7 +150,7 @@ function drawMonitor() {
         <div class="mglist" id="mglist" tabindex="0">${monGradeList()}</div></div>
       <div class="card mlist" id="mlist"><div id="mgates"></div>
         <div class="mlh"><span>후보 · 유형별</span><span>egg별 마지널 비율 <b class="w">등급 나온</b> / <b class="o">그 외</b></span></div>${groups}${simBox}
-        <div class="mfoot">표본 tray ${d.trays}개의 원본 값 기준 · 판정 기준은 바꾸지 않습니다 · 등급마다 기준을 통과한 쌍 중 종합 점수 상위 ${(d.info || {}).per_grade || 15}개까지
+        <div class="mfoot">표본 tray ${d.trays}개의 원본 값 기준 · 판정 기준은 바꾸지 않습니다 · 등급마다 기준을 통과한 쌍 중 종합 점수 상위 ${(d.info || {}).per_grade || 15}개 ${(d.info || {}).family_tokens === 0 ? "쌍" : "계열(이름 앞 " + ((d.info || {}).family_tokens || 3) + "토큰이 같은 항목은 한 계열)"}까지
           ${(d.info || {}).cut_by_budget ? `<br><b class="warn-t">항목 수 상한(${d.info.max_checks}개) 때문에 점수가 낮은 ${d.info.cut_by_budget}쌍이 빠졌습니다</b> · 설정 파일의 analysis.monitor.max_checks를 올리면 포함됩니다(표본 캐시가 그만큼 커집니다)` : ""}</div></div>
       <div class="mdcol"><div class="card mginfo" id="mginfo"></div>
         <div class="card mdet" id="mdet"><div class="empty loading"><span class="spin"></span>불러오는 중…</div></div></div>
@@ -158,6 +177,7 @@ function drawMonitor() {
     const bs = $$("#mglist .mgr"), i = bs.findIndex((b) => b.dataset.g === MON.grade), n = bs[i + (e.key === "ArrowDown" ? 1 : -1)];
     if (n) { e.preventDefault(); pickGrade(n.dataset.g); requestAnimationFrame(() => { const l = $("#mglist"); if (l) l.focus(); }); }
   };
+  $$(".mfamb").forEach((b) => b.onclick = () => { const f = b.dataset.f; MON.famOpen.has(f) ? MON.famOpen.delete(f) : MON.famOpen.add(f); MON.lscroll = ml.scrollTop; MON.lkeep = true; MON.gscroll = gl.scrollTop; drawMonitor(); });
   $$(".mrow").forEach((b) => b.onclick = () => { MON.lscroll = ml.scrollTop; MON.lkeep = true; MON.gscroll = gl.scrollTop; MON.key = b.dataset.k; MON.k = MON.alert = null; drawMonitor(); });
   drawGradeInfo();
   loadMonDetail();
