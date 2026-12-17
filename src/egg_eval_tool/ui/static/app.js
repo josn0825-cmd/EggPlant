@@ -446,7 +446,7 @@ function postLine(s, st) {
   const stale = B ? `<div class="stline">${IC_CLOCK}<b>이전 설정 결과</b> · ${esc(B.result_scope)} · tray ${B.result_units ?? "–"} 기준 · ${staleAction(B)}</div>` : "";
   return `<div class="aggline">${stale}${R ? `집계 ${when} · tray ${R.units} · 등급×항목 ${(R.pairs || 0).toLocaleString()}쌍 · 유의 ${R.scored}` : ""}
     ${s7 ? ` · <a class="lnk" href="#monitor"${tip(`표본 tray ${s7.replay_trays || 0}개 · 원소 ${(s7.replay_elements || 0).toLocaleString()}개의 원본 값으로 계산`)}>모니터링 정의 ${s7.defined || 0}건</a>` : ""}
-    ${screenLine(R)}${R && R.grid && R.grid.trays ? ` · <span class="term"${tip(`그리드 통계가 있는 tray ${R.grid.trays}개 기준<br>그리드의 정상 원소에서 유의한 쌍 ${R.grid.signals}개 · 그중 그리드로만 보이는 쌍 ${R.grid.promoted}개`)}>그리드 신호 ${R.grid.signals}쌍</span>` : ""}${R && R.excluded_failed ? ` · <span class="bad-t" style="display:inline">${eggIcon("cracked", 13)}실패 tray ${R.excluded_failed}개 제외</span>` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
+    ${screenLine(R)}${R && R.grid && R.grid.trays ? ` · <span class="term"${tip(`그리드 통계가 있는 tray ${R.grid.trays}개 기준<br>그리드의 정상 원소에서 유의한 쌍 ${R.grid.signals}개 · 그중 그리드로만 보이는 쌍 ${R.grid.promoted}개`)}>그리드 신호 ${R.grid.signals}쌍</span>` : R && R.grid ? ` · <span class="term dim"${tip("그리드 통계가 있는 tray가 없습니다<br>· 조회 결과에 그리드 컬럼이 없거나 이름이 다른 경우: 설정의 '선택 컬럼 이름'을 확인하세요<br>· 이전에 처리한 tray만 있는 경우: 설정의 '기존 tray에 그리드 통계 채우기'를 켜고 실행하세요")}>그리드 통계 없음</span>` : ""}${R && R.excluded_failed ? ` · <span class="bad-t" style="display:inline">${eggIcon("cracked", 13)}실패 tray ${R.excluded_failed}개 제외</span>` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
     ${errs.map(([k, v]) => `<div class="bad-t">${eggIcon("cracked", 14)} ${NAME[k] || k} 실패 · ${esc(v.error)}</div>`).join("")}</div>`;
 }
 
@@ -669,6 +669,18 @@ const V = {
           <label class="fld chk"><span>기존 tray에 그리드 통계 채우기<small>grid_x · grid_y가 있을 때 · 다시 조회</small></span><input data-k="analysis.grid.backfill" type="checkbox" ${f["analysis.grid.backfill"] ? "checked" : ""}></label>
         </div>
         <div class="dim note" style="margin-top:6px">판정 기준은 저장 후 ‘다시 집계’ 때 반영됩니다. ‘기존 tray 다시 처리’를 켜고 ‘재개’하면 정밀 통계가 없는 tray를 전부 다시 조회합니다. 맵 연속성 판정에는 조회 결과에 position_x · position_y 컬럼이 있어야 합니다.</div>
+        <div class="tgth"><b>모니터링 정의</b><a class="lnk" href="#monitor">정의 보기 ›</a></div>
+        <div class="fgrid">
+          ${fld("analysis.monitor.per_grade", "등급별 후보 수", "number", "비우면 6", 'min="1" max="30" step="1" placeholder="6"')}
+          ${fld("analysis.monitor.burden_target", "부담률 목표", "number", "주의 기준의 기본값을 정하는 값 · 비우면 0.05", 'min="0.01" max="0.5" step="0.01" placeholder="0.05"')}
+          ${fld("analysis.replay.sample_trays", "표본 tray 수", "number", "원본 값을 보관하는 tray · 비우면 40", 'min="4" max="400" step="1" placeholder="40"')}
+        </div>
+        <div class="tgth"><b>선택 컬럼 이름</b><span class="dim" style="font-weight:500">조회 결과의 컬럼명이 다를 때만 적습니다</span></div>
+        <div class="fgrid">
+          ${fld("source.columns.position_x", "원소 좌표 x", "text", "기본 position_x", 'placeholder="position_x"')}${fld("source.columns.position_y", "원소 좌표 y", "text", "기본 position_y", 'placeholder="position_y"')}
+          ${fld("source.columns.grid_x", "그리드 x", "text", "기본 grid_x", 'placeholder="grid_x"')}${fld("source.columns.grid_y", "그리드 y", "text", "기본 grid_y", 'placeholder="grid_y"')}
+        </div>
+        <div class="dim note" style="margin-top:6px">컬럼 이름이 맞지 않으면 오류 없이 맵 · 그리드 기능만 꺼집니다. 컬럼 이름과 표본 tray 수는 다음 실행부터, 나머지는 ‘다시 집계’ 때 반영됩니다.</div>
         <div class="bar" style="margin:16px 0 0"><button class="btn pri" id="fsave">설정 저장</button>
           <button class="btn" id="probe" title="저장된 설정으로 평가항목 목록과 해당 기간의 tray 목록을 지금 조회해 봅니다 (데이터 소스 접속)">데이터 소스 확인</button></div>
         <div id="fmsg" class="savemsg"></div>
@@ -681,7 +693,9 @@ const V = {
     const NAMES = { "data.date_from": "분석 시작일", "data.date_to": "분석 종료일", "work.max_workers": "최대 워커",
       "work.memory_budget_gb": "메모리 한도", "work.supervisor.db_max_concurrent": "DB 동시 조회 상한",
       "analysis.screen.min_effect": "최소 효과", "analysis.screen.tail_share_max": "꼬리 기여율 상한", "analysis.screen.valley_min": "중간값 비율 하한",
-      "analysis.screen.retention_min": "영역형 기준 (평활 유지율)", "analysis.screen.mode_mass_max": "한 값 쏠림 상한", "analysis.screen.backfill": "기존 tray 다시 처리", "analysis.grid.backfill": "기존 tray에 그리드 통계 채우기" };
+      "analysis.screen.retention_min": "영역형 기준 (평활 유지율)", "analysis.screen.mode_mass_max": "한 값 쏠림 상한", "analysis.screen.backfill": "기존 tray 다시 처리", "analysis.grid.backfill": "기존 tray에 그리드 통계 채우기",
+      "analysis.monitor.per_grade": "등급별 후보 수", "analysis.monitor.burden_target": "부담률 목표", "analysis.replay.sample_trays": "표본 tray 수",
+      "source.columns.position_x": "원소 좌표 x 컬럼", "source.columns.position_y": "원소 좌표 y 컬럼", "source.columns.grid_x": "그리드 x 컬럼", "source.columns.grid_y": "그리드 y 컬럼" };
     const res = (el, r) => {
       if (!r.ok) { $(el).innerHTML = `<span class="bad-t">✕ 저장하지 않았습니다 · ${esc(r.message)}</span>`; return; }
       const t = new Date(r.saved_at * 1000).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });

@@ -96,7 +96,7 @@ def test_planted_signals_are_kept_or_screened_for_the_right_reason(mapped):
     assert sharp["valley_ratio"] < 0.2 and sharp["ext_adjacent"] > 0.9
     assert jump["screen"] == "tail" and jump["score"] == 0 and jump["score_raw"] > 0.3 and jump["valley_ratio"] < 0.2
     assert binary["screen"] == "discrete" and binary["score"] == 0 and binary["score_raw"] > 0.3
-    assert set(m["screen_basis"]) == {"raw"}
+    assert set(m.loc[m["signal_via"] != "grid", "screen_basis"]) == {"raw"}     # a pair known only by its grid-mates has none
     # a grade's own gate check is annotated, never removed from the ranking
     gate = m.loc[(iso, mp["isolated_gate"])]
     assert gate["known_here"] and gate["score"] == gate["score_raw"] > 0
@@ -120,7 +120,7 @@ def test_histograms_alone_screen_only_the_unambiguous_cases(mapped, monkeypatch,
     monkeypatch.setattr(aggregate, "collect_screen", lambda *a, **k: None)   # trays from before the screening
     info = run_aggregate(job, out_dir=tmp_path / "res")
     m = pd.read_parquet(tmp_path / "res" / "meta_assoc.parquet").set_index(["group_grade", "check_code"])
-    assert set(m["screen_basis"]) == {"hist"} and info["screen"]["trays_with_stats"] == 0
+    assert set(m.loc[m["signal_via"] != "grid", "screen_basis"]) == {"hist"} and info["screen"]["trays_with_stats"] == 0
     assert m.loc[(mp["isolated_grade"], mp["binary"]), "screen"] == "discrete"
     assert m.loc[(mp["regional_grade"], mp["ramp"]), "screen"] == ""
     assert m["retention"].isna().all()     # no map evidence without the per-tray statistics

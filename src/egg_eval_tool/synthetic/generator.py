@@ -363,8 +363,8 @@ def generate_tray(tray_no: int, spec: SynthSpec, checks: list[CheckMeta], truth:
         gx, gy = np.tile(li // gsz, E), np.tile(lj // gsz, E)
         if "gmate" in mp:
             # grids: every element belongs to a square grid of gsz x gsz elements.
-            #   gmate    two weak grids per affected egg: some of their elements fail the grid grade's gate,
-            #            the others lean +2.2 sd -> seen only by comparing the grid-mates (not the failing elements)
+            #   gmate    two weak grids per affected egg: some of their elements fail the grid grade's gate and are
+            #            not measured on this check, the others lean +2.2 sd -> seen only by comparing the grid-mates
             #   gcorner  the same corner of every grid leans +2.5 sd and partly fails -> scattered, but one place in the grid
             #   gspot    one fixed grid leans +2.2 sd and partly fails -> the same place on every affected egg
             ngy = int(gy.max()) + 1
@@ -375,6 +375,7 @@ def generate_tray(tray_no: int, spec: SynthSpec, checks: list[CheckMeta], truth:
             hit = weak & (r3.random(n) < 0.12)
             force(mp["grid_gate"], hit)
             data[mp["gmate"]] = data[mp["gmate"]] + 2.2 * sd_("gmate") * (weak & ~hit)
+            data[mp["gmate"]] = np.where(hit, np.nan, data[mp["gmate"]])      # the failing elements are never measured here
             corner = (r3.random(E) < 0.5)[egg] & (np.tile(li % gsz, E) == 0) & (np.tile(lj % gsz, E) <= 1)
             force(mp["gpos_gate"], corner & (r3.random(n) < 0.3))
             data[mp["gcorner"]] = data[mp["gcorner"]] + 2.5 * sd_("gcorner") * corner

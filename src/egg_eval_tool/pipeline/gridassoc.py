@@ -55,6 +55,57 @@ def collect(store: FileStateStore, ids: list[str]) -> pd.DataFrame | None:
     return acc
 
 
+PAIR_ZERO = ("n_units_present", "n_total", "n_eff_total", "r_meta", "sig_unit_ratio", "coverage", "score", "score_C",
+             "theta_shrunk", "pi_stability", "score_raw")
+PAIR_NAN = ("ci_lo", "ci_hi", "sign_consistency", "heterogeneity", "drift_slope", "lfsr", "tau2", "i2", "margin_n",
+            "margin_lift", "margin_tail_sigma", "margin_good_share")
+
+
+def _add_unmeasured(m: pd.DataFrame, sig: pd.DataFrame, good: str) -> pd.DataFrame:
+    """Grid signals of pairs that have no row yet: the grade's own elements were never measured on the
+    check (they stop at their gate), so only their grid-mates can speak for it. The new row takes what
+    belongs to the check from another row of that check and carries no element-level statistics."""
+    if not len(sig) or not len(m):
+        return m
+    for c in m.columns:                                # categories would turn a new grade into a missing value
+        if isinstance(m[c].dtype, pd.CategoricalDtype):
+            m[c] = m[c].astype(str)
+    have = set(zip(m["group_grade"].astype(str), m["check_code"].astype(str)))
+    new = [(g, c) for g, c in zip(sig["group_grade"], sig["check_code"]) if (g, c) not in have and g != good]
+    if not new:
+        return m
+    tmpl = m.drop_duplicates("check_code").set_index(m.drop_duplicates("check_code")["check_code"].astype(str))
+    rows = []
+    for g, c in new:
+        if c not in tmpl.index:
+            continue
+        r = tmpl.loc[c].copy()
+        r["group_grade"] = g
+        for k in PAIR_ZERO:
+            if k in r.index:
+                r[k] = 0
+        for k in PAIR_NAN:
+            if k in r.index:
+                r[k] = np.nan
+        for k in r.index:                              # screening statistics describe the other pair
+            if k in ("screen", "screen_basis", "position"):
+                r[k] = ""
+        if "known_grades" in r.index:
+            r["known_here"] = r["known_grades"] == g
+            r["known_elsewhere"] = pd.notna(r["known_grades"]) and not r["known_here"]
+        rows.append(r)
+    if not rows:
+        return m
+    out = pd.concat([m, pd.DataFrame(rows)], ignore_index=True)
+    for c in m.columns:                                # keep the column types of the table
+        try:
+            out[c] = out[c].astype(m[c].dtype)
+        except (TypeError, ValueError):
+            pass
+    out.attrs.update(m.attrs)
+    return out
+
+
 def apply_grid(job: Job, m: pd.DataFrame, acc: pd.DataFrame | None) -> pd.DataFrame:
     """Add the grid columns to the pair table and promote the pairs that are a signal only by their grid-mates."""
     P = gcfg(job)
@@ -76,6 +127,7 @@ def apply_grid(job: Job, m: pd.DataFrame, acc: pd.DataFrame | None) -> pd.DataFr
         & (sign >= float(P["sign_min"]))
     g = pd.DataFrame({"group_grade": acc["group_grade"], "check_code": acc["check_code"], "grid_theta": theta, "grid_se": se,
                       "grid_z": z, "grid_trays": k, "grid_sign": sign, "grid_core": core, "grid_score": np.where(ok, np.abs(theta) * sign, 0.0)})
+    m = _add_unmeasured(m, g[ok.to_numpy()], job.policy.good_grade())
     j = m[["group_grade", "check_code"]].astype(str).merge(g, on=["group_grade", "check_code"], how="left")
     for c in OUT_COLS[:-1]:
         v = j[c].to_numpy(float)

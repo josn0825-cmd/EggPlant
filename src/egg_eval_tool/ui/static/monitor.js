@@ -315,15 +315,44 @@ function drawMonDots(det, x, w, unit) {
     ${ticks}</svg>`;
 }
 
-/* ------------------------------------------------------------ decided list */
-async function viewDecided() {
-  const d = await loadMonitor(), dec = d.decisions || {}, keys = Object.keys(dec);
-  const grades = [...new Set((d.rows || []).map((r) => r.group_grade))];
+/* per grade: is a definition confirmed, picked as a candidate, or still open */
+function monState(d) {
+  const dec = d.decisions || {}, keys = Object.keys(dec), grades = [...new Set((d.rows || []).map((r) => r.group_grade))];
   const state = grades.map((g) => {
     const ks = keys.filter((k) => k.startsWith(g + "|")), ok = ks.filter((k) => dec[k].status === "confirmed").length, ca = ks.filter((k) => dec[k].status === "candidate").length;
     return `<a class="mgs ${ok ? "ok" : ca ? "ca" : ""}" href="#monitor/${encodeURIComponent(g)}">${gdot(g)}<b class="mono">${esc(g)}</b><em>${ok ? `확정 ${ok}` : ca ? `후보 ${ca}` : "정의 없음"}</em></a>`;
   }).join("");
-  const done = grades.filter((g) => keys.some((k) => k.startsWith(g + "|") && dec[k].status === "confirmed")).length;
+  return { grades, state, done: grades.filter((g) => keys.some((k) => k.startsWith(g + "|") && dec[k].status === "confirmed")).length };
+}
+
+/* summary screen: where the definitions stand, and a self-check of the method on what is already known:
+   a grade's own gate item should come out as a signal for that grade */
+async function overviewMon(rows) {
+  const at = location.hash;
+  let d = null;
+  try { d = await loadMonitor(); } catch (e) { /* optional */ }
+  if (location.hash !== at || !$("#view")) return;
+  const own = rows.filter((r) => r.case_type === "case1" || r.case_type === "case1_weak"), hit = own.filter((r) => r.case_type === "case1");
+  const miss = own.filter((r) => r.case_type === "case1_weak").slice(0, 6);
+  const self = own.length ? `<div class="selfchk"><b>자가 점검</b> 등급 자신의 판정항목이 신호로 다시 잡힌 비율
+      <b class="mono">${hit.length}/${own.length}</b> (${(hit.length / own.length * 100).toFixed(0)}%)${tip("이미 아는 관계(등급 × 그 등급의 판정항목)를 이 분석이 다시 찾아내는지 본 것입니다. 낮으면 기간이 짧거나 그 등급의 원소가 적은 경우가 많습니다")}
+      ${miss.length ? `<small>못 잡은 예: ${miss.map((r) => `<a class="lnk mono" href="#signals?c=case1_weak">${esc(r.group_grade)}×${esc(r.check_code)}</a>`).join(" · ")}${own.length - hit.length > miss.length ? " …" : ""}</small>` : ""}</div>` : "";
+  let body = "";
+  if (d && d.available) {
+    const st = monState(d);
+    body = `<h3>등급별 모니터링 정의<small>${st.grades.length}개 등급 중 ${st.done}개 확정</small><span class="sp"></span><a class="lnk" href="#decided">확정 목록 ›</a></h3><div class="mgsw">${st.state}</div>`;
+  }
+  if (!body && !self) return;
+  const el = document.createElement("div");
+  el.className = "card ovmon";
+  el.innerHTML = body + self;
+  $("#view").appendChild(el);
+}
+
+/* ------------------------------------------------------------ decided list */
+async function viewDecided() {
+  const d = await loadMonitor(), dec = d.decisions || {}, keys = Object.keys(dec);
+  const { grades, state, done } = monState(d);
   const order = ["confirmed", "candidate", "hold", "excluded"];
   const rowsOf = (s) => keys.filter((k) => dec[k].status === s).sort().map((k) => {
     const v = dec[k], [g, c] = k.split("|"), t = MTYPE[v.type] || ["", "", ""];

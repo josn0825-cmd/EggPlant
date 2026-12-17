@@ -158,6 +158,7 @@ def test_signal_seen_only_in_grid_mates_is_ranked_and_defined(grid_job):
     meta = pd.read_parquet(res / "meta_assoc.parquet").set_index(["group_grade", "check_code"])
     r = meta.loc[(mp["grid_grade"], mp["gmate"])]
     assert r["signal_via"] == "grid" and r["score"] > 0.3 and abs(r["theta_shrunk"]) < 0.1 and r["grid_core"] > 0.8
+    assert r["n_total"] == 0 and not r["known_here"]      # the grade's elements are never measured here: the pair exists by its grid-mates alone
     cases = pd.read_parquet(res / "case_table.parquet").set_index(["group_grade", "check_code"])
     assert cases.loc[(mp["grid_grade"], mp["gmate"]), "case_type"] == "case3"
     sharp = meta.loc[(mp["regional_grade"], mp["sharp"])]          # mates jump with a knife-edge border: stays set aside
@@ -181,3 +182,28 @@ def test_signal_seen_only_in_grid_mates_is_ranked_and_defined(grid_job):
         assert s2_unit_status(store, u, j["bin_edges_version"], need_grid=True) is Status.INCOMPLETE
     finally:
         marker.write_text(old)
+
+
+def test_other_column_names_are_mapped(job_dir):
+    import yaml
+
+    from egg_eval_tool.config import _RenamedSource, load_job
+
+    class Src:
+        marker = 1
+
+        def load_unit(self, unit, cols):
+            return pd.DataFrame({"tray_id": [1], "BLK_X": [3], "BLK_Y": [4], "grid_y": [9]})
+
+    s = _RenamedSource(Src(), {"BLK_X": "grid_x", "BLK_Y": "grid_y"})
+    f = s.load_unit(None, [])
+    assert f["grid_x"].iloc[0] == 3 and f["grid_y"].iloc[0] == 9 and "BLK_Y" in f.columns and s.marker == 1
+    d, _ = job_dir
+    cfg = write_config(d)
+    raw = yaml.safe_load(cfg.read_text())
+    assert not isinstance(load_job(cfg).source, _RenamedSource)
+    raw["source"]["columns"] = {"grid_x": "BLK_X", "grid_y": "grid_y", "position_x": ""}     # same name / empty: nothing to map
+    cfg.write_text(yaml.safe_dump(raw))
+    job = load_job(cfg)
+    assert isinstance(job.source, _RenamedSource) and job.source._names == {"BLK_X": "grid_x"}
+    assert job.source.list_units is not None                                                  # the rest is the source itself

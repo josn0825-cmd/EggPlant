@@ -875,3 +875,7 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .mgh small, .mgt small { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.5; } .mgt { flex: 1; min-width: 220px; }
 .mleg span { white-space: nowrap; }
 .tag.gtag { height: 17px; padding: 0 6px; font-size: 10.5px; margin-left: 6px; vertical-align: 1px; }
+.ovmon { margin-top: 16px; } .selfchk { margin-top: 12px; font-size: 13px; color: var(--ink-2); } .selfchk > b:first-child { margin-right: 8px; color: var(--ink); }
+.selfchk small { display: block; margin-top: 4px; font-size: 12px; color: var(--ink-3); } .ovmon h3 + .mgsw + .selfchk { padding-top: 12px; border-top: 1px solid var(--line); }
+.mleg span { display: inline-flex; align-items: center; } .mleg i { flex: none; } .mleg i.gb, .mleg i.gl { align-self: center; vertical-align: 0; }
+.mdots text.over { paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }

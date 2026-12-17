@@ -459,13 +459,17 @@ class App:
                  ("work", "supervisor", "db_max_concurrent"),
                  ("analysis", "screen", "min_effect"), ("analysis", "screen", "tail_share_max"),
                  ("analysis", "screen", "valley_min"), ("analysis", "screen", "retention_min"),
-                 ("analysis", "screen", "mode_mass_max"), ("analysis", "screen", "backfill"), ("analysis", "grid", "backfill")]
+                 ("analysis", "screen", "mode_mass_max"), ("analysis", "screen", "backfill"), ("analysis", "grid", "backfill"),
+                 ("analysis", "monitor", "per_grade"), ("analysis", "monitor", "burden_target"),
+                 ("analysis", "replay", "sample_trays"), ("source", "columns", "position_x"),
+                 ("source", "columns", "position_y"), ("source", "columns", "grid_x"), ("source", "columns", "grid_y")]
 
     def config_form(self) -> dict:
         cfg = self.job.config
         out = {}
+        raw = yaml.safe_load(self.config_text()) or {}
         for path in self.FORM_KEYS:
-            v = cfg
+            v = raw if path[0] in ("source",) or path[:2] in (("analysis", "monitor"), ("analysis", "replay")) else cfg   # as written: empty = default
             for k in path:
                 v = (v or {}).get(k) if isinstance(v, dict) else None
             if v is None and path[-1] == "db_max_concurrent":

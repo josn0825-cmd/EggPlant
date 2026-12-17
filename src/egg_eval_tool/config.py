@@ -114,6 +114,25 @@ class ConfigError(ValueError):
     pass
 
 
+class _RenamedSource:
+    """A source whose frames carry other names for optional columns (``source.columns``: the
+    tool's name -> the name in the query result, e.g. ``grid_x: BLOCK_X``). A column already
+    carrying the tool's name wins. Everything else is the wrapped source."""
+
+    def __init__(self, inner, names: dict[str, str]):
+        self._inner, self._names = inner, names
+
+    def __getattr__(self, name):
+        if name.startswith("_"):                 # not yet initialised (copying, unpickling)
+            raise AttributeError(name)
+        return getattr(self._inner, name)
+
+    def load_unit(self, *args, **kwargs):
+        frame = self._inner.load_unit(*args, **kwargs)
+        hit = {k: v for k, v in self._names.items() if k in frame.columns and v not in frame.columns}
+        return frame.rename(columns=hit) if hit else frame
+
+
 @dataclass
 class Job:
     """A resolved job: merged config + instantiated adapters."""
@@ -202,6 +221,9 @@ def build_job(cfg: dict, base_dir: Path) -> Job:
         raise ConfigError("source.adapter_class is required")
     src_cfg = cfg["source"]
     source = instantiate(src_cfg["adapter_class"], _resolve_path_params(src_cfg.get("params", {}), base_dir))
+    names = {str(v): k for k, v in (src_cfg.get("columns") or {}).items() if v and str(v) != k}
+    if names:
+        source = _RenamedSource(source, names)
 
     crit_cfg = cfg.get("criteria") or {}
     mode = crit_cfg.get("mode", "file")
