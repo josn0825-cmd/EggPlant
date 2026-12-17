@@ -102,10 +102,12 @@ def worker_main(slot: int, conn, cfg: dict, base_dir: str, payload: dict, opts: 
         if crash_unit and unit["unit_id"] == crash_unit and attempt == 1:
             os._exit(9)  # test hook: abrupt worker death on the first attempt of this unit
         res = stages.process_unit(cfg, base_dir, unit, payload)
-        send(("done", res, sysmem.rss(os.getpid())))
         n += 1
-        if opts.get("max_units_per_worker") and n >= int(opts["max_units_per_worker"]):
-            send(("recycle",))
+        last = bool(opts.get("max_units_per_worker") and n >= int(opts["max_units_per_worker"]))
+        # the result says whether the worker retires now: told separately, a new tray could be
+        # handed to it in between and be lost with it
+        send(("done", res, sysmem.rss(os.getpid()), last))
+        if last:
             break
     stop.set()
 
@@ -267,7 +269,10 @@ class Supervisor:
             s.units_done += 1
             s.crash_streak = 0
             s.unit, s.phase, s.db_held = None, "", False
-            s.state = "idle" if s.state == "busy" else s.state
+            if len(msg) > 3 and msg[3]:          # retiring after this tray (recycling)
+                s.expected_exit, s.state, s.last_exit = True, "retiring", "recycle"
+            else:
+                s.state = "idle" if s.state == "busy" else s.state
             self.on_result(res)
         elif kind == "recycle":
             s.expected_exit = True

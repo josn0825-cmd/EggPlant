@@ -9,7 +9,7 @@ from pathlib import Path
 from .. import INTERFACE_VERSION, __version__
 from ..config import Job, load_job
 from ..pipeline.stages import (
-    S2, S0Validate, S1Coverage, StageContext, process_unit, s2_unit_status, screen_backfill,
+    S2, S0Validate, S1Coverage, StageContext, process_unit, s2_unit_status, screen_backfill, grid_backfill,
 )
 from ..state.store import FileStateStore, Status
 from .supervisor import Supervisor
@@ -98,8 +98,8 @@ def _run_job(config_path: str | Path, max_units: int | None = None, workers: int
     if not cfg["work"].get("resume", True):
         shutil.rmtree(store.root / "units" / S2, ignore_errors=True)
     store.cleanup(S2)
-    need_scr = screen_backfill(cfg)
-    pending = [u for u in units if s2_unit_status(store, u.unit_id, version, need_scr) is not Status.DONE]
+    need_scr, need_grid = screen_backfill(cfg), grid_backfill(cfg)
+    pending = [u for u in units if s2_unit_status(store, u.unit_id, version, need_scr, need_grid) is not Status.DONE]
     stale = [u for u in pending if store.get_unit_status(u.unit_id, S2) is Status.DONE]
     if stale and cfg["work"].get("mode") == "incremental":
         msg = (f"histogram edges changed for {len(stale)} committed trays: incremental mode refuses; "
@@ -201,13 +201,13 @@ def _run_job(config_path: str | Path, max_units: int | None = None, workers: int
 
     status["progress"] = prog.snapshot(state="finished")
     store.write_manifest({"job_id": job.job_id, "bin_edges_version": version})
-    all_done = all(s2_unit_status(store, u.unit_id, version, need_scr) is Status.DONE for u in units)
+    all_done = all(s2_unit_status(store, u.unit_id, version, need_scr, need_grid) is Status.DONE for u in units)
     status["current"] = []
     status["state"] = "completed" if all_done else ("stopped" if store.get_control() == "stop" else "partial")
     status["phase"] = "S2_done" if all_done else S2
     # trays that failed every attempt: aggregate without them when they are few, so a handful of
     # bad trays does not hold back S3-S8 (the next run retries them and re-aggregates)
-    not_done = [u.unit_id for u in units if s2_unit_status(store, u.unit_id, version, need_scr) is not Status.DONE]
+    not_done = [u.unit_id for u in units if s2_unit_status(store, u.unit_id, version, need_scr, need_grid) is not Status.DONE]
     status["failed_units"] = sorted(failed_ids & set(not_done))[:200]
     share = len(not_done) / max(len(units), 1)
     few_failed = (not all_done and store.get_control() == "run" and set(not_done) <= failed_ids

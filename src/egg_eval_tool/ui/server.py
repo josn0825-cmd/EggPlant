@@ -459,7 +459,7 @@ class App:
                  ("work", "supervisor", "db_max_concurrent"),
                  ("analysis", "screen", "min_effect"), ("analysis", "screen", "tail_share_max"),
                  ("analysis", "screen", "valley_min"), ("analysis", "screen", "retention_min"),
-                 ("analysis", "screen", "mode_mass_max"), ("analysis", "screen", "backfill")]
+                 ("analysis", "screen", "mode_mass_max"), ("analysis", "screen", "backfill"), ("analysis", "grid", "backfill")]
 
     def config_form(self) -> dict:
         cfg = self.job.config
@@ -603,7 +603,8 @@ class App:
                 out.append({**self._chart_item(it), "source": src})
         return {"source": src, "items": out}
 
-    SIGNAL_COLS = ("score", "score_C", "score_raw", "screen", "screen_basis", "known_here", "theta_shrunk", "pi_stability",
+    SIGNAL_COLS = ("grid_theta", "grid_score", "grid_trays", "grid_sign", "signal_via",
+                   "score", "score_C", "score_raw", "screen", "screen_basis", "known_here", "theta_shrunk", "pi_stability",
                    "lfsr", "margin_sigma", "margin_n", "retention", "halo", "tail_share", "valley_ratio", "moran", "mode_mass", "position")
 
     def signals(self) -> dict:
@@ -700,7 +701,9 @@ class App:
             if len(row):
                 r0 = row.iloc[0]
                 k = r0["g_line_k"] if r0.get("unit") == "grid" else r0["line_k"]
-            return detail(sm, grade, check, float(m.iloc[0]["theta_shrunk"]), None if k is None or pd.isna(k) else float(k))
+            m0 = m.iloc[0]
+            theta = m0["grid_theta"] if m0.get("signal_via") == "grid" else m0["theta_shrunk"]
+            return detail(sm, grade, check, float(theta), None if k is None or pd.isna(k) else float(k))
 
     def detail(self, grade: str, check: str) -> dict:
         cache, src = self.src.evidence_cache()

@@ -86,7 +86,7 @@ function drawMonitor() {
         : `<span class="mshr"><i class="w" style="width:${(r.share_with / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_with)}</em></span>
            <span class="mshr"><i class="o" style="width:${(r.share_without / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_without)}</em></span>`;
     const ug = r.unit === "grid";
-    const sub = off ? "" : mix ? `항목 ${r.check_code.split(" + ").length}개의 가중 합` : `포착 ${mpc(ug ? r.g_capture : r.capture)} · 부담 ${mpc(ug ? r.g_burden : r.burden)}${ug ? " · 그리드 단위" : ""}${posName(r) ? " · " + posName(r) : ""}`;
+    const sub = off ? "" : mix ? `항목 ${r.check_code.split(" + ").length}개의 가중 합` : `포착 ${mpc(ug ? r.g_capture : r.capture)} · 부담 ${mpc(ug ? r.g_burden : r.burden)}${ug ? " · 그리드 단위" : ""}${posName(r) ? " · " + posName(r) : ""}${r.via === "grid" ? " · 그리드 신호" : ""}`;
     return `<button class="mrow ${k === MON.key ? "on" : ""} ${off ? "off" : ""}" data-k="${esc(k)}">
       <span class="mn"><b class="mono">${esc(mix ? r.check_code.replace(/check_/g, "") : r.check_code)}</b>${statBadge((dec[k] || {}).status)}<small>${sub}</small></span>
       <span class="mbars">${bars}</span></button>`;
@@ -277,7 +277,7 @@ function drawMonGrid(det) {
   };
   const lift = (v) => (v != null && isFinite(v) ? v.toFixed(1) + "배" : "–");
   const mate = g.mate_with != null && g.mate_expected != null
-    ? `<div class="mcap2">등급이 나온 그리드의 <b>나머지 원소</b> 마지널 비율 <b>${mpc1(g.mate_with)}</b> · 같은 자리의 등급 없는 그리드 <b>${mpc1(g.mate_expected)}</b>${g.mate_expected > 0 ? ` (${(g.mate_with / g.mate_expected).toFixed(1)}배)` : ""}</div>` : "";
+    ? `<div class="mcap2">등급이 나온 그리드의 <b>나머지 원소</b> 마지널 비율 <b>${mpc1(g.mate_with)}</b> · 같은 egg의 다른 그리드 <b>${mpc1(g.mate_expected)}</b>${g.mate_expected > 0 ? ` (${(g.mate_with / g.mate_expected).toFixed(1)}배)` : ""}</div>` : "";
   $("#mgrid").innerHTML = `<div class="mghw">
       ${heat(g.stack, "egg를 겹쳐 그리드별로", `한 칸 = 그리드 하나 · 몇 곳에 몰린 정도 ${lift(g.stack_lift)}`, Math.max(12, Math.min(30, Math.floor(220 / Math.max(g.stack.nx, g.stack.ny)))))}
       ${heat(g.fold, "그리드를 겹쳐 한 장으로", `한 칸 = 그리드 안의 한 자리 · 몰린 정도 ${lift(g.fold_lift)}`, g.fold ? Math.max(12, Math.min(34, Math.floor(220 / Math.max(g.fold.nx, g.fold.ny)))) : 0)}

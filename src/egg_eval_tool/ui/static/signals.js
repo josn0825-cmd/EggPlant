@@ -20,8 +20,11 @@ const SORTS = {
   strength: ["세기", (r) => Math.abs(r.theta_shrunk || 0)],
   margin: ["마지널 위험", (r) => r.score_C || 0],
   volume: ["물량", (r) => r.importance_volume || 0] };
-const isUp = (r) => (r.theta_shrunk != null ? r.theta_shrunk >= 0 : r.two_sided_dir !== "low");
-const sigSay = (r) => `${STRENGTH_ADV[strengthOf(r.theta_shrunk)]} ${isUp(r) ? "높음" : "낮음"}`;
+/* a signal seen only in the grid-mates has its size and direction there, not in the grade's own elements */
+const viaGrid = (r) => r.signal_via === "grid" && r.grid_theta != null;
+const sth = (r) => (viaGrid(r) ? r.grid_theta : r.theta_shrunk);
+const isUp = (r) => (sth(r) != null ? sth(r) >= 0 : r.two_sided_dir !== "low");
+const sigSay = (r) => `${viaGrid(r) ? "같은 그리드의 정상 원소가 " : ""}${STRENGTH_ADV[strengthOf(sth(r))]} ${isUp(r) ? "높음" : "낮음"}`;
 const sel = (k) => (window.CSS && CSS.escape ? CSS.escape(k) : k.replace(/["\\]/g, "\\$&"));
 
 async function loadSignals() {
@@ -84,12 +87,12 @@ function contCell(r, size = 22) {
 /* ---------- signal explorer ---------- */
 const SIG_COLS = "26px minmax(150px,1fr) 180px 76px 78px 100px 132px 96px 88px";
 function sigRow(r, i, compact, gp) {
-  const k = esc(r.key), st = strengthOf(r.theta_shrunk), on = SIG.sel === r.key ? " on" : "";
+  const k = esc(r.key), st = strengthOf(sth(r)), on = SIG.sel === r.key ? " on" : "";
   if (compact) return `<div class="srow c${on}" data-k="${k}">${sparkSlot(r, 112, 30)}<div class="snm"><b>${esc(r.check_code)}</b><small>${gname(r.group_grade)}</small></div><span>${seg5(st)}</span></div>`;
   return `<div class="srow${on}" data-k="${k}" style="grid-template-columns:${SIG_COLS}"><span class="no">${i + 1}</span>
-    <div class="snm"><b>${esc(r.check_code)}${gp(r.check_code)}</b><small>${sigSay(r)}${r.opposite_across_grades ? " · 등급 간 반대" : ""}</small></div>
+    <div class="snm"><b>${esc(r.check_code)}${gp(r.check_code)}${viaGrid(r) ? `<span class="tag side gtag"${tip("등급 원소 자신이 아니라, 그 등급이 나온 그리드의 정상 원소에서 보이는 신호")}>그리드</span>` : ""}</b><small>${sigSay(r)}${r.opposite_across_grades ? " · 등급 간 반대" : ""}</small></div>
     ${sparkSlot(r, 180, 36)}<span>${gname(r.group_grade)}</span><span>${dirTag(isUp(r) ? 1 : -1)}</span><span class="st">${seg5(st, true)}</span>
-    <span class="mg" data-mg="${k}" data-th="${r.theta_shrunk || 0}">${r.cached ? "" : `<span class="dim">–</span>`}</span>${contCell(r)}<span>${piDots(r.pi_stability)}</span></div>`;
+    <span class="mg" data-mg="${k}" data-th="${sth(r) || 0}">${r.cached ? "" : `<span class="dim">–</span>`}</span>${contCell(r)}<span>${piDots(r.pi_stability)}</span></div>`;
 }
 function pivotSeg(pivot) {
   return `<div class="seg pivot">${[["check", "항목별"], ["grade", "등급별"], ["fail", "불합격 원인"]].map(([k, n]) => `<button data-p="${k}" class="${k === pivot ? "on" : ""}">${n}</button>`).join("")}</div>`;
@@ -225,9 +228,12 @@ async function openDetail(grade, check) {
   await renderDetail($("#drawer-body"), grade, check);
 }
 function verdictOf(grade, m, ctype, gate, cont) {
-  const th = m.theta_shrunk, st = strengthOf(th), up = th == null || th >= 0, sig = m.score > 0;
+  const grid = m.signal_via === "grid" && m.grid_theta != null;
+  const th = grid ? m.grid_theta : m.theta_shrunk, st = strengthOf(th), up = th == null || th >= 0, sig = m.score > 0;
   const screened = !!(m.screen && SCREEN[m.screen] && !m.known_here && !sig && m.score_raw > 0);
-  const big = sig || screened
+  const big = grid
+    ? `${esc(grade)}가 나온 그리드의 정상 원소는 이 항목 값이 같은 egg의 다른 그리드보다 <em class="${up ? "" : "lo"}">${STRENGTH_ADV[st]} ${up ? "높습니다" : "낮습니다"}</em>`
+    : sig || screened
     ? `${esc(grade)} 원소는 이 항목 값이 정상보다 <em class="${up ? "" : "lo"}">${STRENGTH_ADV[st]} ${up ? "높습니다" : "낮습니다"}</em>`
     : `${esc(grade)} 원소와 정상 사이에 <em class="mute">뚜렷한 차이가 확인되지 않았습니다</em>`;
   const badge = screened ? ["warn", "가비지 후보", SCREEN[m.screen][0] + " · 순위에서 뺌"]
@@ -236,7 +242,9 @@ function verdictOf(grade, m, ctype, gate, cont) {
         : ctype === "case2" ? ["s3", "타 등급 판정항목", `${gate ? esc(gate) + "의 판정항목 · " : ""}이 등급과도 관련`]
           : ["mute", "이미 아는 신호", "이 등급의 판정항목"];
   const pts = [];
-  if (m.pi_stability != null) pts.push([m.pi_stability >= 0.7 ? "ok" : "warn", `기간 블록의 ${fmt(m.pi_stability * 100, 0)}%에서 같은 방향`]);
+  if (grid) pts.push(["ok", `그리드 신호: ${esc(grade)} 원소 자신은 차이가 없고 같은 그리드의 정상 원소에서 보임 · tray ${fmt(m.grid_trays, 0)}개 중 ${fmt((m.grid_sign || 0) * 100, 0)}%가 같은 방향`]);
+  else if (m.grid_score > 0) pts.push(["ok", "같은 그리드의 정상 원소도 같은 쪽으로 쏠림"]);
+  if (m.pi_stability != null && !grid) pts.push([m.pi_stability >= 0.7 ? "ok" : "warn", `기간 블록의 ${fmt(m.pi_stability * 100, 0)}%에서 같은 방향`]);
   if (cont.none) pts.push(["na", "맵 통계 없음"]);
   else if (!cont.bad) pts.push(["ok", cont.pos === "region" ? "맵에서 한 영역으로 모임 (영역형)" : "위치는 무작위, 값은 분포와 이어짐 (산발형)"]);
   if (m.screen && SCREEN[m.screen]) pts.push(["warn", `${SCREEN[m.screen][0]}: ${SCREEN[m.screen][1]}${m.known_here ? " (판정항목이라 순위는 유지)" : ""}`]);
@@ -331,7 +339,7 @@ async function viewOverview() {
       <div class="fsay">정상보다 <em class="${isUp(r) ? "" : "lo"}">${sigSay(r)}</em></div>
       <div class="fspk">${r.cached ? `<span class="spk wait" data-spark="${esc(r.key)}" data-h="78" data-lab="1"></span>` : ""}</div>
       <div class="fm"><div>세기<span>${seg5(strengthOf(r.theta_shrunk), true)}</span></div><div>기간 일관성<span>${piDots(r.pi_stability)}</span></div>
-        <div>기준선과 거리<span class="mg" data-mg="${esc(r.key)}" data-th="${r.theta_shrunk || 0}" data-sub="0"><span class="dim">–</span></span></div><div>위치 유형${contCell(r, 20)}</div></div></a>`;
+        <div>기준선과 거리<span class="mg" data-mg="${esc(r.key)}" data-th="${sth(r) || 0}" data-sub="0"><span class="dim">–</span></span></div><div>위치 유형${contCell(r, 20)}</div></div></a>`;
   const finds = picks.length ? `<h3 class="ovh">먼저 볼 신호<small>${c3 ? `신규 후보 ${c3}개 중 점수 상위` : "신규 후보가 없어 점수 상위 신호를 보여 줍니다"}</small><span class="sp"></span><a class="lnk" href="#signals">신호 탐색 ›</a></h3><div class="finds">${picks.map(find).join("")}</div>` : "";
   // one line per grade: reject volume and its strongest checks
   const perGrade = ov.per_grade.filter((g) => g.n_first_fail).sort((a, b) => b.n_first_fail - a.n_first_fail);

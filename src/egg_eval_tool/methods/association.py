@@ -15,6 +15,7 @@ import pandas as pd
 from ..adapters.base import CheckMeta
 from ..adapters.policy import first_fail_index
 from .screen import CHECK_COLS, SCREEN_COLS, ScreenParams, build_map_index, check_screen
+from .gridmates import COLS as GRID_COLS, GridMates
 
 INF_ORDER = np.iinfo(np.int64).max
 
@@ -32,6 +33,7 @@ class UnitContext:
     k_sigma: float = 2.0
     bin_edges_version: str = ""
     screen: ScreenParams | None = None      # None: no screening statistics (older callers)
+    grid: bool = False                      # grid-mate statistics when the frame carries grid indexes
 
 
 # --------------------------------------------------------------------------- #
@@ -122,6 +124,8 @@ def compute_unit(frame: pd.DataFrame, labels: pd.Series, ctx: UnitContext, unit_
     is_good = gidx == good_i
     sp = ctx.screen
     mp = build_map_index(frame, eidx, E, sp) if sp is not None else None
+    gm = GridMates.build(frame, eidx, is_good, gidx, G, good_i) if ctx.grid else None
+    grid_rows: list[dict] = []
 
     for c in ctx.checks:
         if c.check_code not in frame.columns:
@@ -188,6 +192,12 @@ def compute_unit(frame: pd.DataFrame, labels: pd.Series, ctx: UnitContext, unit_
             le = np.searchsorted(gv_sorted, vo, side="right")
             u = np.bincount(gidx[other], weights=lt + 0.5 * (le - lt), minlength=G)
 
+        if gm is not None and edges is not None and n0 > 0:
+            ge, gs, gn, gk, gc = gm.effects(b, valid, hist[good_i], edges)
+            for gi in np.flatnonzero(np.isfinite(ge)):
+                grid_rows.append({"tray_id": unit_id, "stage_code": c.stage_code, "group_grade": groups[gi],
+                                  "check_code": c.check_code, "n": int(gn[gi]), "n_grids": int(gk[gi]),
+                                  "effect": float(ge[gi]), "se": float(gs[gi]), "core_effect": float(gc[gi])})
         sc = check_screen(v, valid, gidx, G, good_i, gv_sorted, sp, mp, (other, lt, le)) if sp is not None else None
         if sc is not None:
             mm = sc["map"] or {}
@@ -283,4 +293,8 @@ def compute_unit(frame: pd.DataFrame, labels: pd.Series, ctx: UnitContext, unit_
         out["unit_screen"] = pd.DataFrame(screen_rows, columns=SCREEN_COLS)
         out["unit_checkshape"] = pd.DataFrame(check_rows, columns=CHECK_COLS)
         out["_screen_tag"] = sp.tag(mp is not None)
+    if ctx.grid:                             # "none": looked for grids, the source has none (nothing to redo later)
+        out["_grid_tag"] = "v1" if gm is not None else "none"
+        if gm is not None:
+            out["unit_grid"] = pd.DataFrame(grid_rows, columns=GRID_COLS)
     return out

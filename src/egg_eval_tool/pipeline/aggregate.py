@@ -26,6 +26,7 @@ from ..config import Job
 from ..methods.meta import ash, hanley_mcneil_se, pooled_auc, reml_hksj, weighted_slope
 from ..schemas import SCHEMAS, check_schema
 from ..state.store import FileStateStore, atomic_write_json, safe_replace
+from .gridassoc import OUT_COLS as GRID_COLS, apply_grid, collect as collect_grid
 from .screen import OUT_COLS as SCREEN_COLS, apply_screen, collect as collect_screen
 from .statsio import compact_weeks, dense_hist, load_table, sum_stats, sum_stats_streaming, week_of
 
@@ -436,7 +437,11 @@ def meta_for_units(job: Job, store: FileStateStore, ids: list[str], order: dict,
     del parts
     stats = compact(sum_stats_streaming(store, ids, keys=["stage_code", "group_grade", "check_code"]))
     acc = collect_screen(store, ids, grades, list(cats["check_code"].categories))
-    return compute_meta(job, assoc, stats, profile, len(ids), acc)
+    m = compute_meta(job, assoc, stats, profile, len(ids), acc)
+    attrs = dict(m.attrs)
+    m = apply_grid(job, m, collect_grid(store, ids))
+    m.attrs.update(attrs)
+    return m
 
 
 def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
@@ -462,7 +467,7 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
     m = meta_for_units(job, store, ids, order, profile, groups)
     for k in ("group_grade", "check_code", "stage_code"):
         m[k] = m[k].astype(str)
-    extra = [c for c in ["margin_n", "margin_lift", "margin_tail_sigma", "margin_good_share"] + SCREEN_COLS
+    extra = [c for c in ["margin_n", "margin_lift", "margin_tail_sigma", "margin_good_share"] + SCREEN_COLS + GRID_COLS
              if c in m.columns]
     meta = m[SCHEMAS["meta_assoc"] + extra].sort_values("score", ascending=False)
     cases = case_table(m)
@@ -486,7 +491,7 @@ def run_aggregate(job: Job, out_dir: Path | None = None, log=None) -> dict:
             "pairs": int(len(m)), "paths": m["path"].value_counts().to_dict(),
             "scored": int((m["score"] > 0).sum()), "weeks_merged": merged,
             "stability_blocks": int(m.attrs.get("stability_blocks", 0)), "tables": written,
-            "method": METHOD_NOTE, "screen": m.attrs.get("screen"),
+            "method": METHOD_NOTE, "screen": m.attrs.get("screen"), "grid": m.attrs.get("grid"),
             "cases": {str(k): int(v) for k, v in cases["case_type"].value_counts().items()}}
     from .basis import stamp
     info["basis"] = {"S3": stamp(job, "S3", units=len(ids))}   # S7/S8 add theirs when they run

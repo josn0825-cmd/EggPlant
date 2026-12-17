@@ -34,8 +34,8 @@ COLS = ["group_grade", "check_code", "type", "side", "limit", "sigma", "line_k",
         "cut_off", "score", "position", "note", "parts",
         # the same definition counted on the egg's worst grid, and how the marginal elements follow the grids
         "unit", "g_line_k", "g_alert", "g_capture", "g_burden", "g_val_capture", "g_val_burden",
-        "grid_type", "fold_lift", "stack_lift", "align_ratio", "mate_with", "mate_expected"]
-TEXT_COLS = ("group_grade", "check_code", "type", "side", "with_rule", "position", "note", "parts", "unit", "grid_type")
+        "grid_type", "fold_lift", "stack_lift", "align_ratio", "mate_with", "mate_expected", "via"]
+TEXT_COLS = ("group_grade", "check_code", "type", "side", "with_rule", "position", "note", "parts", "unit", "grid_type", "via")
 MIX_MAX, MIX_GAIN = 3, 0.03          # parts in a mixed index; capture a further part has to add
 
 
@@ -47,7 +47,7 @@ def mcfg(job: Job) -> dict:
 
 def pick_pairs(job: Job, results_dir: Path) -> pd.DataFrame:
     """Candidates: per grade the strongest unscreened pairs, a grade's own gate checks included."""
-    cols = ["group_grade", "check_code", "type", "score", "theta", "position"]
+    cols = ["group_grade", "check_code", "type", "score", "theta", "position", "via"]
     mp, cp = Path(results_dir) / "meta_assoc.parquet", Path(results_dir) / "case_table.parquet"
     if not mp.exists() or not cp.exists():
         return pd.DataFrame(columns=cols)
@@ -58,6 +58,10 @@ def pick_pairs(job: Job, results_dir: Path) -> pd.DataFrame:
     j = j[j["score"] > 0].sort_values("score", ascending=False)
     j["type"] = j["case_type"].map(TYPES)
     j["theta"] = j["theta_shrunk"]
+    j["via"] = j["signal_via"].fillna("") if "signal_via" in j.columns else ""
+    via = j["via"] == "grid"                # a signal seen only in the grid-mates leans the way they do
+    if via.any():
+        j.loc[via, "theta"] = j.loc[via, "grid_theta"]
     if "position" not in j.columns:
         j["position"] = ""
     top = j.groupby("group_grade", sort=False).head(int(P["per_grade"]))
@@ -216,7 +220,7 @@ def choose(sh: dict, w: np.ndarray, use: np.ndarray, P: dict) -> tuple[float, fl
 def define(sm: Sample, grade: str, check: str, theta: float) -> dict:
     """One candidate's default definition and its figures (NaN where the sample is too thin)."""
     row = {c: np.nan for c in COLS}
-    row.update(group_grade=grade, check_code=check, side="", with_rule="", note="", parts="", unit="", grid_type="")
+    row.update(group_grade=grade, check_code=check, side="", with_rule="", note="", parts="", unit="", grid_type="", via="")
     sl = sm.side(check, theta)
     sd = sm.sd(check)
     if sl is None or sd is None:
@@ -334,7 +338,7 @@ def mix(sm: Sample, grade: str, rows: list[dict]) -> dict | None:
     cap, bur, lift = rates(x, w, use, alert)
     vcap, vbur, _ = rates(x, w, use & sm.egg_val, alert)
     row.update(group_grade=grade, check_code=" + ".join(p["check"] for p in parts), type="mix", side="", with_rule=rule,
-               note="", position="", alert=alert, eggs=int(use.sum()), eggs_with=int((use & w).sum()),
+               note="", position="", unit="", grid_type="", via="", alert=alert, eggs=int(use.sum()), eggs_with=int((use & w).sum()),
                share_with=float(x[use & w].mean()), share_without=float(x[use & ~w].mean()), capture=cap, burden=bur,
                lift=lift, val_capture=vcap, val_burden=vbur, score=max(r["score"] for r in rows),
                parts=json.dumps([{k: p[k] for k in ("check", "type", "weight", "line_k", "side", "center", "scale")}
@@ -361,7 +365,7 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
             if r.check_code not in have:
                 continue
             d = define(sm, r.group_grade, r.check_code, float(r.theta))
-            d.update(type=r.type, score=float(r.score), position=r.position or "")
+            d.update(type=r.type, score=float(r.score), position=r.position or "", via=r.via or "")
             rows.append(d)
         for g in dict.fromkeys(r["group_grade"] for r in rows):
             m = mix(sm, g, [r for r in rows if r["group_grade"] == g])
