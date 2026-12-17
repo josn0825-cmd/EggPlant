@@ -46,6 +46,10 @@ DEFAULTS: dict[str, Any] = {
                     "extreme_sigma": 6.0, "valley_min": 0.2,
                     # grids: how much the marginal elements must pile up (lift) or agree inside a grid (align)
                     "grid_lift_min": 3.0, "grid_align_min": 2.0},
+        # grid-mates (methods.gridmates): good elements of grids in which a grade occurs against the same places
+        # without it. A pair counts when enough trays agree; backfill processes earlier trays again
+        "grid": {"enabled": True, "min_trays": 5, "z_min": 4.0, "min_effect": 0.1, "sign_min": 0.7, "core_min": 0.5,
+                 "backfill": False},
         "replay": {"sample_trays": 40},   # trays whose raw values are kept for the monitoring definitions
         "rare_grade": {"min_n_unit": 30, "min_units_meta": 20, "min_n_total": 30},
         # signal screening (pipeline.screen): 0/1-like checks, effects owed to extreme values with nothing

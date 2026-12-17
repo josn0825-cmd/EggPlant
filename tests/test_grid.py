@@ -110,3 +110,74 @@ def test_without_grid_columns_everything_else_still_works(grid_job):
     assert sm.grid() is None
     row = define(sm, mp["gfix_grade"], mp["gspot"], 1.0)
     assert row["capture"] > 0.2 and row["unit"] == "egg" and row["grid_type"] == "" and np.isnan(row["g_capture"])
+
+
+def _mates(shift):
+    """Twelve eggs; a grade occurs in two grids of each; ``shift(weak, egg, n, rng)`` is added to the good elements."""
+    from egg_eval_tool.methods.gridmates import GridMates
+
+    n_el, eggs = 700, 12
+    li, lj, g = _lattice(n_el)
+    rng = np.random.default_rng(7)
+    egg = np.repeat(np.arange(eggs), n_el)
+    gx, gy = np.tile(li // g, eggs), np.tile(lj // g, eggs)
+    gid = gx * 100 + gy
+    ids = np.unique(gid)
+    pick = ids[rng.integers(0, len(ids), (eggs, 2))]
+    weak = (gid == pick[egg, 0]) | (gid == pick[egg, 1])
+    is_g = weak & (rng.random(len(egg)) < 0.1)
+    v = rng.normal(0, 1, len(egg)) + shift(weak & ~is_g, egg, len(egg), rng)
+    edges = np.unique(np.quantile(v[~is_g], np.linspace(0, 1, 57)))
+    b = np.searchsorted(edges, v, side="right")
+    gidx = is_g.astype(int)                              # group 0 = good, 1 = the grade
+    frame = pd.DataFrame({"grid_x": gx, "grid_y": gy})
+    gm = GridMates.build(frame, egg, ~is_g, gidx, 2, 0)
+    eff, se, n, k, core = gm.effects(b, np.ones(len(egg), bool), np.bincount(b[~is_g], minlength=len(edges) + 1), edges)
+    return eff[1], se[1], core[1], k[1]
+
+
+def test_grid_mates_tell_a_grid_trend_from_an_egg_shift_and_from_a_jump():
+    eff, se, core, k = _mates(lambda weak, egg, n, rng: 2.0 * weak)                 # the grid-mates lean, inside the distribution
+    assert eff > 0.4 and eff / se > 6 and core > 0.8 * eff and k >= 12
+    eff, se, core, _ = _mates(lambda weak, egg, n, rng: rng.normal(0, 1.5, 12)[egg])   # whole eggs differ: not a grid effect
+    assert abs(eff) < 0.1 and abs(eff / se) < 3
+    eff, se, core, _ = _mates(lambda weak, egg, n, rng: 12.0 * weak)                # the grid jumps away from the distribution
+    assert eff > 0.4 and abs(core) < 0.2 * eff
+    eff, se, core, _ = _mates(lambda weak, egg, n, rng: np.zeros(n))                # nothing
+    assert abs(eff / se) < 3
+
+
+def test_signal_seen_only_in_grid_mates_is_ranked_and_defined(grid_job):
+    import json
+
+    from egg_eval_tool.pipeline.stages import S2, s2_unit_status
+    from egg_eval_tool.state.store import FileStateStore, Status
+
+    d, cfg, mp = grid_job
+    res = d / "out" / "results"
+    meta = pd.read_parquet(res / "meta_assoc.parquet").set_index(["group_grade", "check_code"])
+    r = meta.loc[(mp["grid_grade"], mp["gmate"])]
+    assert r["signal_via"] == "grid" and r["score"] > 0.3 and abs(r["theta_shrunk"]) < 0.1 and r["grid_core"] > 0.8
+    cases = pd.read_parquet(res / "case_table.parquet").set_index(["group_grade", "check_code"])
+    assert cases.loc[(mp["grid_grade"], mp["gmate"]), "case_type"] == "case3"
+    sharp = meta.loc[(mp["regional_grade"], mp["sharp"])]          # mates jump with a knife-edge border: stays set aside
+    assert sharp["screen"] == "step" and sharp["score"] == 0 and sharp["signal_via"] == "" and sharp["grid_core"] < 0.5
+    info = json.loads((res / "results_info.json").read_text())
+    assert info["grid"]["trays"] == 20 and 1 <= info["grid"]["promoted"] <= 3      # no flood of grid-only pairs
+    m = pd.read_parquet(res / "monitor_def.parquet").set_index(["group_grade", "check_code"])
+    row = m.loc[(mp["grid_grade"], mp["gmate"])]
+    assert row["via"] == "grid" and row["side"] == "upper" and row["grid_type"] == "whole"
+    assert max(row["capture"], row["g_capture"]) > 0.6 and row["mate_with"] > 5 * row["mate_expected"]
+    # trays without grid statistics are picked up again only when asked to
+    store = FileStateStore(d / ".state")
+    u = store.list_done(S2)[0]
+    marker = store.unit_dir(u, S2) / "_DONE.json"
+    old = marker.read_text()
+    j = json.loads(old)
+    assert j["grid"] == "v1" and s2_unit_status(store, u, j["bin_edges_version"], need_grid=True) is Status.DONE
+    try:
+        marker.write_text(json.dumps({k: v for k, v in j.items() if k != "grid"}))
+        assert s2_unit_status(store, u, j["bin_edges_version"]) is Status.DONE
+        assert s2_unit_status(store, u, j["bin_edges_version"], need_grid=True) is Status.INCOMPLETE
+    finally:
+        marker.write_text(old)

@@ -446,7 +446,7 @@ function postLine(s, st) {
   const stale = B ? `<div class="stline">${IC_CLOCK}<b>이전 설정 결과</b> · ${esc(B.result_scope)} · tray ${B.result_units ?? "–"} 기준 · ${staleAction(B)}</div>` : "";
   return `<div class="aggline">${stale}${R ? `집계 ${when} · tray ${R.units} · 등급×항목 ${(R.pairs || 0).toLocaleString()}쌍 · 유의 ${R.scored}` : ""}
     ${s7 ? ` · <a class="lnk" href="#monitor"${tip(`표본 tray ${s7.replay_trays || 0}개 · 원소 ${(s7.replay_elements || 0).toLocaleString()}개의 원본 값으로 계산`)}>모니터링 정의 ${s7.defined || 0}건</a>` : ""}
-    ${screenLine(R)}${R && R.excluded_failed ? ` · <span class="bad-t" style="display:inline">${eggIcon("cracked", 13)}실패 tray ${R.excluded_failed}개 제외</span>` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
+    ${screenLine(R)}${R && R.grid && R.grid.trays ? ` · <span class="term"${tip(`그리드 통계가 있는 tray ${R.grid.trays}개 기준<br>그리드의 정상 원소에서 유의한 쌍 ${R.grid.signals}개 · 그중 그리드로만 보이는 쌍 ${R.grid.promoted}개`)}>그리드 신호 ${R.grid.signals}쌍</span>` : ""}${R && R.excluded_failed ? ` · <span class="bad-t" style="display:inline">${eggIcon("cracked", 13)}실패 tray ${R.excluded_failed}개 제외</span>` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
     ${errs.map(([k, v]) => `<div class="bad-t">${eggIcon("cracked", 14)} ${NAME[k] || k} 실패 · ${esc(v.error)}</div>`).join("")}</div>`;
 }
 
@@ -666,6 +666,7 @@ const V = {
           ${fld("analysis.screen.retention_min", "영역형 기준 (평활 유지율)", "number", "이 값 이상이면 영역형, 아니면 산발형 · 표시용", 'min="0" max="1" step="0.05"')}
           ${fld("analysis.screen.mode_mass_max", "한 값 쏠림 상한", "number", "넘으면 이산형", 'min="0.5" max="1" step="0.01"')}
           <label class="fld chk"><span>기존 tray 다시 처리<small>정밀 통계 · 맵 지표 채우기</small></span><input data-k="analysis.screen.backfill" type="checkbox" ${f["analysis.screen.backfill"] ? "checked" : ""}></label>
+          <label class="fld chk"><span>기존 tray에 그리드 통계 채우기<small>grid_x · grid_y가 있을 때 · 다시 조회</small></span><input data-k="analysis.grid.backfill" type="checkbox" ${f["analysis.grid.backfill"] ? "checked" : ""}></label>
         </div>
         <div class="dim note" style="margin-top:6px">판정 기준은 저장 후 ‘다시 집계’ 때 반영됩니다. ‘기존 tray 다시 처리’를 켜고 ‘재개’하면 정밀 통계가 없는 tray를 전부 다시 조회합니다. 맵 연속성 판정에는 조회 결과에 position_x · position_y 컬럼이 있어야 합니다.</div>
         <div class="bar" style="margin:16px 0 0"><button class="btn pri" id="fsave">설정 저장</button>
@@ -680,7 +681,7 @@ const V = {
     const NAMES = { "data.date_from": "분석 시작일", "data.date_to": "분석 종료일", "work.max_workers": "최대 워커",
       "work.memory_budget_gb": "메모리 한도", "work.supervisor.db_max_concurrent": "DB 동시 조회 상한",
       "analysis.screen.min_effect": "최소 효과", "analysis.screen.tail_share_max": "꼬리 기여율 상한", "analysis.screen.valley_min": "중간값 비율 하한",
-      "analysis.screen.retention_min": "영역형 기준 (평활 유지율)", "analysis.screen.mode_mass_max": "한 값 쏠림 상한", "analysis.screen.backfill": "기존 tray 다시 처리" };
+      "analysis.screen.retention_min": "영역형 기준 (평활 유지율)", "analysis.screen.mode_mass_max": "한 값 쏠림 상한", "analysis.screen.backfill": "기존 tray 다시 처리", "analysis.grid.backfill": "기존 tray에 그리드 통계 채우기" };
     const res = (el, r) => {
       if (!r.ok) { $(el).innerHTML = `<span class="bad-t">✕ 저장하지 않았습니다 · ${esc(r.message)}</span>`; return; }
       const t = new Date(r.saved_at * 1000).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });

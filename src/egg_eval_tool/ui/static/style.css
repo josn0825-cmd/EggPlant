@@ -874,3 +874,4 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .mghw { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-start; } .mgh b { display: block; font-size: 12.5px; margin-bottom: 6px; } .mgh svg { display: block; height: auto; }
 .mgh small, .mgt small { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.5; } .mgt { flex: 1; min-width: 220px; }
 .mleg span { white-space: nowrap; }
+.tag.gtag { height: 17px; padding: 0 6px; font-size: 10.5px; margin-left: 6px; vertical-align: 1px; }

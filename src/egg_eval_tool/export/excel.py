@@ -38,7 +38,7 @@ MON_COLS = {"group_grade": "등급", "check_code": "항목", "type": "유형", "
             "val_burden": "검증 부담률", "cut_off": "분포와 끊긴 값 비율", "position": "위치 유형", "grid_type": "그리드 유형", "unit": "권장 단위",
             "g_line_k": "그리드 단위 선 위치", "g_alert": "그리드 단위 주의 기준", "g_capture": "그리드 단위 포착률",
             "g_burden": "그리드 단위 부담률", "mate_with": "등급 그리드의 나머지 원소 마지널 비율",
-            "mate_expected": "같은 자리 등급 없는 그리드", "note": "비고"}
+            "mate_expected": "같은 egg의 다른 그리드", "note": "비고"}
 
 
 def monitor_sheets(job: Job) -> dict[str, pd.DataFrame]:

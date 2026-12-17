@@ -22,7 +22,7 @@ from ..state.store import FileStateStore, Status
 
 S2 = "S2_unit_association"
 UNIT_TABLES = ("unit_stats", "unit_assoc", "first_fail", "groups")
-SCREEN_TABLES = ("unit_screen", "unit_checkshape")   # written when the strategy provides them
+SCREEN_TABLES = ("unit_screen", "unit_checkshape", "unit_grid")   # written when the strategy provides them
 
 
 @dataclass
@@ -196,7 +196,7 @@ def unit_context_from(shared: dict, good_grade: str) -> UnitContext:
         bin_edges={k: np.asarray(v, dtype=float) for k, v in s1["bin_edges"].items()},
         sigma_good={k: float(v) if v is not None else float("nan") for k, v in s1["sigma_good"].items()},
         stage_reach=s1["stage_reach"], k_sigma=float(s1.get("k_sigma", 2.0)),
-        bin_edges_version=s1["bin_edges_version"], screen=shared.get("screen"),
+        bin_edges_version=s1["bin_edges_version"], screen=shared.get("screen"), grid=bool(shared.get("grid")),
     )
 
 
@@ -217,9 +217,11 @@ def _worker_job(cfg: dict, base_dir: str) -> Job:
     return _WORKER_CACHE["job"]
 
 
-def s2_unit_status(store: FileStateStore, unit_id: str, bin_version: str, need_screen: bool = False) -> Status:
-    """``need_screen``: also treat a tray committed without screening statistics as not done
-    (``analysis.screen.backfill``: older trays are processed again to fill them in)."""
+def s2_unit_status(store: FileStateStore, unit_id: str, bin_version: str, need_screen: bool = False,
+                   need_grid: bool = False) -> Status:
+    """``need_screen`` / ``need_grid``: also treat a tray committed without screening / grid-mate
+    statistics as not done (``analysis.screen.backfill``, ``analysis.grid.backfill``: older trays are
+    processed again to fill them in)."""
     st = store.get_unit_status(unit_id, S2)
     if st is Status.DONE:
         marker = json.loads((store.unit_dir(unit_id, S2) / "_DONE.json").read_text())
@@ -227,7 +229,14 @@ def s2_unit_status(store: FileStateStore, unit_id: str, bin_version: str, need_s
             return Status.INCOMPLETE
         if need_screen and not marker.get("screen"):
             return Status.INCOMPLETE
+        if need_grid and not marker.get("grid"):
+            return Status.INCOMPLETE
     return st
+
+
+def grid_backfill(cfg: dict) -> bool:
+    g = cfg.get("analysis", {}).get("grid", {}) or {}
+    return bool(g.get("enabled", True) and g.get("backfill", False))
 
 
 def screen_backfill(cfg: dict) -> bool:
@@ -262,6 +271,7 @@ def process_unit(cfg: dict, base_dir: str, unit: dict, shared_payload: dict) -> 
             "gates": [CheckMeta(**c) for c in shared_payload["gates"]],
             "s1": shared_payload["s1"],
             "screen": ScreenParams.from_config(cfg) if (cfg["analysis"].get("screen", {}) or {}).get("enabled", True) else None,
+            "grid": bool((cfg["analysis"].get("grid", {}) or {}).get("enabled", True)),
         }
         uctx = unit_context_from(shared, job.policy.good_grade())
         if DB_SEM is not None:
@@ -296,7 +306,7 @@ def process_unit(cfg: dict, base_dir: str, unit: dict, shared_payload: dict) -> 
             os._exit(17)  # test hook: crash after writing, before commit
         store.commit_unit(unit_ref.unit_id, S2, tmp, meta={
             "bin_edges_version": uctx.bin_edges_version, "unit_time": unit_ref.unit_time, "rows": n_rows,
-            "screen": tables.get("_screen_tag")})
+            "screen": tables.get("_screen_tag"), "grid": tables.get("_grid_tag")})
         tmp = None
         return {"unit_id": unit_ref.unit_id, "status": "done", "seconds": round(time.time() - t0, 3),
                 "load_seconds": round(t_load, 3), "rows": n_rows}

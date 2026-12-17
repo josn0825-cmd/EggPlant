@@ -11,8 +11,8 @@ follow the grids, each measured on the marginal elements of one definition:
                 stacked eggs (``stack_lift``) and stop at the grid borders.
 
 A lift is measured on the odd eggs for places chosen on the even eggs, so picking the busiest places
-does not inflate it. ``mates`` compares, among elements that are *not* of the grade, grids in which
-the grade occurs with grids at the same place in which it does not.
+does not inflate it. ``mates`` compares, among elements that are *not* of the grade, the grids of an
+egg in which the grade occurs with the other grids of the same egg.
 """
 from __future__ import annotations
 
@@ -125,13 +125,14 @@ class Grid:
         aligned = out["align_ratio"] >= align
         out["grid_type"] = ("fixed" if out["stack_lift"] >= lift and aligned else "inner" if out["fold_lift"] >= lift
                             else "whole" if aligned else "")
-        # grid-mates: elements that are not of the grade, in grids with the grade against the same places without
+        # grid-mates: elements that are not of the grade, in grids with the grade against the rest of the same egg
         rest = ok & ~is_g
         has = np.bincount(self.eg[is_g & self.valid], minlength=self.n_eg) > 0
         m = np.bincount(self.eg[band & rest], minlength=self.n_eg).astype(float)
         n = np.bincount(self.eg[rest], minlength=self.n_eg).astype(float)
-        m1, n1 = np.bincount(self.eg_place, m * has, self.n_place), np.bincount(self.eg_place, n * has, self.n_place)
-        m0, n0 = np.bincount(self.eg_place, m * ~has, self.n_place), np.bincount(self.eg_place, n * ~has, self.n_place)
+        E = self.n_eggs                                    # per egg: its grids with the grade against its other grids
+        m1, n1 = np.bincount(self.eg_egg, m * has, E), np.bincount(self.eg_egg, n * has, E)
+        m0, n0 = np.bincount(self.eg_egg, m * ~has, E), np.bincount(self.eg_egg, n * ~has, E)
         okp = (n0 >= 20) & (n1 > 0)
         out["mate_with"] = float(m1[okp].sum() / n1[okp].sum()) if okp.any() else float("nan")
         out["mate_expected"] = float((n1[okp] * m0[okp] / n0[okp]).sum() / n1[okp].sum()) if okp.any() else float("nan")
