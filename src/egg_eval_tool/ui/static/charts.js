@@ -129,14 +129,19 @@ function legend(items) {
   return `<div class="legend">${items.map((i) => `<span><i class="${i.line ? "ln" : ""}" style="background:${i.color}"></i>${i.term ? term(esc(i.label), i.term) : esc(i.label)}</span>`).join("")}</div>`;
 }
 
+/* a click puts the tip away until the pointer moves on (what was pressed has more to say than its tip);
+   data-tip-up: the tip goes above the pointer, for controls whose answer appears right below them */
+let TIP_QUIET = null;
+document.addEventListener("mousedown", (e) => { TIP_QUIET = { x: e.clientX, y: e.clientY }; const t = document.getElementById("tooltip"); if (t) t.style.display = "none"; }, true);
 document.addEventListener("mousemove", (e) => {
   const t = document.getElementById("tooltip");
+  if (TIP_QUIET) { if (Math.hypot(e.clientX - TIP_QUIET.x, e.clientY - TIP_QUIET.y) < 14) return; TIP_QUIET = null; }
   const el = e.target.closest && e.target.closest("[data-tip]");
   if (!el) { t.style.display = "none"; return; }
   t.innerHTML = el.getAttribute("data-tip");
   t.style.display = "block";
   t.style.left = Math.min(e.clientX + 16, innerWidth - t.offsetWidth - 10) + "px";
-  t.style.top = Math.min(e.clientY + 16, innerHeight - t.offsetHeight - 10) + "px";
+  t.style.top = (el.hasAttribute("data-tip-up") ? Math.max(e.clientY - t.offsetHeight - 14, 6) : Math.min(e.clientY + 16, innerHeight - t.offsetHeight - 10)) + "px";
 });
 
 /* progress ring */

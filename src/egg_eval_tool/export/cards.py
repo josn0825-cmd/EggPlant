@@ -29,7 +29,10 @@ def card_tag(job: Job) -> str | None:
     man_p, res = replay_dir(job) / "_manifest.json", job.out_dir / "results"
     if not man_p.exists():
         return None
-    parts = [job.config_hash(), read_json(man_p, {}).get("signature"), man_p.stat().st_mtime_ns]
+    # of the settings only what the cards are computed from: a new date range or worker count keeps them
+    cfg = job.config
+    how = hashlib.sha1(json.dumps([cfg.get("analysis"), cfg.get("policy_params")], sort_keys=True, default=str).encode()).hexdigest()
+    parts = [how, read_json(man_p, {}).get("signature"), man_p.stat().st_mtime_ns]
     for n in ("monitor_def.parquet", "meta_assoc.parquet"):
         parts.append((res / n).stat().st_mtime_ns if (res / n).exists() else 0)
     return hashlib.sha1(repr(parts).encode()).hexdigest()[:16]

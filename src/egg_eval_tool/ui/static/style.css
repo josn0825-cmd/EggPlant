@@ -1022,3 +1022,34 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 /* ---- a card being replaced: the old one stays, dimmed, under the name of the next ---- */
 .mdet.busy > :not(.mload) { opacity: .45; pointer-events: none; transition: opacity .12s; }
 .mload { display: flex; align-items: center; gap: 8px; margin: -4px 0 10px; padding: 7px 10px; border-radius: 8px; background: var(--hi-bg); color: var(--hi-ink); font-size: 12.5px; }
+
+/* ---- loading screen: an egg that rocks and cracks ---- */
+.eggload { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: min(62vh, 520px); text-align: center; opacity: 0; animation: elIn .25s ease .16s forwards; }
+.eggload.now { animation-delay: 0s; }
+.eggload .elart { height: 110px; } .eggload svg { overflow: visible; }
+.eggload .elegg { transform-origin: 0 1.3px; transform-box: view-box; animation: elRock 1.5s ease-in-out infinite; }
+.eggload .elsh { fill: #33302e; opacity: .13; transform-origin: 0 1.42px; transform-box: view-box; animation: elShadow 1.5s ease-in-out infinite; }
+.eggload .elcr { stroke-dasharray: 1; stroke-dashoffset: 1; animation: elCrack 3s ease-in-out infinite; }
+.eggload .elt { font-size: 16px; font-weight: 650; margin-top: 8px; } .eggload .els { color: var(--ink-2); font-size: 13px; }
+.eggload .elh { color: var(--ink-3); font-size: 12px; margin-top: 6px; opacity: 0; animation: elIn .4s ease 3.2s forwards; }
+@keyframes elIn { to { opacity: 1; } }
+@keyframes elRock { 0%, 100% { transform: rotate(-9deg); } 25% { transform: rotate(0deg) translateY(-.06px); } 50% { transform: rotate(9deg); } 75% { transform: rotate(0deg) translateY(-.06px); } }
+@keyframes elShadow { 0%, 50%, 100% { transform: scaleX(1); } 25%, 75% { transform: scaleX(.88); } }
+@keyframes elCrack { 0%, 20% { stroke-dashoffset: 1; } 70%, 88% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 1; } }
+@media (prefers-reduced-motion: reduce) { .eggload .elegg, .eggload .elsh, .eggload .elcr { animation: none; } .eggload .elcr { stroke-dashoffset: 0; } }
+/* ---- something this page asked for is being worked on ---- */
+#reqbar { position: fixed; left: 0; top: 0; height: 3px; width: 100%; z-index: 90; pointer-events: none; opacity: 0; transition: opacity .2s; background: linear-gradient(90deg, transparent, var(--hi), transparent); background-size: 40% 100%; background-repeat: no-repeat; }
+#reqbar.on { opacity: 1; animation: reqRun 1s linear infinite; } @keyframes reqRun { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+.btn.busy { opacity: 1 !important; cursor: progress; }
+.btn .spin { width: 11px; height: 14px; margin: 0 3px 0 1px; flex: none; animation: eggWob .9s ease-in-out infinite; } @keyframes eggWob { 0%, 100% { transform: rotate(-24deg); } 50% { transform: rotate(24deg); } }
+
+/* ---- run controls: state in words, a reason on every button that cannot be pressed ---- */
+.rcbar { margin-bottom: 8px; } .rcbar .rcw { display: inline-flex; } .rcbar .btn { min-width: 108px; justify-content: center; }
+.rcbar .btn:disabled { pointer-events: none; } .rcbar .btn.busy, .rcbar .btn.live { opacity: 1; }
+.rcbar .btn.pri:disabled:not(.busy):not(.live) { opacity: .4; } .rcbar.pending .btn:not(.busy) { opacity: .35; }
+.rclive { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: rcPulse 1.2s ease-in-out infinite; } @keyframes rcPulse { 50% { opacity: .25; transform: scale(.7); } }
+.rcline { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); margin: 0 0 14px; min-height: 22px; }
+.rcline > i { width: 9px; height: 9px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.rcline.run > i { background: var(--hi); animation: rcPulse 1.2s ease-in-out infinite; } .rcline.ok > i { background: var(--hi); }
+.rcline.wait > i { background: var(--s4, #e8a13a); animation: rcPulse .7s ease-in-out infinite; } .rcline.wait { color: var(--ink); font-weight: 600; }
+.rcline.hold > i { background: var(--s4, #e8a13a); } .rcline.warn > i { background: var(--lo); } .rcline.warn { color: var(--lo-ink); }

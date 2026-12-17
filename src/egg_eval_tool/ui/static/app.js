@@ -22,8 +22,11 @@ const api = {
   },
   has(p) { const h = (isDetailPath(p) ? DETC : GETC).get(p); return !!h && h.gen === ((STATUS && STATUS.results && STATUS.results.generated) || 0); },
   async post(p, b) { GETC.clear();
-    const r = await fetch(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) });
-    const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j;
+    reqBusy(1);
+    try {
+      const r = await fetch(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b || {}) });
+      const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j;
+    } finally { reqBusy(-1); }
   },
 };
 /* Cards likely to be opened next, asked for ahead when the browser is idle. The server only hands
@@ -49,7 +52,7 @@ const TITLES = { overview: "요약", run: "실행", signals: "신호 탐색", gr
 /* screens that were merged into the signal explorer: old links keep working */
 const MOVED = { proposals: () => "#monitor", sweetspot: () => "#monitor", ranking: () => "#signals", grade: (p) => "#signals/grade" + (p ? "/" + encodeURIComponent(p) : ""), firstfail: (p) => "#signals/fail" + (p ? "/" + encodeURIComponent(p) : ""),
   cases: (p) => "#signals" + (p && p !== "opposite" ? "?c=" + p : "") };
-const STATE = { running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패", idle: "대기" };
+const STATE = { cut: "끊김 · 이어서 실행 필요", running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패", idle: "대기" };
 const CASE = { case1: ["판정항목", "c1"], case2: ["타 아이템", "c2"], case3: ["신규 아이템", "c3"], case1_weak: ["재검토", "cw"], screened: ["가비지 후보", "cg"] };
 /* why a pair was set aside by the signal screening */
 const SCREEN = {
@@ -111,6 +114,28 @@ function setSource(s) {
     : `<span class="tag fx" title="집계가 끝나기 전이라 미리 만든 샘플 결과를 보여 줍니다${demo ? "<br>" + esc(demo) : ""}">${demo ? "데모 · " : ""}샘플 결과</span>`;
 }
 function view(html) { $("#view").innerHTML = html; }
+/* The loading screen of a sheet: an egg that rocks and cracks while the sheet's data is fetched.
+   It fades in after a moment, so a sheet that is ready at once never flashes it. */
+const EGG_PATH = "M0 -1.3C.75 -1.3 1 -.2 1 .35 1 .95 .55 1.3 0 1.3-.55 1.3-1 .95-1 .35-1-.2-.75-1.3 0-1.3Z";
+const LOADING = { overview: "요약을 준비하고 있어요", run: "실행 상태를 확인하고 있어요", signals: "신호 목록을 불러오고 있어요", gradecard: "등급 카드를 준비하고 있어요",
+  monitor: "후보와 표본을 준비하고 있어요", decided: "확정 목록을 불러오고 있어요", evidence: "근거 패키지를 불러오고 있어요", storage: "저장소 크기를 재고 있어요", config: "설정을 읽고 있어요" };
+function eggLoader(sub, now) {
+  return `<div class="eggload${now ? " now" : ""}"><div class="elart"><svg viewBox="-1.5 -1.7 3 3.4" width="92" height="104" aria-hidden="true"><ellipse class="elsh" cx="0" cy="1.42" rx=".85" ry=".13"/>
+    <g class="elegg"><path d="${EGG_PATH}" fill="#fff6df" stroke="#33302e" stroke-opacity=".35" stroke-width=".06"/><path class="elcr" d="M-.98 .1l.3-.22 .26 .3 .3-.34 .28 .3 .3-.26 .5 .22" fill="none" stroke="#33302e" stroke-opacity=".55" stroke-width=".07" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/>
+    <ellipse cx="-.38" cy="-.62" rx=".16" ry=".3" fill="#fff" opacity=".8" transform="rotate(-22 -.38 -.62)"/></g></svg></div>
+    <b class="elt">달걀을 품는 중이에요</b><span class="els">${esc(sub || "화면을 준비하고 있어요")}</span><span class="elh">처음 열 때나 설정을 바꾼 직후에는 조금 더 걸릴 수 있어요</span></div>`;
+}
+/* a thin moving line at the top while the server is working on something this page sent (a command, a save) */
+let REQ_N = 0;
+function reqBusy(d) { REQ_N = Math.max(0, REQ_N + d); const b = $("#reqbar"); if (b) b.classList.toggle("on", REQ_N > 0); }
+/* a button that was pressed: shows it at once, cannot be pressed twice, comes back when the work is done */
+async function pressed(btn, label, work) {
+  if (!btn || btn.classList.contains("busy")) return undefined;
+  const html = btn.innerHTML, was = btn.disabled;
+  btn.classList.add("busy"); btn.disabled = true; btn.innerHTML = `<span class="spin"></span>${esc(label)}`;
+  try { return await work(); }
+  finally { if (btn.isConnected) { btn.classList.remove("busy"); btn.disabled = was; btn.innerHTML = html; } }
+}
 
 /* inline-bar list: cols = [{w, html(row)}], fill(row) -> 0..1, color */
 function list(rows, cols, opts = {}) {
@@ -170,11 +195,12 @@ function impactTable(rows) {
 }
 
 /* ------------------------------------------------------------ header */
-async function refreshHeader() {
+async function refreshHeader(have) {
   try {
-    STATUS = await api.get("/api/status");
+    STATUS = have && have.status ? have : await api.get("/api/status");
     const st = STATUS.status || {};
-    const s = STATUS.worker_alive ? (st.state || "running") : (st.state || "idle");
+    const moving = !!st.updated && Date.now() / 1000 - st.updated < 30;
+    const s = STATUS.worker_alive ? (st.state || "running") : ["running", "paused", "stopping"].includes(st.state) && !moving ? "cut" : (st.state || "idle");
     const p = $("#state");
     p.className = "pill " + s + (["completed", "idle"].includes(s) && !STATUS.worker_alive ? " hide" : "");
     p.lastElementChild.textContent = (STATE[s] || s) + (st.units_total ? ` · ${st.units_done}/${st.units_total}` : "");
@@ -242,7 +268,8 @@ async function criteriaCard(el) {
   };
   const cl = $("#critclear", el); if (cl) cl.onclick = async () => {
     if (!cl.dataset.armed) { cl.dataset.armed = 1; cl.textContent = "정말 비우기?"; setTimeout(() => { if (cl.isConnected) { delete cl.dataset.armed; cl.textContent = "비우기"; } }, 2500); return; }
-    const r = await api.post("/api/criteria/clear").catch((e) => ({ ok: false, message: e.message }));
+    const r = await pressed(cl, "비우는 중…", () => api.post("/api/criteria/clear").catch((e) => ({ ok: false, message: e.message })));
+    if (!r) return;
     CRIT.msg = null; notify(r.ok ? "기준표를 비웠습니다" : r.message, !r.ok); criteriaCard(el);
   };
 }
@@ -330,7 +357,8 @@ function critModal(card) {
   wrap.addEventListener("click", (e) => { if (!e.target.closest("td")) { const f = wrap.querySelector("td[data-r='0'][data-c='0']"); if (f) f.focus(); } });
   $("#cclr", bg).onclick = () => { CRIT.grid[tab] = []; P = null; grid(); tabs(); status(); reparse(true); };
   $("#csave", bg).onclick = async () => {
-    const r = await api.post("/api/criteria/save", { envs: [0, 1].map((i) => ({ name: `환경${i + 1}`, text: text(CRIT.grid[i]) })) }).catch((e) => ({ ok: false, message: e.message }));
+    const r = await pressed($("#csave", bg), "저장 중…", () => api.post("/api/criteria/save", { envs: [0, 1].map((i) => ({ name: `환경${i + 1}`, text: text(CRIT.grid[i]) })) }).catch((e) => ({ ok: false, message: e.message })));
+    if (!r) return;
     if (!r.ok) return notify(r.message || "저장 실패");
     CRIT.grid = [[], []]; CRIT.msg = { ok: true, html: `<b>✓ 저장 완료</b> · ${(r.envs || []).map((x) => `${esc(x.name)} ${x.rows}행`).join(" · ")}` };
     close(); criteriaCard(card);
@@ -347,6 +375,92 @@ const clock = (t) => { const d = new Date(t * 1000), n = new Date(), same = d.to
   return same ? `오늘 ${tm}` : `${d.getMonth() + 1}/${d.getDate()} ${tm}`; };
 const hm = (sec) => sec == null ? "–" : sec < 60 ? `${fmt(sec, 0)}초` : sec < 3600 ? `${Math.round(sec / 60)}분` :
   `${Math.floor(sec / 3600)}시간 ${Math.round((sec % 3600) / 60)}분`;
+/* ---- the run's controls: what state the run is in, what each button will do, and why one cannot be pressed ----
+   A command does not take effect at once (the work program has to start; a pause or stop waits for the trays
+   in hand). The controls say so the moment a button is pressed and keep saying it until the run has followed. */
+let RUNCMD = null, RUNFAST = null, RUNPREV = null;
+const RUNBUSY = {};
+function runMode(st) {
+  const s = st.status || {}, ctl = st.control || "run", state = s.state || "idle";
+  // a run started elsewhere (another window, the command line) is not this server's process, but its status keeps moving
+  const elsewhere = !st.worker_alive && ["running", "paused", "stopping"].includes(state) && !!s.updated && Date.now() / 1000 - s.updated < 30;
+  const alive = !!st.worker_alive || elsewhere;
+  const busy = s.governor ? (s.governor.busy || 0) : (s.current || []).length;
+  if (!alive) {
+    const cut = ["running", "paused", "stopping"].includes(state);            // the status says so, but no work program is there
+    const kind = state === "completed" ? "done" : state === "idle" || !(s.units_total || s.units_done) ? "idle" : "resumable";
+    return { mode: "off", kind, cut, state, busy: 0 };
+  }
+  if (ctl === "stop") return { mode: "stopping", busy, state };
+  if (ctl === "pause") return { mode: busy > 0 ? "pausing" : "paused", busy, state };
+  // the work program is up but has not written its own status yet (the status on file is the previous run's)
+  if (state !== "running" || (st.worker_pid && s.pid && s.pid !== st.worker_pid)) return { mode: "starting", busy, state };
+  return { mode: "running", busy, state };
+}
+function runControls(st) {
+  const s = st.status || {}, M = runMode(st), P = RUNCMD;
+  // a command counts as followed once the server reports the control it set (or the run is gone)
+  if (P && P.sent) {
+    const ctl = st.control || "run", alive = !!st.worker_alive;
+    const followed = P.cmd === "pause" ? ctl === "pause" || !alive : P.cmd === "stop" ? ctl === "stop" || !alive : alive && ctl === "run";
+    if (followed || P.failed || Date.now() - P.t > 20000) RUNCMD = null;
+  }
+  const pend = RUNCMD, slow = pend && Date.now() - pend.t > 8000;
+  if (!pend && RUNPREV && RUNPREV !== M.mode) {                                 // the run has followed: say so once
+    const said = { "starting>running": "실행을 시작했어요", "pausing>paused": "일시정지했어요", "stopping>off": "중지했어요 · 처리한 tray는 보존됩니다", "paused>running": "다시 진행합니다", "pausing>running": "다시 진행합니다" }[RUNPREV + ">" + M.mode];
+    if (said) notify(said, false);
+  }
+  RUNPREV = M.mode;
+  const IC = { play: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5l12 7-12 7z"/></svg>`, pause: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>`,
+    stop: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>` };
+  const spin = `<span class="spin"></span>`;
+  const mainLabel = M.mode === "off" ? { idle: "시작", resumable: "이어서 실행", done: "다시 실행" }[M.kind] : ["pausing", "paused"].includes(M.mode) ? "재개" : M.mode === "starting" ? "시작하는 중…" : M.mode === "stopping" ? "이어서 실행" : "실행 중";
+  const B = {
+    main: { cmd: M.mode === "off" ? "start" : "resume", label: mainLabel, icon: M.mode === "starting" ? spin : M.mode === "running" ? `<i class="rclive"></i>` : IC.play,
+      on: M.mode === "off" || M.mode === "pausing" || M.mode === "paused", pri: true, wait: M.mode === "starting",
+      why: { starting: "시작하는 중이에요. 잠시만 기다려 주세요", running: "이미 실행 중이에요", stopping: "중지가 끝나면 다시 시작할 수 있어요" }[M.mode],
+      does: { idle: "tray 목록을 확인한 뒤 분석을 시작합니다", resumable: "남은 tray부터 이어서 처리합니다 · 끝난 tray는 건너뜁니다", done: "새로 들어온 tray가 있으면 그것만 추가로 처리합니다" }[M.kind] || "멈춘 곳부터 이어서 진행합니다" },
+    pause: { cmd: "pause", label: M.mode === "pausing" ? "일시정지하는 중…" : M.mode === "paused" ? "일시정지됨" : "일시정지", icon: M.mode === "pausing" ? spin : IC.pause, on: M.mode === "running", wait: M.mode === "pausing",
+      why: { off: "실행 중일 때만 일시정지할 수 있어요", starting: "준비가 끝나면 누를 수 있어요", pausing: "이미 일시정지하는 중이에요", paused: "이미 일시정지되어 있어요 · 계속하려면 ‘재개’", stopping: "중지하는 중이에요" }[M.mode],
+      does: "처리 중인 tray는 마치고 멈춥니다 · ‘재개’로 이어서 진행" },
+    stop: { cmd: "stop", label: M.mode === "stopping" ? "중지하는 중…" : "중지", icon: M.mode === "stopping" ? spin : IC.stop, on: ["starting", "running", "pausing", "paused"].includes(M.mode), wait: M.mode === "stopping",
+      why: { off: "실행 중이 아니에요", stopping: "이미 중지하는 중이에요" }[M.mode],
+      does: "처리 중인 tray를 마치고 끝냅니다 · 처리한 tray는 보존되고 나중에 이어서 실행할 수 있어요" },
+  };
+  const btn = (k) => {
+    const b = B[k], mine = pend && pend.key === k, on = b.on && !pend;
+    const why = pend ? (mine ? "요청을 보내는 중이에요" : "다른 요청을 처리하는 중이에요 · 곧 다시 누를 수 있어요") : b.why;
+    return `<span class="rcw" data-tip-up${tip(on ? esc(b.does) : `<b>지금은 누를 수 없어요</b><br>${esc(why || "")}`)}><button class="btn ${b.pri && (on || mine || M.mode === "running" || M.mode === "starting") ? "pri" : ""} ${mine || (b.wait && !pend) ? "busy" : ""} ${!on && !mine && M.mode === "running" && k === "main" ? "live" : ""}" data-cmd="${b.cmd}" data-key="${k}" data-label="${esc(b.label)}" ${on ? "" : "disabled"}>${mine ? spin : b.icon}${mine ? "요청 중…" : b.label}</button></span>`;
+  };
+  const done = s.units_done ?? 0, total = s.units_total ?? 0;
+  const line = pend ? [slow ? "warn" : "wait", slow ? "요청은 보냈는데 응답이 늦어지고 있어요 · 화면은 자동으로 갱신됩니다" : `‘${pend.label}’ 요청을 보내는 중이에요…`]
+    : M.mode === "starting" ? ["wait", "시작하는 중이에요 · 작업 프로그램을 띄우고 tray 목록을 확인합니다 (수 초 ~ 수십 초)"]
+    : M.mode === "running" ? ["run", "실행 중이에요 · 일시정지나 중지는 처리 중인 tray를 마친 뒤에 적용됩니다"]
+    : M.mode === "pausing" ? ["wait", `일시정지하는 중이에요 · 처리 중인 tray ${M.busy}개를 마치면 멈춥니다`]
+    : M.mode === "paused" ? ["hold", "일시정지했어요 · ‘재개’를 누르면 멈춘 곳부터 이어서 진행합니다"]
+    : M.mode === "stopping" ? ["wait", `중지하는 중이에요 · 처리 중인 tray${M.busy ? ` ${M.busy}개` : ""}를 마치면 끝납니다. 처리한 tray는 보존됩니다`]
+    : M.cut ? ["warn", `실행이 중간에 끊겼어요 (작업 프로그램이 꺼져 있음) · ‘이어서 실행’을 누르면 남은 tray ${Math.max(total - done, 0).toLocaleString()}개부터 진행합니다`]
+    : M.kind === "idle" ? ["idle", "아직 실행하지 않았어요 · ‘시작’을 누르면 tray 목록을 확인한 뒤 분석을 시작합니다"]
+    : M.kind === "done" ? ["ok", "분석이 끝났어요 · ‘다시 실행’은 새로 들어온 tray가 있을 때만 필요합니다"]
+    : ["hold", `${STATE[M.state] || M.state} · tray ${done.toLocaleString()} / ${total.toLocaleString()}개까지 처리했어요. ‘이어서 실행’으로 남은 tray를 처리합니다`];
+  return `<div class="bar rcbar ${pend ? "pending" : ""}">${btn("main")}${btn("pause")}${btn("stop")}</div>
+    <div class="rcline ${line[0]}" role="status"><i></i><span>${esc(line[1])}</span></div>`;
+}
+/* a control button was pressed: show it at once, send it, and keep the controls locked until the server has taken it */
+async function runCommand(cmd, label, draw) {
+  if (RUNCMD) return;
+  const key = cmd === "pause" ? "pause" : cmd === "stop" ? "stop" : "main";
+  RUNCMD = { cmd, key, label: label || cmd, t: Date.now(), sent: false, wasAlive: !!(STATUS && STATUS.worker_alive) };
+  const top = $("#run-top .rcbar");
+  if (top && STATUS) { const box = top.parentElement, tmp = document.createElement("div"); tmp.innerHTML = runControls(STATUS); box.querySelector(".rcline").remove(); top.replaceWith(...tmp.children); }
+  try {
+    const r = await api.post("/api/control", { command: cmd });
+    if (r && r.ok === false) { RUNCMD.failed = true; notify(r.message === "already running" ? "이미 실행 중이에요" : r.message || "요청을 처리하지 못했어요"); }
+  } catch (e) { if (RUNCMD) RUNCMD.failed = true; notify(e instanceof TypeError ? "요청을 보내지 못했어요 · 서버에 연결할 수 없습니다" : e.message); }
+  if (RUNCMD) RUNCMD.sent = true;
+  draw().catch(() => {});
+}
+
 function progressBlock(s, st) {
   const P = s.progress, now = Date.now() / 1000;
   const alive = st.worker_alive, state = s.state || "idle";
@@ -362,7 +476,9 @@ function progressBlock(s, st) {
   else if (state === "completed" || (P && P.state === "finished")) {
     mood = "chick"; head = `다 끝났어요 · ${hm(s.elapsed_seconds)} 걸렸어요`;
     sub = P && P.rate_overall_per_min ? `평균 ${fmt(P.rate_overall_per_min, 1)} tray/분` : "";
-  } else if (paused) { mood = "sleepy"; head = "일시정지 중이에요"; sub = "재개를 누르면 이어서 품어요"; }
+  } else if (alive && st.control === "stop") { mood = "sleepy"; head = "마무리하는 중이에요"; sub = "처리 중인 tray를 마치면 멈춰요 · 처리한 tray는 보존돼요"; }
+  else if (paused) { mood = "sleepy"; head = "일시정지 중이에요"; sub = "재개를 누르면 이어서 품어요"; }
+  else if (alive && !total) { mood = "plain"; head = "품을 준비를 하고 있어요"; sub = "tray 목록을 확인하고 구간을 정하는 중이에요 (검증 · 프로파일)"; }
   else if (alive && P && total) {
     const eta = left == null ? "남은 시간 계산 중" : `약 ${hm(left)} 남았어요`;
     const tight = { mem_pause: "메모리가 빠듯해서 새 둥지는 잠시 미뤄요", mem_shrink: "메모리가 빠듯해서 둥지를 줄였어요", mem_kill: "메모리가 모자라 둥지를 급히 비웠어요" }[g && g.admission];
@@ -545,6 +661,7 @@ const V = {
     criteriaCard($("#crit"));
     const draw = async () => {
       const st = await api.get("/api/status"); STATUS = st;
+      refreshHeader(st);                                   // the header says the same as this sheet, at the same moment
       const s = st.status || {}, p = s.units_total ? (s.units_done || 0) / s.units_total : 0;
       const stg = s.stages || {}, ph = s.phase || "";
       const B = st.basis && st.basis.stale ? st.basis : null;
@@ -573,16 +690,11 @@ const V = {
       const R = st.results || {}, nNew = (R.cases || {}).case3;
       const fin = finished ? `<div class="grid"><a class="finline" href="#overview">${eggIcon("chick", 40)}<div><b>다 낳았어요!${nNew ? ` 신규 아이템 ${nNew.toLocaleString()}개가 기다려요` : " 결과를 확인하세요"}</b>
           <small>tray ${(R.units ?? s.units_done ?? 0).toLocaleString()}개${R.scored != null ? ` · 유의 ${R.scored.toLocaleString()}쌍` : ""}${R.screen && R.screen.screened ? ` · 가비지 ${R.screen.screened.toLocaleString()}쌍 제외` : ""}</small></div><span class="btn pri">요약 보기 →</span></a></div>` : "";
-      $("#run-top").innerHTML = (fin + `<div class="grid"><div class="card s12 runtop" style="display:flex;gap:32px;align-items:center;flex-wrap:wrap">
+      $("#run-top").innerHTML = (fin + `<div class="grid"><div class="card s12 runtop" style="display:flex;gap:32px;align-items:flex-start;flex-wrap:wrap">
           ${eggPile(p, fmt(p * 100, 0) + "%", `${s.units_done ?? 0} / ${s.units_total ?? "–"} tray`, s.units_total,
             finished)}
           <div style="flex:1;min-width:280px">
-            <div class="bar">
-              <button class="btn pri" data-cmd="start" ${st.worker_alive ? "disabled" : ""}><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5l12 7-12 7z"/></svg>시작</button>
-              <button class="btn" data-cmd="pause" ${st.worker_alive ? "" : "disabled"}><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>일시정지</button>
-              <button class="btn" data-cmd="resume">재개</button>
-              <button class="btn" data-cmd="stop" ${st.worker_alive ? "" : "disabled"}>중지</button>
-            </div>
+            ${runControls(st)}
             ${progressBlock(s, st)}
             </div></div></div></div>`);
       $("#run-rest").innerHTML = (`<div class="grid"><div class="card s12"><h3>단계<span class="sp"></span>
@@ -600,30 +712,31 @@ const V = {
         ${workersCard(s, st)}
         ${logCard(st.log || [])}`);
       $$("#logf button").forEach((b) => b.onclick = () => { LOGF = b.dataset.lf; draw().catch(() => {}); });
-      const rf = $("#retryfail"); if (rf) rf.onclick = async () => {
-        rf.disabled = true;
-        const r = await api.post("/api/control", { command: "resume" }).catch((e) => ({ ok: false, message: e.message }));
-        notify(r.ok ? "실패 tray를 다시 처리합니다" : r.message, !r.ok); draw().catch(() => {});
+      // these three keep their "working" look across the sheet's own redraws (RUNBUSY), until the answer is in
+      const act = (id, label, work) => {
+        const b = $("#" + id); if (!b) return;
+        if (RUNBUSY[id]) { b.classList.add("busy"); b.disabled = true; b.innerHTML = `<span class="spin"></span>${esc(RUNBUSY[id])}`; return; }
+        b.onclick = async () => {
+          RUNBUSY[id] = label; b.classList.add("busy"); b.disabled = true; b.innerHTML = `<span class="spin"></span>${esc(label)}`;
+          try { await work(); } finally { delete RUNBUSY[id]; draw().catch(() => {}); }
+        };
       };
-      const ra = $("#reagg"); if (ra) ra.onclick = async () => {
-        ra.disabled = true; ra.textContent = "집계 중…";
+      act("retryfail", "요청 중…", () => runCommand("resume", "실패 tray 다시 시도", draw));
+      act("reagg", "집계 시작 중…", async () => {
         const r = await api.post("/api/aggregate").catch((e) => ({ ok: false, message: e.message }));
-        notify(r.ok ? "다시 집계를 시작했습니다 · 단계 표시로 진행을 확인하세요" : r.message, !r.ok); draw().catch(() => {});
-      };
-      const xb = $("#xlsx"); if (xb) xb.onclick = async () => {
-        xb.disabled = true;
+        notify(r.ok ? "다시 집계를 시작했습니다 · 단계 표시로 진행을 확인하세요" : r.message, !r.ok);
+      });
+      act("xlsx", "엑셀 만드는 중…", async () => {
         const r = await api.post("/api/export_excel").catch((e) => ({ ok: false, message: e.message }));
-        xb.disabled = false;
         if (!r.ok) return notify(r.message);
         if (window.DEMO_MODE) return notify(r.message || "데모에서는 엑셀을 만들지 않습니다");
         const a = document.createElement("a"); a.href = "/download/" + encodeURIComponent(r.name); a.download = r.name; a.click();
         notify(`엑셀 저장 · ${r.path}`, false);
-      };
-      $$("button[data-cmd]").forEach((b) => b.addEventListener("click", async () => {
-        b.disabled = true;
-        try { await api.post("/api/control", { command: b.dataset.cmd }); } catch (e) { notify(e.message); }
-        setTimeout(() => draw().catch(() => {}), 600);
-      }));
+      });
+      $$("button[data-cmd]").forEach((b) => b.addEventListener("click", () => runCommand(b.dataset.cmd, b.dataset.label, draw)));
+      // while a command is taking effect the sheet follows it closely
+      const M = runMode(st);
+      if (RUNCMD || ["starting", "pausing", "stopping"].includes(M.mode)) { clearTimeout(RUNFAST); RUNFAST = setTimeout(() => { if (location.hash.startsWith("#run")) draw().catch(() => {}); }, 700); }
     };
     await draw();
     TIMER = setInterval(() => draw().catch(() => {}), 2000);
@@ -664,12 +777,14 @@ const V = {
           <button class="btn sm" id="retire" title="확인 후에만 실행됩니다">요약 전환</button></div>` : ""}</div></div>`);
     $$("[data-clean]").forEach((b) => b.onclick = async () => {
       if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = "정말 지우기?"; return; }
-      const r = await api.post("/api/storage/cleanup", { keys: [b.dataset.clean] }).catch((e) => ({ ok: false, message: e.message }));
+      const r = await pressed(b, "지우는 중…", () => api.post("/api/storage/cleanup", { keys: [b.dataset.clean] }).catch((e) => ({ ok: false, message: e.message })));
+      if (!r) return;
       notify(r.ok ? "정리했습니다" : r.message, !r.ok); route();
     });
     const rt = $("#retire"); if (rt) rt.onclick = async () => {
       if (!rt.dataset.armed) { rt.dataset.armed = 1; rt.textContent = `${s.oldest_weeks[0]} 전환 확인`; return; }
-      const r = await api.post("/api/storage/retire", { n: 1 }).catch((e) => ({ ok: false, message: e.message }));
+      const r = await pressed(rt, "전환하는 중…", () => api.post("/api/storage/retire", { n: 1 }).catch((e) => ({ ok: false, message: e.message })));
+      if (!r) return;
       notify(r.ok ? `전환함 · ${(r.weeks || []).join(", ")}` : r.message, !r.ok); route();
     };
   },
@@ -751,7 +866,7 @@ const V = {
         : `<span class="bad-t">✕ 데이터 소스 확인 실패 · ${esc(r.message)}</span>`;
       b.disabled = false; b.textContent = "데이터 소스 확인";
     };
-    const fx = $("#fx"); if (fx) fx.onclick = async () => { try { await api.post("/api/fixtures"); $("#msg").innerHTML = `<span class="ok-t">다시 만들었습니다</span>`; } catch (e) { notify(e.message); } };
+    const fx = $("#fx"); if (fx) fx.onclick = () => pressed(fx, "만드는 중…", async () => { try { await api.post("/api/fixtures"); $("#msg").innerHTML = `<span class="ok-t">다시 만들었습니다</span>`; } catch (e) { notify(e.message); } });
   },
 };
 
@@ -766,7 +881,7 @@ async function route() {
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + navKey));
   $("#title").textContent = TITLES[key];
   $("#subnav").innerHTML = navKey === "evidence" ? `<div class="seg mini"><a class="${key === "evidence" ? "on" : ""}" href="#evidence">근거 패키지</a><a class="${key === "storage" ? "on" : ""}" href="#storage">저장소</a></div>` : "";
-  view(`<div class="empty loading"><span class="spin"></span>불러오는 중…</div>`);
+  view(eggLoader(LOADING[key], !STATUS));
   try { await V[key](param ? decodeURIComponent(param) : undefined); } catch (e) { view(`<div class="card"><div class="bad-t">${esc(e.message)}</div></div>`); }
 }
 addEventListener("hashchange", route);

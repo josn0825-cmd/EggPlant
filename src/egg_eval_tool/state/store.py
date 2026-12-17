@@ -109,6 +109,7 @@ _VERIFIED: dict[str, tuple] = {}
 
 
 _LISTED: dict = {}
+_MARKED: dict[str, dict[str, str]] = {}      # stage folder -> {unit folder: unit id} of units seen committed
 
 
 def verified(directory: Path, marker: dict | None) -> bool:
@@ -207,10 +208,16 @@ class FileStateStore:
         self.log("unit_marked_incomplete", unit=unit_id, stage=stage)
 
     LIST_TTL = 30.0
+    LIST_TTL_MARKED = 300.0   # unverified listings follow the folder's change time; this is only a fallback
 
-    def list_done(self, stage: str) -> list[str]:
-        """Verified committed units. Re-scanned only when the stage folder changes (a commit or a
-        removal renames a folder in it) or after ``LIST_TTL`` seconds."""
+    def list_done(self, stage: str, verify: bool = True) -> list[str]:
+        """Committed units. Re-scanned only when the stage folder changes (a commit or a
+        removal renames a folder in it) or after ``LIST_TTL`` seconds.
+
+        ``verify=True`` (the pipeline): a unit counts only if its files match the checksum in its
+        marker; the first scan of a process reads every file. ``verify=False`` (screens that show
+        counts and lists): a unit counts when its marker is there. No data file is opened, and a
+        marker is read once per process, so a start-up with thousands of trays stays quick."""
         base = self.root / "units" / _safe(stage)
         if not base.exists():
             return []
@@ -218,13 +225,31 @@ class FileStateStore:
             mt = base.stat().st_mtime_ns
         except OSError:
             mt = None
-        key = str(base)
+        key = (str(base), bool(verify))
         hit = _LISTED.get(key)
-        if hit and hit[0] == mt and time.time() - hit[1] < self.LIST_TTL:
+        if hit and hit[0] == mt and time.time() - hit[1] < (self.LIST_TTL if verify else self.LIST_TTL_MARKED):
             return list(hit[2])
-        out = self._scan_done(base)
+        out = self._scan_done(base) if verify else self._scan_marked(base)
         _LISTED[key] = (mt, time.time(), out)
         return list(out)
+
+    def _scan_marked(self, base: Path) -> list[str]:
+        seen = _MARKED.setdefault(str(base), {})
+        try:
+            names = sorted(e.name for e in os.scandir(base) if not e.name.startswith(".") and e.is_dir())
+        except OSError:
+            return []
+        for gone in set(seen) - set(names):
+            seen.pop(gone, None)
+        out = []
+        for n in names:
+            if n not in seen:
+                marker = read_json(base / n / MARKER, None)
+                if not marker or not marker.get("checksum"):
+                    continue                              # not committed (yet): looked at again next time
+                seen[n] = marker.get("unit_id", n)
+            out.append(seen[n])
+        return out
 
     def _scan_done(self, base: Path) -> list[str]:
         out = []
