@@ -266,6 +266,7 @@ function verdictOf(grade, m, ctype, gate, cont) {
   return { big, badge, pts };
 }
 async function renderDetail(el, grade, check, opts = {}) {
+  gcFocus(grade);
   const tok = (el._tok = (el._tok || 0) + 1);
   el.innerHTML = `<div class="empty loading"><span class="spin"></span>불러오는 중…</div>`;
   try {

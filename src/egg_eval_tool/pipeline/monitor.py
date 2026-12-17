@@ -483,6 +483,9 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
     s = {"seconds": round(time.time() - t0, 2), "pairs": int(len(df)), "defined": int(df["capture"].notna().sum()) if len(df) else 0,
          "grades": int(df["group_grade"].nunique()) if len(df) else 0}
     s["background"] = build_background(job, out_dir, sm)
+    from .gradecard import build_cards
+
+    s["cards"] = build_cards(job, out_dir, sm)
     s.update(family_tokens=int(mcfg(job).get("family_tokens", 3)), folded=int((df["family_of"] != "").sum()) if len(df) else 0)
     s.update(per_grade=int(mcfg(job)["per_grade"]), max_checks=int(mcfg(job)["max_checks"]), cut_by_budget=int(pairs.attrs.get("cut", 0)))
     s.update(replay_trays=len(sm.rc.units) if sm else 0, replay_elements=int(sm.rc.n) if sm else 0,

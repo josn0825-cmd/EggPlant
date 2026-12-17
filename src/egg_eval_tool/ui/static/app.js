@@ -20,7 +20,7 @@ const api = {
     const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || r.statusText); return j;
   },
 };
-const TITLES = { overview: "요약", run: "실행", signals: "신호 탐색", monitor: "모니터링 정의", decided: "확정 목록", evidence: "근거 패키지", storage: "저장소", config: "설정" };
+const TITLES = { overview: "요약", run: "실행", signals: "신호 탐색", gradecard: "등급 카드", monitor: "모니터링 정의", decided: "확정 목록", evidence: "근거 패키지", storage: "저장소", config: "설정" };
 /* screens that were merged into the signal explorer: old links keep working */
 const MOVED = { proposals: () => "#monitor", sweetspot: () => "#monitor", ranking: () => "#signals", grade: (p) => "#signals/grade" + (p ? "/" + encodeURIComponent(p) : ""), firstfail: (p) => "#signals/fail" + (p ? "/" + encodeURIComponent(p) : ""),
   cases: (p) => "#signals" + (p && p !== "opposite" ? "?c=" + p : "") };
@@ -508,6 +508,7 @@ function workersCard(s, st) {
 
 /* ------------------------------------------------------------ views */
 const V = {
+  gradecard: (p) => viewGradeCard(p),
   monitor: (p) => viewMonitor(p),
   decided: () => viewDecided(),
   overview: () => viewOverview(),
@@ -762,5 +763,6 @@ addEventListener("hashchange", route);
   });
 })();
 addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+gcMount();
 refreshHeader().then(route).then(() => navCount());
 setInterval(refreshHeader, 4000);
