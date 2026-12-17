@@ -238,11 +238,30 @@ def snapshot_results(job: Job) -> dict:
 
 # --------------------------------------------------------------------------- storage budget
 def _size(p: Path) -> int:
-    if not p.exists():
+    """Bytes under ``p``. Walks with ``os.scandir``: where the folder listing already carries the
+    sizes (Windows) no file is touched one by one."""
+    import os
+
+    try:
+        if not p.is_dir():
+            return p.stat().st_size if p.exists() else 0
+    except OSError:
         return 0
-    if p.is_file():
-        return p.stat().st_size
-    return sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+    total, stack = 0, [str(p)]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(e.path)
+                        elif e.is_file(follow_symlinks=False):
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
 
 
 def storage_usage(job: Job) -> dict:
@@ -259,7 +278,12 @@ def storage_usage(job: Job) -> dict:
         "ai_bundle": _size(o / "ai_bundle"),
         "reports": sum(_size(p) for p in o.glob("report_*.xlsx")) if o.exists() else 0,
     }
-    parts["state_other"] = max(_size(s) - sum(parts[k] for k in ("unit_trays", "stats_weekly", "replay", "longterm")), 0)
+    # the rest of the state folder: everything beside the four folders counted above (no second walk over them)
+    named = {"units", "stats_weekly", "replay", "longterm"}
+    try:
+        parts["state_other"] = sum(_size(c) for c in s.iterdir() if c.name not in named) if s.exists() else 0
+    except OSError:
+        parts["state_other"] = 0
     total = sum(parts.values())
     w = job.config["work"]
     target, mx = float(w["storage_target_gb"]) * GB, float(w["storage_max_gb"]) * GB

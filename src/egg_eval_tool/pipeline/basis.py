@@ -24,29 +24,48 @@ def _s(v: Any) -> str:
     return "" if v is None else str(v)
 
 
-def current(job) -> dict:
+def current(job, wait: bool = True) -> dict:
+    """The parts of the settings results depend on. ``wait=False`` (the status poll): when the check
+    catalog is not in memory yet it is left out (``criteria`` None, ``pending`` True) instead of read."""
     cfg = job.config
     data, an = cfg.get("data") or {}, cfg.get("analysis") or {}
     work = cfg.get("work") or {}
     scope = {"date_from": _s(data.get("date_from")), "date_to": _s(data.get("date_to")),
              "trays": data.get("trays"), "stages": data.get("stages"), "checks": data.get("checks"),
              "window_days": work.get("window_days")}
+    pending = not wait and not job.checks_ready()
     try:
-        crit = [(c.check_code, c.check_order, c.direction, c.lower, c.upper, c.grade_code, c.is_gate, c.env)
-                for c in job.checks()]
+        crit = None if pending else _crit_hash(job)
     except Exception:  # noqa: BLE001 - an unreadable catalog must not break the status view
         crit = None
     core = {k: v for k, v in an.items() if k not in ("replay", "validation", "monitor")}
     return {
         "scope": scope,
-        "criteria": _h(crit) if crit is not None else None,
-        "n_checks": len(crit) if crit is not None else None,
+        "criteria": crit[0] if crit is not None else None,
+        "n_checks": crit[1] if crit is not None else None,
+        "pending": pending,
         "profile": _h([(an.get("stats") or {}).get("hist_bins"), (an.get("margin") or {}).get("k_sigma"),
                        (cfg.get("policy_params") or {}).get("good_grade")]),
         "analysis": _h([core, cfg.get("policy_params"), cfg.get("methodology")]),
         "monitor": _h([an.get("replay"), an.get("monitor")]),
         "validate": _h(an.get("validation")),
     }
+
+
+_CRIT: dict = {}
+
+
+def _crit_hash(job) -> tuple[str, int]:
+    """(hash, count) of the catalog as far as results depend on it; hashed once per catalog object."""
+    checks = job.checks()
+    key = (id(checks[0]) if checks else 0, len(checks))
+    hit = _CRIT.get("last")
+    if hit and hit[0] == key and hit[1] is (checks[0] if checks else None):
+        return hit[2]
+    crit = [(c.check_code, c.check_order, c.direction, c.lower, c.upper, c.grade_code, c.is_gate, c.env) for c in checks]
+    out = (_h(crit), len(crit))
+    _CRIT["last"] = (key, checks[0] if checks else None, out)
+    return out
 
 
 def stamp(job, step: str, units: int | None = None) -> dict:
@@ -79,7 +98,7 @@ def compare(info: dict | None, cur: dict, units_now: int | None) -> dict:
         for k, lab in (("trays", "tray 지정"), ("stages", "단계 지정"), ("checks", "항목 지정"), ("window_days", "분석 창(일)")):
             if old.get(k) != new.get(k):
                 diff.append({"part": "scope", "label": lab, "old": _s(old.get(k)) or "전체", "new": _s(new.get(k)) or "전체"})
-    if s3.get("criteria") != cur["criteria"]:
+    if cur["criteria"] is not None and s3.get("criteria") != cur["criteria"]:      # None: catalog not read (yet)
         diff.append({"part": "criteria", "label": "기준표", "old": f"{s3.get('n_checks') or '–'}개 항목 · {_s(s3.get('criteria'))[:6]}",
                      "new": f"{cur['n_checks'] or '–'}개 항목 · {_s(cur['criteria'])[:6]}"})
     if s3.get("profile") is not None and s3.get("profile") != cur["profile"]:

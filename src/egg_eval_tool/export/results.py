@@ -63,8 +63,9 @@ class ResultSource:
 
     # ---------------------------------------------------------- S2 (real) views
     def s2_units(self) -> list[str]:
-        """Committed trays inside the analysis window (S0's unit list)."""
-        done = set(self.store.list_done(S2))
+        """Committed trays inside the analysis window (S0's unit list). For display: the trays are
+        taken by their commit markers, their files are not re-read (the pipeline verifies them)."""
+        done = set(self.store.list_done(S2, verify=False))
         units = (self.store.read_global("s0_resolved", {}) or {}).get("units", [])
         return [u["unit_id"] for u in units if u["unit_id"] in done] or sorted(done)
 

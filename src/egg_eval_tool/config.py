@@ -4,6 +4,8 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -139,6 +141,12 @@ class _RenamedSource:
         return frame.rename(columns=hit) if hit else frame
 
 
+# the check catalog per process: {(job folder, criteria settings, catalog files): (read at, checks)}
+_CHECKS: dict[tuple, tuple] = {}
+_CHECKS_LOCKS: dict[tuple, threading.Lock] = {}
+_CATALOG_FORMAT = 1      # raise when CheckMeta or the way catalogs are read changes
+
+
 @dataclass
 class Job:
     """A resolved job: merged config + instantiated adapters."""
@@ -171,27 +179,87 @@ class Job:
 
     CHECKS_TTL = 600.0   # seconds; a catalog that lives in a database is not re-read on every screen
 
-    def checks(self) -> list[CheckMeta]:
-        """Check catalog (sorted). Cached per config + criteria-table files for ``CHECKS_TTL``:
-        the UI asks often, and a database-backed catalog would otherwise be queried each time."""
-        import time as _t
-
+    def _checks_key(self) -> tuple:
         # only the criteria part decides the catalog: date / worker changes keep the cache
         crit = json.dumps(self.config.get("criteria") or {}, sort_keys=True, default=str)
-        key = (hashlib.sha256(crit.encode()).hexdigest()[:16], self._criteria_files_sig())
-        hit = getattr(self, "_checks_cache", None)
-        if hit and hit[0] == key and _t.time() - hit[1] < self.CHECKS_TTL:
-            return list(hit[2])
-        checks = self.criteria.list_checks()
-        validate_checks(checks)
-        out = sorted(checks, key=lambda c: c.check_order)
-        self._checks_cache = (key, _t.time(), out)
+        return (str(self.base_dir), hashlib.sha256(crit.encode()).hexdigest()[:16], self._criteria_files_sig())
+
+    def checks_ready(self) -> bool:
+        """True when ``checks()`` would answer from memory (no file or database read)."""
+        import time as _t
+
+        hit = _CHECKS.get(self._checks_key())
+        return bool(hit) and _t.time() - hit[0] < self.CHECKS_TTL
+
+    def checks(self) -> list[CheckMeta]:
+        """Check catalog (sorted).
+
+        Kept per process for ``CHECKS_TTL``, keyed by the criteria settings and the catalog files
+        (size and change time), not by this ``Job`` object: reloading the settings for another
+        date range or worker count does not read the catalog again. Two callers at once read it
+        once. A catalog made of files only is also kept in the state folder, so the next process
+        (a restarted UI, a new worker) loads it without parsing the files."""
+        import time as _t
+
+        key = self._checks_key()
+        hit = _CHECKS.get(key)
+        if hit and _t.time() - hit[0] < self.CHECKS_TTL:
+            return list(hit[1])
+        with _CHECKS_LOCKS.setdefault(key, threading.Lock()):
+            hit = _CHECKS.get(key)
+            if hit and _t.time() - hit[0] < self.CHECKS_TTL:
+                return list(hit[1])
+            out = self._checks_from_disk(key)
+            if out is None:
+                checks = self.criteria.list_checks()
+                validate_checks(checks)
+                out = sorted(checks, key=lambda c: c.check_order)
+                self._checks_to_disk(key, out)
+            _CHECKS[key] = (_t.time(), out)
+            for k in [k for k in _CHECKS if k != key and k[0] == key[0]]:      # one catalog per job folder
+                _CHECKS.pop(k, None)
         return list(out)
+
+    def _checks_file(self) -> Path | None:
+        """Where a files-only catalog is kept between processes (None: not a files-only catalog)."""
+        crit = self.config.get("criteria") or {}
+        sig = self._criteria_files_sig()
+        custom = crit.get("adapter_class") or (crit.get("mode") not in (None, "file"))
+        if custom or not sig or any(x[1] is None for x in sig):
+            return None
+        return self.state_dir / "catalog_cache.json"
+
+    def _checks_from_disk(self, key: tuple) -> list[CheckMeta] | None:
+        f = self._checks_file()
+        if f is None or not f.exists():
+            return None
+        try:
+            with open(f, encoding="utf-8") as fh:
+                d = json.load(fh)
+            if d.get("key") != json.loads(json.dumps([key[1], key[2], _CATALOG_FORMAT])):
+                return None
+            return [CheckMeta(**c) for c in d["checks"]]
+        except Exception:  # noqa: BLE001 - an unreadable cache is just not used
+            return None
+
+    def _checks_to_disk(self, key: tuple, checks: list[CheckMeta]) -> None:
+        f = self._checks_file()
+        if f is None:
+            return
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_name(f.name + f".{os.getpid()}.tmp")
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"key": [key[1], key[2], _CATALOG_FORMAT], "checks": [c.to_dict() for c in checks]}, fh, ensure_ascii=False)
+            os.replace(tmp, f)
+        except OSError:
+            pass
 
     def _criteria_files_sig(self) -> tuple:
         sig = []
         crit = self.config.get("criteria") or {}
-        paths = [t.get("path") for t in crit.get("env_tables") or []]
+        paths = [crit.get("path")] if isinstance(crit.get("path"), str) else []
+        paths += [t.get("path") for t in crit.get("env_tables") or []]
         paths += [v for k, v in (crit.get("params") or {}).items() if isinstance(v, str) and k.endswith("path")]
         for p in paths:
             if not p:

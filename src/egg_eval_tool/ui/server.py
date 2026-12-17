@@ -178,18 +178,55 @@ class App:
                 pass
 
     def reload(self):
+        old = getattr(self, "src", None)
         self.job = load_job(self.config_path)
         self.store = FileStateStore(self.job.state_dir)
         self.src = ResultSource(self.job)
-        job = self.job
+        # the tables already read stay read: they are keyed by file and change time, not by the settings
+        if old is not None and old.results_dir == self.src.results_dir and old.store.root == self.src.store.root:
+            self.src._cache = old._cache
+            if hasattr(old, "_ev"):
+                self.src._ev = old._ev
+        self._catalog_warm()
+        self._boot_warm()
 
-        def warm():   # read the check catalog once in the background so the first screen is quick
+    def _catalog_warm(self) -> None:
+        """Read the check catalog in the background (once: a second caller waits for the first)."""
+        job = self.job
+        if job.checks_ready():
+            return
+        t = getattr(self, "_cat_thread", None)
+        if t is not None and t.is_alive() and getattr(self, "_cat_job", None) is job:
+            return
+
+        def warm():
             try:
                 job.checks()
             except Exception:  # noqa: BLE001 - shown by the screen that needs it
                 pass
 
-        threading.Thread(target=warm, daemon=True, name="catalog-warm").start()
+        self._cat_job = job
+        self._cat_thread = threading.Thread(target=warm, daemon=True, name="catalog-warm")
+        self._cat_thread.start()
+
+    def _boot_warm(self) -> None:
+        """Once per process: have what the first screens ask for at hand before they ask (the list of
+        finished trays, the result tables, the summary and the signal list)."""
+        if getattr(self, "_booted", False):
+            return
+        self._booted = True
+
+        def warm():
+            todo = [lambda: self.src.s2_units(), lambda: self.src._profile()]
+            if (self.src.results_dir / "meta_assoc.parquet").exists():       # real results only: never build samples here
+                todo += [self.overview, self.signals, self.monitor]
+            for fn in todo:
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001 - the screen that needs it reports the problem
+                    pass
+
+        threading.Thread(target=warm, daemon=True, name="boot-warm").start()
 
     # ----------------------------------------------------------- process ctl
     def running(self) -> bool:
@@ -227,9 +264,12 @@ class App:
         from ..pipeline import basis as rb
 
         try:
-            cur = rb.current(self.job)
+            cur = rb.current(self.job, wait=False)       # the status poll never waits for the catalog
             out = rb.compare(info, cur, n_s2 if info else None)
             out["run_scope_changed"] = bool(st.get("scope")) and st.get("scope") != cur["scope"]
+            out["pending"] = bool(cur.get("pending"))
+            if out["pending"]:
+                self._catalog_warm()
             return out
         except Exception as exc:  # noqa: BLE001 - never break the status view
             return {"recorded": False, "error": str(exc)}
@@ -238,13 +278,16 @@ class App:
         st = self.store.read_status()
         info = read_json(self.job.out_dir / "results" / "results_info.json", None)
         n_s2 = len(self.src.s2_units())
-        return {"status": st, "control": self.store.get_control(), "worker_alive": self.running(),
+        alive = self.running()
+        return {"status": st, "control": self.store.get_control(), "worker_alive": alive,
+                "worker_pid": self.proc.pid if alive and self.proc is not None else None,
                 "auto_resumes": len(self.restarts),
                 "results": info, "basis": self.basis(info, st, n_s2),
                 "log": self.store.tail_log(300), "version": __version__, "job_id": self.job.job_id,
                 "fixture": self.src.fixture_info(), "s2_units": n_s2,
                 "post_running": self.post_running(),
-                "s1": {k: v for k, v in (self.store.read_global("s1_profile") or {}).items()
+                "catalog_ready": self.job.checks_ready(),
+                "s1": {k: v for k, v in self.src._profile().items()
                        if k in ("bin_edges_version", "stage_mode", "unit_peak_gb", "sample_units")}}
 
     def storage(self) -> dict:
@@ -509,18 +552,25 @@ class App:
         return tuple(out)
 
     def memo(self, key, fn):
+        """Answers that only change with the results. Two requests for the same one compute it once."""
         import collections
 
         if not hasattr(self, "_memo"):
             self._memo = collections.OrderedDict()
+            self._memo_locks = {}
         k = (key, self._sig())
         if k in self._memo:
             self._memo.move_to_end(k)
             return self._memo[k]
-        v = fn()
-        self._memo[k] = v
-        while len(self._memo) > 64:
-            self._memo.popitem(last=False)
+        with self._memo_locks.setdefault(k, threading.Lock()):
+            if k in self._memo:
+                return self._memo[k]
+            v = fn()
+            self._memo[k] = v
+            while len(self._memo) > 64:
+                old, _ = self._memo.popitem(last=False)
+                self._memo_locks.pop(old, None)
+        self._memo_locks.pop(k, None)
         return v
 
     def table(self, name: str, q: dict) -> dict:
