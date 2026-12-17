@@ -835,7 +835,8 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .mtt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 19px; } .mtt i { font-style: normal; color: var(--ink-3); } .mtt .gdot { width: 10px; height: 13px; margin: 0; }
 .tag.side { background: var(--s4-bg); color: var(--s4-ink); } .mact { display: flex; gap: 6px; }
 .mmemo { width: 100%; margin: 10px 0 2px; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: 12.5px; }
-.mtwo { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); gap: 12px; margin-top: 12px; } @media (max-width: 1700px) { .mtwo { grid-template-columns: 1fr; } .mtwo .mmap { max-width: 300px; } }
+/* the detail column is one of three, so the chart always gets the full card width; the egg map sits above it */
+.mtwo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; } .mtwo .mmap { max-width: 300px; }
 .mbox { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-top: 12px; } .mtwo .mbox { margin-top: 0; }
 .mbox h4 { margin: 0 0 8px; font-size: 13.5px; }
 .mmap { display: block; width: 100%; margin: 0 auto; } .mmap .s { fill: #cfe6e3; } .mmap .m { fill: #e8962e; } .mmap .g { fill: var(--lo); } .mmap .b { fill: #7a6a5e; } .mmap .x { fill: none; stroke: var(--ink-3); stroke-width: .6; } .mmap .n { fill: var(--panel-3); opacity: .55; }
