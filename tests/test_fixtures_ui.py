@@ -127,3 +127,20 @@ def test_evidence_export_folder_names_are_os_safe(tmp_path):
     assert len(names) == 4 and not any(set(n) & bad or n.endswith((".", " ")) or len(n) > 80 for n in names)
     assert {f["check_code"] for f in r["folders"]["findings"]} == {w["check_code"] for w in weird}
     assert safe_name("g0010__check_0016") == "g0010__check_0016"   # ordinary codes keep their names
+
+
+def test_effect_over_time_is_weekly_on_both_paths(ran):
+    """A pair outside the prepared evidence set is read straight from the tray results; it must
+    still come back as one point per week, the same as a prepared pair."""
+    import re
+
+    from egg_eval_tool.ui.server import App
+
+    app = App(str(ran[1]))
+    meta, _ = app.src.table("meta_assoc")
+    m = meta[meta["n_total"] > 0].iloc[0]
+    scan = app._detail_scan(m["group_grade"], m["check_code"])["trend"]
+    assert scan, "no trend points"
+    labels = [p["label"] for p in scan]
+    assert all(re.fullmatch(r"\d{4}-W\d{2}", x) for x in labels), labels
+    assert labels == sorted(set(labels))

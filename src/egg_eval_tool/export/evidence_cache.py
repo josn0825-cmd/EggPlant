@@ -33,6 +33,21 @@ def _week(s: pd.Series) -> pd.Series:
     return iso["year"].astype(str) + "-W" + iso["week"].astype(int).astype(str).str.zfill(2)
 
 
+def weekly_effect(ua: pd.DataFrame, units: dict) -> pd.DataFrame:
+    """Per-tray effects pooled into one point per week (inverse-variance weights).
+
+    ``ua`` needs key, tray_id, effect_size, se, n. Every screen that shows an effect over time
+    goes through here, so the time step is a week wherever the pair is looked up from."""
+    ua = ua.assign(week=_week(ua["tray_id"].map(units)))
+    ua["w"] = 1 / ua["se"].clip(lower=1e-4) ** 2
+    ua["wt"] = ua["w"] * ua["effect_size"]
+    wk = ua.groupby(["key", "week"]).agg(sw=("w", "sum"), swt=("wt", "sum"), n=("n", "sum"),
+                                         n_units=("tray_id", "nunique")).reset_index()
+    wk["effect"] = wk["swt"] / wk["sw"]
+    wk["se"] = 1 / np.sqrt(wk["sw"])
+    return wk[["key", "week", "effect", "se", "n", "n_units"]]
+
+
 def build_evidence_cache(job: Job, meta: pd.DataFrame, cases: pd.DataFrame, out_dir: Path,
                          top_n: int = 300) -> list[Path]:
     store = FileStateStore(job.state_dir)
@@ -93,14 +108,7 @@ def build_evidence_cache(job: Job, meta: pd.DataFrame, cases: pd.DataFrame, out_
         ua = load_unit_tables(store, ids, "unit_assoc", filters=[("check_code", "in", checks)])
         ua = ua.merge(sel[["group_grade", "check_code", "key"]], on=["group_grade", "check_code"])
         if len(ua):
-            ua["week"] = _week(ua["tray_id"].map(units))
-            ua["w"] = 1 / ua["se"].clip(lower=1e-4) ** 2
-            ua["wt"] = ua["w"] * ua["effect_size"]
-            wk = ua.groupby(["key", "week"]).agg(sw=("w", "sum"), swt=("wt", "sum"), n=("n", "sum"),
-                                                 n_units=("tray_id", "nunique")).reset_index()
-            wk["effect"] = wk["swt"] / wk["sw"]
-            wk["se"] = 1 / np.sqrt(wk["sw"])
-            trend_rows = wk[["key", "week", "effect", "se", "n", "n_units"]]
+            trend_rows = weekly_effect(ua, units)
     dist = pd.DataFrame(dist_rows, columns=["key", "group", "bin", "lo", "hi", "count", "share"])
     trend = pd.DataFrame(trend_rows, columns=["key", "week", "effect", "se", "n", "n_units"]) \
         if not isinstance(trend_rows, pd.DataFrame) else trend_rows
