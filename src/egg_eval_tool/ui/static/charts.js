@@ -374,7 +374,17 @@ function trendChart(el, pts) {
   s += dots((p) => p.effect >= 0, C.teal) + dots((p) => p.effect < 0, C.coral);
   s += `<circle class="hl" r="7" fill="none" stroke="${C.ink}" stroke-width="2" style="display:none"/>`;
   s += `<rect class="ov" x="${L}" y="${T}" width="${W - L - R}" height="${H - B - T}" fill="transparent" data-tip=""/>`;
-  if (P.length > 1) s += `<text x="${L + 8}" y="${H - 4}">${esc(P[0].label || "")}</text><text x="${W - R - 8}" y="${H - 4}" text-anchor="end">${esc(P[P.length - 1].label || "")}</text>`;
+  if (P.length > 1) {      // period labels at even steps: as many as fit, the year only where it changes
+    const n = P.length, room = Math.max(2, Math.floor((W - R - L - 16) / 62)), step = Math.max(1, Math.ceil((n - 1) / (room - 1))), idx = [];
+    for (let q = 0; q < n; q += step) idx.push(q);
+    if (n - 1 - idx[idx.length - 1] >= step * 0.6) idx.push(n - 1); else idx[idx.length - 1] = n - 1;
+    const year = (t) => String(t || "").split("-")[0], short = (t) => String(t || "").split("-").slice(1).join("-") || String(t || "");
+    idx.forEach((q, m) => {
+      const full = m === 0 || year(P[q].label) !== year(P[idx[m - 1]].label), end = m === idx.length - 1;
+      s += `<line x1="${x(q)}" x2="${x(q)}" y1="${T}" y2="${H - B + 4}" stroke="${C.grid}"/>`;
+      s += `<text x="${m === 0 ? x(q) - 6 : end ? x(q) + 6 : x(q)}" y="${H - 4}" text-anchor="${m === 0 ? "start" : end ? "end" : "middle"}">${esc(full ? P[q].label || "" : short(P[q].label))}</text>`;
+    });
+  }
   el.innerHTML = s + "</svg>";
   const ov = el.querySelector(".ov"), hl = el.querySelector(".hl"), box = el.querySelector("svg");
   ov.addEventListener("mousemove", (e) => {

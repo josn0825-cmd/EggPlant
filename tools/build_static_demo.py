@@ -69,7 +69,7 @@ def collect(profile: str) -> dict:
         monitor = app.monitor()
         mon_details = {}
         for r in monitor.get("rows", []):
-            if r.get("capture") is not None:
+            if r.get("capture") is not None or r.get("note") in ("no_margin", "no_split"):
                 mon_details[f"{r['group_grade']}|{r['check_code']}"] = app.monitor_detail(r["group_grade"], r["check_code"])
         ladders = {}                      # items that are a candidate for several grades
         by_check: dict = {}

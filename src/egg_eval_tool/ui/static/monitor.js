@@ -11,7 +11,12 @@ const MTYPE = { new: ["신규 아이템", "판정항목이 아닌 항목", "c3"]
   other: ["타 아이템", "다른 등급의 판정항목", "c2"], mix: ["혼합", "여러 항목의 가중 합", "cw"] };
 const MSTAT = { candidate: ["후보", "st-c"], confirmed: ["확정", "st-ok"], hold: ["보류", "st-h"], excluded: ["제외", "st-x"] };
 const MNOTE = { no_limit: "그 방향에 판정 기준이 없어 선을 둘 수 없습니다", no_sigma: "산포를 알 수 없습니다",
-  few_eggs: "비교할 egg 수가 부족합니다", no_margin: "기준 근처에 값이 없습니다" };
+  few_eggs: "비교할 egg 수가 부족합니다", no_margin: "선을 둘 구간(기준 안쪽 3σ)에 값이 없습니다", no_split: "기준 근처 값이 등급 유무로 갈리지 않습니다" };
+/* a candidate without a default definition that can still be looked at: its values, and why no line works */
+const monOpen = (r) => r.capture == null && (r.note === "no_margin" || r.note === "no_split");
+const monWhy = (r) => (r.note === "no_margin"
+  ? `<b>기본 정의를 만들지 못했습니다.</b> 모니터링 선을 둘 수 있는 구간(판정 기준 안쪽 3σ까지)에 값이 거의 없습니다.${r.gap_sigma != null ? ` 이 등급 원소의 값은 기준에 가장 가까운 쪽(상위 5%)도 기준에서 <b>${r.gap_sigma >= 0 ? `${(+r.gap_sigma).toFixed(1)}σ 안쪽` : `${Math.abs(r.gap_sigma).toFixed(1)}σ 바깥`}</b>에 있습니다.` : ""} 신호는 분포 몸통 안에서 나는 차이이거나, 기준이 분포에서 먼 항목입니다. 아래 분포에서 확인하세요.`
+  : `<b>기본 정의를 만들지 못했습니다.</b> 기준 근처에 값은 있지만, 등급이 나온 egg와 그 외 egg의 마지널 비율이 비슷해 주의 기준을 잡을 수 없습니다. 아래에서 선과 주의 기준을 직접 바꿔 볼 수 있습니다.`);
 const mpc = (v, d = 0) => (v == null || !isFinite(v) ? "–" : (v * 100).toFixed(d) + "%");
 const mdig = (v) => (v < 0.01 ? 2 : v < 0.1 ? 1 : 0);
 const mpc1 = (v) => (v == null || !isFinite(v) ? "–" : (v * 100).toFixed(mdig(v)) + "%");
@@ -102,7 +107,7 @@ function drawMonitor() {
   const rec = monPick(mine);
   const row = (r) => {
     const k = mkey(r), off = r.capture == null, mix = r.type === "mix", ug = r.unit === "grid";
-    const bars = off ? `<span class="mrn">${esc(MNOTE[r.note] || "계산할 수 없음")}</span>`
+    const bars = off ? `<span class="mrn">${esc(r.note === "no_margin" ? "기준 근처에 값 없음" : r.note === "no_split" ? "egg로 갈리지 않음" : MNOTE[r.note] || "계산할 수 없음")}${monOpen(r) ? " · 분포 보기" : ""}</span>`
       : mix ? `<span class="mcap"><b>${mpc(r.capture)}</b> 포착 · 부담 ${mpc(r.burden)}</span>`
         : `<span class="mshr"><i class="w" style="width:${(r.share_with / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_with)}</em></span>
            <span class="mshr"><i class="o" style="width:${(r.share_without / top * 100).toFixed(1)}%"></i><em>${mpc1(r.share_without)}</em></span>`;
@@ -197,7 +202,7 @@ function pairSummary(theta, cap, bur, status, extra) {
 async function loadMonDetail() {
   const gen = ++MON.gen, [g, c] = MON.key.split("|");
   const r = MON.data.rows.find((x) => mkey(x) === MON.key), el = $("#mdet");
-  if (r.capture == null) { el.innerHTML = monHead(r) + `<div class="empty">${esc(MNOTE[r.note] || "계산할 수 없습니다")}</div>`; bindMonHead(r); return; }
+  if (r.capture == null && !monOpen(r)) { el.innerHTML = monHead(r) + `<div class="empty">${esc(MNOTE[r.note] || "계산할 수 없습니다")}</div>`; bindMonHead(r); return; }
   let det;
   try { det = await api.get(`/api/monitor_detail?grade=${encodeURIComponent(g)}&check=${encodeURIComponent(c)}`); }
   catch (e) { if (gen === MON.gen) el.innerHTML = `<div class="bad-t">${esc(e.message)}</div>`; return; }
@@ -205,6 +210,11 @@ async function loadMonDetail() {
   MON.det = det;
   const saved = (MON.data.decisions || {})[MON.key] || {};
   const hasGrid = !det.mix && det.eggs.gshares && Object.keys(det.eggs.gshares).length > 0;
+  if (MON.k == null && monOpen(r) && saved.line_k == null) {      // no default: start from the widest line
+    MON.unit = "egg"; MON.k = Math.max(...det.lines);
+    const a = monAlert(det.eggs.shares[String(MON.k)] || det.eggs.shares[MON.k.toFixed(1)], det.eggs.with, det.burden_target);
+    MON.alert = a != null ? a : 1;
+  }
   if (MON.k == null) {
     MON.unit = hasGrid && (saved.unit || r.unit) === "grid" ? "grid" : "egg";
     const g = MON.unit === "grid";
@@ -265,7 +275,7 @@ function paintMon() {
   const partsTbl = det.mix ? `<div class="mbox"><h4>혼합 구성<small>가중치는 각 항목이 등급 나온 egg를 가르는 정도에 비례</small></h4>
       <div class="mparts">${det.parts.map((p) => `<div><b class="mono">${esc(p.check)}</b><span class="tag ${MTYPE[p.type][2]}">${MTYPE[p.type][0]}</span>
         <span>${p.side === "upper" ? "상한 −" : "하한 +"}${p.line_k}σ 선</span><span class="mwt"><i style="width:${(p.weight * 100).toFixed(0)}%"></i></span><em class="mono">× ${p.weight.toFixed(2)}</em></div>`).join("")}</div></div>` : "";
-  el.innerHTML = monHead(r) + (det.mix ? partsTbl : `<div class="mtwo">
+  el.innerHTML = monHead(r) + (monOpen(r) ? `<div class="mwhy">${monWhy(r)}</div>` : "") + (det.mix ? partsTbl : `<div class="mtwo">
       ${det.map ? `<div class="mbox"><h4>egg 한 장에서 본 모습<small>표본 중 이 등급이 나온 egg 하나</small></h4><div id="mmap"></div></div>` : ""}
       <div class="mbox"><h4>모니터링 선<small>판정 기준은 그대로 두고 안쪽에 선을 더함 · 정상 원소와 비교</small></h4><div id="mhist" class="d-hist mhistc"></div></div></div>`)
     + ctl + `${det.grid ? `<div class="mbox"><h4>그리드로 본 모습<small>기본 선(${det.side === "upper" ? "상한 −" : "하한 +"}${det.grid.k}σ) 기준 · 표본 egg 전체를 겹침</small></h4><div id="mgrid"></div></div>` : ""}

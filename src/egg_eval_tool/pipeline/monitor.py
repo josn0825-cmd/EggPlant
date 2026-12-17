@@ -37,7 +37,9 @@ COLS = ["group_grade", "check_code", "type", "side", "limit", "sigma", "line_k",
         "unit", "g_line_k", "g_alert", "g_capture", "g_burden", "g_val_capture", "g_val_burden",
         "grid_type", "fold_lift", "stack_lift", "align_ratio", "mate_with", "mate_expected", "via",
         # the grade's own gate item this candidate's name is most alike, and how alike (share of common '_' tokens)
-        "similar_to", "similar", "theta"]
+        "similar_to", "similar", "theta",
+        # without a definition: how far inside the limit the grade's elements stay (their nearest 5 %, in good sigmas)
+        "gap_sigma"]
 TEXT_COLS = ("group_grade", "check_code", "type", "side", "with_rule", "position", "note", "parts", "unit", "grid_type", "via", "similar_to")
 MIX_MAX, MIX_GAIN = 3, 0.03          # parts in a mixed index; capture a further part has to add
 
@@ -244,7 +246,15 @@ def define(sm: Sample, grade: str, check: str, theta: float) -> dict:
     disc = use & ~sm.egg_val if (use & ~sm.egg_val & w).sum() >= int(P["min_eggs"]) else use
     k, alert = choose(S["shares"], w, disc, P)
     if k is None:
-        row["note"] = "no_margin"      # nothing sits between any line and the limit
+        # why no line works: nothing sits between the widest line and the limit ("no_margin"), or values do
+        # but the eggs with the grade carry no more of them than the others ("no_split")
+        widest = S["shares"][max(S["shares"])]
+        row["note"] = "no_split" if (widest[use] > 0).any() else "no_margin"
+        gi = sm.rc.grades.index(grade) if grade in sm.rc.grades else -1
+        gv = S["v"][S["ok"] & (sm.rc.label == gi)]
+        if len(gv) >= 5:
+            near = np.quantile(gv, 0.95 if side == "upper" else 0.05)
+            row["gap_sigma"] = float((limit - near) / sd if side == "upper" else (near - limit) / sd)
         return row
     share = S["shares"][k]
     sm.kept[(grade, check)] = (share, use)

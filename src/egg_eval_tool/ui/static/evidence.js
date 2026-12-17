@@ -88,6 +88,11 @@ const EV = (() => {
       const w = (c.d_hi[j] - c.d_lo[j]) || 1e-9, g = deq(c.d_good[j], M.q.d_good) / w, x = deq(c.d_grade[j], M.q.d_grade) / w;
       bins.push({ lo: c.d_lo[j], hi: c.d_hi[j], g, x, ng: c.d_ng[j], nx: c.d_nx[j] }); ymax = Math.max(ymax, g || 0, x || 0);
     }
+    if (typeof HISTVIEW === "undefined" || HISTVIEW === "self") {      // as the other distribution charts: each curve at its own height
+      const mg = Math.max(1e-12, ...bins.map((bn) => bn.g || 0)), mx = Math.max(1e-12, ...bins.map((bn) => bn.x || 0));
+      bins.forEach((bn) => { bn.g = (bn.g || 0) / mg; bn.x = (bn.x || 0) / mx; });
+      ymax = 1;
+    }
     const x0 = bins[0].lo, x1 = bins[bins.length - 1].hi;
     const x = sc(x0, x1, L, W - R), y = sc(0, ymax * 1.1 || 1, H - B, T);
     const k = m.k_sigma || 2, sd = m.sigma_good;
@@ -135,7 +140,21 @@ const EV = (() => {
     const dpr = ctx.getTransform().a;
     P.forEach((p, n) => { const s = dot(p.e < 0 ? TH.coral : TH.teal, 4.5, dpr), d = s.width / dpr; ctx.drawImage(s, x(n) - d / 2, y(p.e) - d / 2, d, d); });
     ctx.fillStyle = TH.ink3; ctx.font = TH.font;
-    if (P.length > 1) { ctx.textAlign = "left"; ctx.fillText(P[0].lab, L + 8, H - 6); ctx.textAlign = "right"; ctx.fillText(P[P.length - 1].lab, W - R - 8, H - 6); }
+    if (P.length > 1) {
+      // period labels at even steps: as many as fit, the year only where it changes
+      const n = P.length, room = Math.max(2, Math.floor((W - R - L - 16) / 62)), step = Math.max(1, Math.ceil((n - 1) / (room - 1)));
+      const idx = []; for (let q = 0; q < n; q += step) idx.push(q);
+      if (n - 1 - idx[idx.length - 1] >= step * 0.6) idx.push(n - 1); else idx[idx.length - 1] = n - 1;
+      const year = (t) => String(t).split("-")[0], short = (t) => String(t).split("-").slice(1).join("-") || String(t);
+      ctx.strokeStyle = TH.grid || TH.axis; ctx.lineWidth = 1; ctx.globalAlpha = 0.7;
+      idx.forEach((q) => { const px = Math.round(x(q)) + 0.5; ctx.beginPath(); ctx.moveTo(px, T); ctx.lineTo(px, H - B + 4); ctx.stroke(); });
+      ctx.globalAlpha = 1;
+      idx.forEach((q, m) => {
+        const full = m === 0 || year(P[q].lab) !== year(P[idx[m - 1]].lab);
+        ctx.textAlign = m === 0 ? "left" : m === idx.length - 1 ? "right" : "center";
+        ctx.fillText(full ? P[q].lab : short(P[q].lab), m === 0 ? x(q) - 6 : m === idx.length - 1 ? x(q) + 6 : x(q), H - 6);
+      });
+    }
     return { type: "trend", pts: P.map((p, n) => ({ ...p, px: x(n) })) };
   }
 
@@ -356,7 +375,7 @@ const EV = (() => {
         const el = [...active.values()].find((e) => e._idx === items.indexOf(it)); if (el) fill(el, el._idx);
       } finally { it._loading = false; }
     }
-    const keyOf = (n, j, cv) => `${items[n].key}|${j}|${cv._W}x${cv._H}@${dpr}|t${themeVer}|${targets.map((t) => t.value).join(",")}`;
+    const keyOf = (n, j, cv) => `${items[n].key}|${j}|${cv._W}x${cv._H}@${dpr}|t${themeVer}|v${typeof HISTVIEW === "undefined" ? "" : HISTVIEW}|${targets.map((t) => t.value).join(",")}`;
 
     /* paint: cached copy, or queue a real draw */
     function paint(cv, n, j) {
