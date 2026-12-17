@@ -672,6 +672,11 @@ class App:
         return {"available": True, "rows": df_records(df), "decisions": self.decisions(), "info": info,
                 "trays": len(man.get("units", [])), "burden_target": float(self._mon_cfg()["burden_target"])}
 
+    def grade_info(self, grade: str) -> dict:
+        from ..pipeline.gradeinfo import grade_info
+
+        return grade_info(self.job, self.job.out_dir / "results", grade)
+
     def _mon_cfg(self) -> dict:
         from ..pipeline.monitor import mcfg
 
@@ -814,6 +819,10 @@ def make_handler(app: App):
                     return self._json(app.evidence_items([k for k in q.get("keys", "").split(",") if k], q.get("cached") == "1"))
                 if u.path == "/api/monitor":
                     return self._json(app.monitor())
+                if u.path == "/api/grade_info":
+                    return self._json(app.grade_info(q["grade"]))
+                if u.path == "/api/grade_space":
+                    return self._json(read_json(app.job.out_dir / "results" / "grade_space.json", {}) or {})
                 if u.path == "/api/monitor_detail":
                     return self._json(app.monitor_detail(q["grade"], q["check"]))
                 if u.path == "/api/detail":

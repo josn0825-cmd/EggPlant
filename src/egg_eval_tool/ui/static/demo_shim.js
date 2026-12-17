@@ -66,6 +66,8 @@
         const keys = (q.get("keys") || "").split(",").filter(Boolean);
         return json({ source: D.evidence_keys.source, items: keys.map((k) => ({ key: k, ...(D.details[k] || { meta: null, dist: null, trend: [] }) })) });
       }
+      if (path === "/api/grade_space") return json(D.grade_space || {});
+      if (path === "/api/grade_info") return json(D.grade_info[q.get("grade")] || { grade: q.get("grade"), gates: [], alike: [], rate: [] });
       if (path === "/api/monitor") return json({ ...D.monitor, decisions: loadDec() });
       if (path === "/api/monitor_detail") {
         const k = q.get("grade") + "|" + q.get("check");

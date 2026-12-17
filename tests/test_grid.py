@@ -207,3 +207,28 @@ def test_other_column_names_are_mapped(job_dir):
     job = load_job(cfg)
     assert isinstance(job.source, _RenamedSource) and job.source._names == {"BLK_X": "grid_x"}
     assert job.source.list_units is not None                                                  # the rest is the source itself
+
+
+def test_grade_background_and_alike_names(grid_job):
+    import json
+
+    from egg_eval_tool.config import load_job
+    from egg_eval_tool.pipeline.gradeinfo import grade_info, name_likeness
+
+    assert name_likeness("item_a_b_c_mean_07", "item_a_b_c_peak_07") == pytest.approx(5 / 7)
+    assert name_likeness("alpha_beta", "gamma_delta") == 0 and name_likeness("x_y", "y_x") == 1
+    d, cfg, mp = grid_job
+    res = d / "out" / "results"
+    job = load_job(cfg)
+    sp = json.loads((res / "grade_space.json").read_text())
+    assert len(sp["grades"]) == len(sp["xyz"]) >= 3 and all(len(p) == 3 for p in sp["xyz"])
+    assert job.policy.good_grade() not in sp["grades"] and sorted(sp["rank"].values()) == list(range(1, len(sp["rank"]) + 1))
+    g = mp["regional_grade"]
+    top = sp["top"][g]
+    assert top and all(-1 <= s <= 1 for _, s in top) and top == sorted(top, key=lambda x: -x[1]) and g not in [o for o, _ in top]
+    info = grade_info(job, res, g)
+    assert info["rank"] == sp["rank"][g] and 0 < info["egg_rate"] <= 1 and len(info["weeks"]) == len(info["rate"]) >= 2
+    assert mp["regional_gate"] in [x["check"] for x in info["gates"]] and info["alike"] == top
+    m = pd.read_parquet(res / "monitor_def.parquet")
+    assert {"similar_to", "similar", "theta"} <= set(m.columns) and (m["similar_to"] == "").all()   # check_0001-style names share one token of two
+    assert m.loc[m["type"].isin(["new", "other"]), "similar"].between(0, 1).all()
