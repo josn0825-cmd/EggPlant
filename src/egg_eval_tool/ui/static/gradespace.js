@@ -48,7 +48,7 @@ async function mountGradeSpace(box, grade, onPick) {
     if (!drag && Date.now() > idle) {
       tw += dt;
       GS.yaw += dt * (0.26 * Math.sin(tw * 0.11 + ph[0]) + 0.16 * Math.sin(tw * 0.27 + ph[1]) + 0.07);
-      const want = 0.56 + 0.26 * Math.sin(tw * 0.17 + ph[2]) + 0.1 * Math.sin(tw * 0.41 + ph[3]);     // between a low and a high view, the floor stays visible
+      const want = 0.64 + 0.2 * Math.sin(tw * 0.17 + ph[2]) + 0.08 * Math.sin(tw * 0.41 + ph[3]);     // between a low and a high view, the floor stays visible
       GS.pitch += (want - GS.pitch) * Math.min(1, dt * 0.9);
     }
     const ctx = cv.getContext("2d"), cy = Math.cos(GS.yaw), sy = Math.sin(GS.yaw), cp = Math.cos(GS.pitch), sp = Math.sin(GS.pitch), S = Math.min(W, H) * 0.36 / R;
