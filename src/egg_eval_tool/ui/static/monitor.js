@@ -56,7 +56,7 @@ const monBest = (rows) => rows.filter((r) => r.capture != null).sort((a, b) => m
 
 async function viewMonitor(param) {
   const d = await loadMonitor();
-  try { await loadGradeSpace(); } catch (e) { /* the background is optional */ }
+  try { MON.space = MON.space || await api.get("/api/grade_space"); } catch (e) { /* the background is optional */ }
   if (!d.available || !(d.rows || []).length) {
     view(`<div class="card"><div class="empty"><b>모니터링 정의는 표본 tray의 원본 값으로 계산합니다</b><br>
       실행을 마치거나 <a class="lnk" href="#run">실행</a>에서 '다시 집계'를 누르면 등급별 후보가 여기에 나옵니다</div></div>`);
@@ -85,7 +85,7 @@ const monStatusOf = (g) => {
 const monPick = (rows) => { rows = rows.filter((r) => !r.family_of); return monBest(rows.filter((r) => !r.similar_to)) || monBest(rows); };
 
 function monGradeList() {
-  const d = MON.data, sp = GS.data || {}, q = (MON.gq || "").trim().toLowerCase();
+  const d = MON.data, sp = MON.space || {}, q = (MON.gq || "").trim().toLowerCase();
   let gs = [...new Set(d.rows.map((r) => r.group_grade))].map((g) => {
     const rows = d.rows.filter((r) => r.group_grade === g), best = monPick(rows);
     return { g, st: monStatusOf(g), gain: best ? monGain(best) : -1, rank: (sp.rank || {})[g] || 9999, rate: (sp.egg_rate || {})[g] };
@@ -205,9 +205,72 @@ async function drawGradeInfo() {
       <div class="mgit"><small>egg 발생률</small><b class="big">${info.egg_rate != null ? mpc(info.egg_rate) : "–"}</b><span>${info.eggs ? `표본 egg ${info.eggs.toLocaleString()}개 기준` : ""}</span></div>
       <div class="mgit wide"><small class="term"${tip("등급마다 전 항목에 대한 효과를 벡터로 놓고, 두 벡터의 방향이 닮은 정도(코사인)를 잰 값입니다. 1에 가까울수록 같은 항목들에서 같은 쪽으로 반응합니다")}>항목 연관이 닮은 등급</small>
         <div class="mgal">${(info.alike || []).slice(0, 6).map(([o, s]) => `<a data-g="${esc(o)}">${gdot(o)}<span class="mono">${esc(o)}</span><em>${(+s).toFixed(2)}</em></a>`).join("") || `<em>없음</em>`}</div></div>
-    </div><div class="mgs3" id="mgs3"></div>`;
+    </div><div class="mreuse" id="mreuse"></div>`;
   $$("#mginfo [data-g]").forEach((a) => a.onclick = () => { if (MON.data.rows.some((x) => x.group_grade === a.dataset.g)) MON.pickGrade(a.dataset.g); else notify(`${a.dataset.g}에는 모니터링 후보가 없습니다`, false); });
-  mountGradeSpace($("#mgs3"), g, (o) => { if (MON.data.rows.some((x) => x.group_grade === o)) MON.pickGrade(o); else notify(`${o}에는 모니터링 후보가 없습니다`, false); });
+  drawReuse(info);
+}
+
+/* Definitions already settled for the grades most alike this one, tried on this grade: alike grades react to
+   the same items, so a line that works there is the first thing to check here */
+async function drawReuse(info) {
+  const g = info.grade, box = $("#mreuse"), d = MON.data, dec = d.decisions || {};
+  if (!box) return;
+  const alike = (info.alike || []).slice(0, 8).filter(([, s]) => s >= 0.15);        // below that two grades hardly react alike
+  const found = [];
+  alike.forEach(([o, sim]) => Object.keys(dec).forEach((k) => {
+    const v = dec[k];
+    if (!k.startsWith(o + "|") || !["confirmed", "candidate"].includes(v.status)) return;
+    const check = k.slice(o.length + 1);
+    if (check.includes(" + ")) return;                                  // a mixed index belongs to its own grade
+    const src = d.rows.find((x) => mkey(x) === k) || {};
+    found.push({ o, sim, check, v, side: v.side || src.side || "upper" });
+  }));
+  const head = `<h4>닮은 등급에서 이미 정한 정의<small>같은 항목이 ${esc(g)}에도 통하는지</small></h4>`;
+  if (!found.length) {
+    box.innerHTML = head + `<div class="mnone">${alike.length ? `닮은 등급(${alike.slice(0, 3).map(([o]) => esc(o)).join(", ")}${alike.length > 3 ? " 등" : ""})에 확정 · 후보로 정한 정의가 아직 없습니다. 정하면 여기서 이 등급에도 통하는지 바로 보여 줍니다` : "항목 연관이 뚜렷이 닮은 등급(닮음 0.15 이상)이 없습니다"}</div>`;
+    return;
+  }
+  found.sort((a, b) => (a.v.status === "confirmed" ? 0 : 1) - (b.v.status === "confirmed" ? 0 : 1) || b.sim - a.sim);
+  MON.tries = MON.tries || {};
+  const figs = await Promise.all(found.slice(0, 8).map(async (f) => {
+    const own = d.rows.find((x) => x.group_grade === g && x.check_code === f.check);
+    if (own) return { ...f, own, r: own };
+    const tk = `${g}|${f.check}|${f.side}`;
+    if (!MON.tries[tk]) { try { MON.tries[tk] = await api.get(`/api/monitor_try?grade=${encodeURIComponent(g)}&check=${encodeURIComponent(f.check)}&side=${f.side}`); } catch (e) { MON.tries[tk] = { error: e.message }; } }
+    return { ...f, r: MON.tries[tk] };
+  }));
+  if (MON.grade !== g || !box.isConnected) return;
+  box.innerHTML = head + figs.map((f) => {
+    const r = f.r || {}, ok = r.capture != null, gain = ok ? r.capture - r.burden : null;
+    const verdict = r.error ? ["확인 불가", "st-h", r.error] : !ok ? ["선 없음", "st-h", MNOTE[r.note] || "이 등급에서는 기본 정의가 나오지 않습니다"]
+      : gain >= 0.1 ? ["통함", "st-ok", "포착률이 부담률보다 10%p 이상 높습니다"] : gain > 0 ? ["약함", "st-c", "포착률이 부담률보다 조금 높습니다"] : ["안 통함", "st-x", "포착률이 부담률보다 높지 않습니다"];
+    const line = f.v.line_k != null ? `${f.side === "lower" ? "하한 +" : "상한 −"}${f.v.line_k}σ` : "";
+    return `<div class="mru ${f.own ? "go" : ""}" ${f.own ? `data-k="${esc(mkey(f.own))}"` : ""}>
+      <div class="mru1"><span class="gn" data-gp="${esc(f.o)}">${gdot(f.o)}${esc(f.o)}</span><span class="mst ${MSTAT[f.v.status][1]}">${MSTAT[f.v.status][0]}</span><small>닮음 ${(+f.sim).toFixed(2)}${line ? " · " + line : ""}</small></div>
+      <b class="mono">${wrapName(f.check)}</b>
+      <div class="mru2"><span class="mst ${verdict[1]}"${tip(verdict[2])}>${esc(g)}에서 ${verdict[0]}</span>${ok ? `<span>포착 <b>${mpc(r.capture)}</b> · 부담 ${mpc(r.burden)}${r.line_k != null ? ` · ${r.side === "lower" ? "하한 +" : "상한 −"}${r.line_k}σ` : ""}</span>` : ""}
+        ${f.own ? `<em>후보 열기 →</em>` : `<em${tip("이 등급의 후보(점수 상위 계열)에는 들지 않은 항목이라 수치만 보여 줍니다")}>후보 순위 밖</em>`}</div></div>`;
+  }).join("") + (found.length > 8 ? `<div class="mnone">외 ${found.length - 8}건</div>` : "");
+  $$("#mreuse .mru.go").forEach((el) => el.onclick = () => { MON.key = el.dataset.k; MON.k = MON.alert = null; drawMonitor(); });
+}
+
+/* the other grades the item gives a passing signal for: can one item be watched for several grades */
+async function drawOtherGrades(r) {
+  const box = $("#mother");
+  if (!box || r.type === "mix") return;
+  MON.itemGrades = MON.itemGrades || {};
+  const c = r.check_code;
+  if (!MON.itemGrades[c]) { try { MON.itemGrades[c] = (await api.get("/api/item_grades?check=" + encodeURIComponent(c))).grades || []; } catch (e) { MON.itemGrades[c] = []; } }
+  if (!box.isConnected || MON.key !== mkey(r)) return;
+  const dec = MON.data.decisions || {}, mine = Math.sign(r.theta || 0);
+  const gs = MON.itemGrades[c].filter((x) => x.grade !== r.group_grade);
+  box.innerHTML = `<div class="moth"><small class="term"${tip("이 항목이 유의하게 반응하는 다른 등급입니다(가비지 후보 · 재검토 제외). 같은 쪽으로 반응하는 등급이 여럿이면 한 항목의 선 하나로 함께 볼 수 있습니다. 누르면 그 등급의 정의로 갑니다")}>이 항목이 통하는 다른 등급</small>
+    ${gs.length ? gs.slice(0, 10).map((x) => {
+      const k = x.grade + "|" + c, row = MON.data.rows.find((y) => mkey(y) === k), same = Math.sign(x.theta || 0) === mine, st = (dec[k] || {}).status;
+      return `<a class="mog ${same ? "" : "opp"}" data-k="${esc(k)}" data-row="${row ? 1 : 0}"${tip(`${esc(x.grade)}: ${STRENGTH[strengthOf(x.theta)]} · ${x.theta >= 0 ? "높음" : "낮음"}${same ? " (같은 방향)" : " (반대 방향 · 같은 선으로는 볼 수 없음)"}${row && row.capture != null ? `<br>포착 ${mpc(row.capture)} · 부담 ${mpc(row.burden)}` : row ? "<br>기본 정의 없음" : "<br>이 등급의 후보 순위 밖 · 신호 탐색에서 열립니다"}`)}>
+        <span class="gn" data-gp="${esc(x.grade)}">${gdot(x.grade)}${esc(x.grade)}</span>${seg5(strengthOf(x.theta))}<i>${x.theta >= 0 ? "▲" : "▼"}</i>${row && row.capture != null ? `<em>${mpc(row.capture)}</em>` : ""}${st ? `<span class="mst ${MSTAT[st][1]}">${MSTAT[st][0]}</span>` : ""}</a>`;
+    }).join("") + (gs.length > 10 ? `<span class="mnone">외 ${gs.length - 10}</span>` : "") : `<span class="mnone">없음 · 이 등급에서만 보이는 신호입니다</span>`}</div>`;
+  $$("#mother .mog").forEach((a) => a.onclick = () => { location.hash = a.dataset.row === "1" ? "#monitor/" + encodeURIComponent(a.dataset.k) : "#signals?sel=" + encodeURIComponent(a.dataset.k); });
 }
 
 /* the same line on every screen: element-level strength first, then the egg-level figures, then the decision */
@@ -250,9 +313,10 @@ function monHead(r) {
   return `<div class="mhd"><div class="mtt">${gdot(r.group_grade)}<b class="mono">${esc(r.group_grade)}</b><i>×</i><b class="mono mtn">${r.type === "mix" ? r.check_code.split(" + ").map(wrapName).join(" +<br>") : wrapName(r.check_code)}</b>
       <span class="tag ${t[2]}">${t[0]}</span>${side ? `<span class="tag side">${side}</span>` : ""}</div>
     <div class="mact">${["candidate", "confirmed", "hold", "excluded"].map(btn).join("")}${dec.status ? `<button class="btn sm ghost" data-st="">지우기</button>` : ""}</div></div>
-    <input class="mmemo" id="mmemo" maxlength="300" placeholder="메모 (판단과 함께 저장됩니다)" value="${esc(dec.memo || "")}"><div id="mpsum"></div>`;
+    <input class="mmemo" id="mmemo" maxlength="300" placeholder="메모 (판단과 함께 저장됩니다)" value="${esc(dec.memo || "")}"><div id="mpsum"></div><div id="mother"></div>`;
 }
 function bindMonHead(r, cur) {
+  drawOtherGrades(r);
   $$("#mdet [data-st]").forEach((b) => b.onclick = async () => {
     const body = { key: MON.key, status: b.dataset.st, memo: $("#mmemo").value, type: r.type, side: r.side || null, parts: r.parts || null, ...(cur || {}) };
     try {

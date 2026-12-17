@@ -74,6 +74,11 @@
         return json({ ...L, grades });
       }
       if (path === "/api/grade_space") return json(D.grade_space || {});
+      if (path === "/api/monitor_try") {
+        const t = (D.monitor_tries || {})[q.get("grade") + "|" + q.get("check") + "|" + (q.get("side") || "upper")];
+        return t ? json(t) : json({ error: "데모에 없는 조합입니다" }, 404);
+      }
+      if (path === "/api/item_grades") return json({ check: q.get("check"), grades: (D.item_grades || {})[q.get("check")] || [] });
       if (path === "/api/grade_info") return json(D.grade_info[q.get("grade")] || { grade: q.get("grade"), gates: [], alike: [], rate: [] });
       if (path === "/api/monitor") return json({ ...D.monitor, decisions: loadDec() });
       if (path === "/api/monitor_detail") {
