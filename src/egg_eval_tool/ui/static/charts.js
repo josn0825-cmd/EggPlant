@@ -139,7 +139,20 @@ function ring(pct, label, sub) {
     <div class="c"><div><b>${esc(label)}</b><span>${esc(sub)}</span></div></div></div>`;
 }
 
-let HISTMODE = "core", HISTVIEW = "dens";
+/* one set of views for every distribution chart (signal explorer, monitoring definition); a choice made in one
+   chart applies to all. Default as the monitoring definition first showed it: each curve at its own height. */
+let HISTMODE = "core", HISTVIEW = "self";
+try { HISTMODE = localStorage.getItem("eggHistRange") || HISTMODE; HISTVIEW = localStorage.getItem("eggHistView") || HISTVIEW; } catch (e) { /* no storage */ }
+const histKeep = () => { try { localStorage.setItem("eggHistRange", HISTMODE); localStorage.setItem("eggHistView", HISTVIEW); } catch (e) { /* no storage */ } };
+/* the limit the grade leans to: given, or from where the grade's elements sit against the good ones */
+function histSide(dist, e, cnt, O, G) {
+  if (dist.side) return dist.side;
+  if (dist.upper == null) return "lower";
+  if (dist.lower == null) return "upper";
+  if (dist.lean != null) return dist.lean >= 0 ? "upper" : "lower";
+  const mean = (g) => { let a = 0, m = 0; for (let i = 1; i < e.length; i++) { const c = cnt[g][i] || 0; a += c * (e[i - 1] + e[i]) / 2; m += c; } return m ? a / m : 0; };
+  return mean(G) >= mean(O) ? "upper" : "lower";
+}
 function histCore(e, groups, cnt, tot, dist, k, sd) {
   // core = good 0.5–99.5% ∪ grade 5–95% ∪ limits and margin bands; a rare grade's tail never sets the axis
   const n = e.length, span = (g, a, b) => {
@@ -167,8 +180,14 @@ function histCompare(el, dist) {
   groups.forEach((g) => { cnt[g] = dist.counts[g] || []; tot[g] = cnt[g].reduce((a, b) => a + b, 0) || 1; });
   const [clo, chi] = histCore(e, groups, cnt, tot, dist, k, sd);
   const zoomable = (e[n - 1] - e[0]) > 3 * (chi - clo);
-  const core = zoomable && HISTMODE === "core";
-  const vlo = core ? clo : e[0], vhi = core ? chi : e[n - 1];
+  // near the limit: from 6 sigmas inside the limit the grade leans to, to 1.5 sigmas beyond it
+  const side = histSide(dist, e, cnt, groups[0], groups[1]), lim = side === "upper" ? dist.upper : dist.lower;
+  const nearOk = sd > 0 && lim != null;
+  let nlo = 0, nhi = 0;
+  if (nearOk) { nlo = Math.max(e[0], side === "upper" ? lim - 6 * sd : lim - 1.5 * sd); nhi = Math.min(e[n - 1], side === "upper" ? lim + 1.5 * sd : lim + 6 * sd); }
+  const mode = HISTMODE === "near" && nearOk && nhi > nlo ? "near" : (HISTMODE === "core" || HISTMODE === "near") && zoomable ? "core" : "full";
+  const core = mode !== "full";
+  const vlo = mode === "near" ? nlo : core ? clo : e[0], vhi = mode === "near" ? nhi : core ? chi : e[n - 1];
   // split bins into in-view (clipped) and outside (gathered per side); counts[0] / counts[n] lie beyond the edges
   const dens = {}, out = { l: { n: {}, lo: Infinity, hi: -Infinity }, r: { n: {}, lo: Infinity, hi: -Infinity } };
   let ymax = 0;
@@ -182,6 +201,10 @@ function histCompare(el, dist) {
       ymax = Math.max(ymax, d);
     }
   });
+  if (HISTVIEW === "self") {     // each curve to its own peak in view: where a group sits, whatever its size or spread
+    groups.forEach((g) => { const m = Math.max(1e-12, ...dens[g].map((b) => b.d)); dens[g].forEach((b) => { b.d /= m; }); });
+    ymax = 1;
+  }
   const has = (side) => groups.some((g) => out[side].n[g] > 0);
   const view = HISTVIEW, G = dist.grade, O = dist.good_grade;
   const W = el.clientWidth || 640, Hp = 250, mapH = core ? 22 : 0, H = Hp + mapH, T = 14, B = 28;
@@ -207,14 +230,16 @@ function histCompare(el, dist) {
   } else if (view === "rate") {
     const top = Math.min(1, Math.max(base * 2, ...rate.filter((r) => r.p != null && r.m >= 20).map((r) => r.phi), 0.01) * 1.1);
     y = scale(0, top, Hp - B, T); yt = niceTicks(0, top, 4);
-  } else { y = scale(0, ymax * 1.1 || 1, Hp - B, T); yt = niceTicks(0, ymax, 4); }
-  const yl = (t) => view === "rate" ? fmt(t * 100, t < 0.1 ? 1 : 0) + "%" : view === "log" ? (t >= 1 ? fmt(t, 0) : t.toExponential(0)) : fmt(t, 2);
+  } else if (view === "self") { y = scale(0, 1.1, Hp - B, T); yt = [0, 0.5, 1]; }
+  else { y = scale(0, ymax * 1.1 || 1, Hp - B, T); yt = niceTicks(0, ymax, 4); }
+  const yl = (t) => view === "rate" ? fmt(t * 100, t < 0.1 ? 1 : 0) + "%" : view === "self" ? fmt(t * 100, 0) + "%" : view === "log" ? (t >= 1 ? fmt(t, 0) : t.toExponential(0)) : fmt(t, 2);
   let s = `<svg width="${W}" height="${H}" role="img" aria-label="분포 비교"><defs>
     <linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.teal}" stop-opacity=".45"/><stop offset="1" stop-color="${C.teal}" stop-opacity="0"/></linearGradient>
     <linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.coral}" stop-opacity=".45"/><stop offset="1" stop-color="${C.coral}" stop-opacity="0"/></linearGradient></defs>`;
   const zone = (a, b) => { const lo = Math.max(Math.min(a, b), vlo), hi = Math.min(Math.max(a, b), vhi); if (hi > lo) s += `<rect x="${x(lo)}" y="${T}" width="${x(hi) - x(lo)}" height="${Hp - B - T}" fill="${C.margin}"/>`; };
-  if (sd && dist.lower != null) zone(dist.lower, dist.lower + k * sd);
-  if (sd && dist.upper != null) zone(dist.upper - k * sd, dist.upper);
+  if (sd && dist.lower != null && !(dist.mline != null && side === "lower")) zone(dist.lower, dist.lower + k * sd);
+  if (sd && dist.upper != null && !(dist.mline != null && side === "upper")) zone(dist.upper - k * sd, dist.upper);
+  if (dist.mline != null && lim != null) zone(dist.mline, lim);      // the monitoring line's band
   yt.forEach((t) => { s += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="${C.grid}"/><text x="${44 - 8}" y="${y(t) + 4}" text-anchor="end">${yl(t)}</text>`; });
   niceTicks(vlo, vhi, 6).filter((t) => t >= vlo && t <= vhi).forEach((t) => { s += `<text x="${x(t)}" y="${Hp - 8}" text-anchor="middle">${fmt(t, 2)}</text>`; });
   if (view === "rate") {
@@ -255,6 +280,11 @@ function histCompare(el, dist) {
     if (v == null || v < vlo || v > vhi) return;
     s += `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${Hp - B}" stroke="${C.amberHi}" stroke-dasharray="4 4" stroke-width="1.5"/><text class="lab" x="${x(v) + 6}" y="${T + 12}" style="fill:${C.amberHi}">${lab}</text>`;
   });
+  if (dist.mline != null && dist.mline >= vlo && dist.mline <= vhi) {
+    const mx = x(dist.mline), right = mx > (L + W - R) / 2;
+    s += `<line x1="${mx}" x2="${mx}" y1="${T}" y2="${Hp - B}" stroke="${C.tealHi}" stroke-width="2"/><circle cx="${mx}" cy="${T}" r="3.5" fill="${C.tealHi}"/>`;
+    s += `<text class="lab" x="${mx + (right ? -6 : 6)}" y="${T + 26}" text-anchor="${right ? "end" : "start"}" style="fill:${C.tealHi};paint-order:stroke;stroke:${C.panel};stroke-width:3px">모니터링 선 ${fmt(dist.mline, 3)}</text>`;
+  }
   // edge bars: values outside the view, by group, height by share
   ["l", "r"].forEach((side) => {
     if (!has(side)) return;
@@ -283,15 +313,18 @@ function histCompare(el, dist) {
     }
     s += `<rect x="${mx(vlo)}" y="${my}" width="${Math.max(mx(vhi) - mx(vlo), 3)}" height="12" rx="3" fill="none" stroke="${C.teal}" stroke-width="1.5"${tip(`전체 ${fmt(e[0], 3)} ~ ${fmt(e[n - 1], 3)}<br>보이는 구간 ${fmt(vlo, 3)} ~ ${fmt(vhi, 3)}`)}/>`;
   }
-  const toggle = zoomable ? `<div class="seg mini histmode"><button data-hm="core" class="${core ? "on" : ""}">핵심 구간</button><button data-hm="full" class="${core ? "" : "on"}">전체 범위</button></div>` : "";
-  const vbtn = (k2, lab) => `<button data-hv="${k2}" class="${view === k2 ? "on" : ""}">${lab}</button>`;
-  const views = `<div class="seg mini histmode">${vbtn("dens", "분포")}${vbtn("log", "로그")}${vbtn("rate", "등급 비율")}</div>`;
+  const rbtn = (k2, lab, ok, tipText) => (ok ? `<button data-hm="${k2}" class="${mode === k2 ? "on" : ""}"${tip(tipText)}>${lab}</button>` : "");
+  const toggle = `<div class="seg mini histmode">${rbtn("near", "기준 근처", nearOk, "기울어진 쪽 판정 기준에서 안쪽 6σ ~ 바깥 1.5σ")}${rbtn("core", "핵심 구간", zoomable, "두 분포의 몸통과 판정 기준이 들어오는 구간")}${rbtn("full", "전체 범위", true, "모든 값")}</div>`;
+  const VTIP = { self: "정상과 등급 곡선을 각자 자기 최고점에 맞춰 그립니다. 등급 원소가 적거나 넓게 퍼져 있어도 어디로 쏠렸는지 보입니다 (세로축은 각 곡선의 최고점 대비 %)",
+    dens: "두 곡선을 같은 세로축(비율 밀도)에 그립니다. 높이를 그대로 비교할 수 있지만 넓게 퍼진 쪽은 낮게 깔립니다", log: "같은 척도를 로그 세로축으로. 꼬리의 작은 값까지 보입니다", rate: "구간마다 (정상 + 등급) 중 등급 원소의 비율" };
+  const vbtn = (k2, lab) => `<button data-hv="${k2}" class="${view === k2 ? "on" : ""}"${tip(VTIP[k2])}>${lab}</button>`;
+  const views = `<div class="seg mini histmode">${vbtn("self", "자체 높이")}${vbtn("dens", "같은 척도")}${vbtn("log", "로그")}${vbtn("rate", "등급 비율")}</div>`;
   const leg = view === "rate"
     ? legend([{ label: `${G} 비율 (정상+${G} 중)`, color: C.coral, line: true }, { label: "95% 범위", color: C.coral }, { label: `마지널 ±${k}σ`, color: C.amberHi }])
-    : legend([{ label: `마지널 구간 (기준선 안쪽 ${k}σ)`, color: C.amberHi }]);
+    : legend([{ label: dist.mline != null ? "마지널 구간 (선 ~ 기준)" : `마지널 구간 (기준 안쪽 ${k}σ)`, color: C.amberHi }]);
   el.innerHTML = `<div class="histhead">${leg}${views}${toggle}</div>` + s + "</svg>" + zoneStrip(e, cnt, dist, k, sd);
-  el.querySelectorAll("[data-hm]").forEach((b) => b.onclick = () => { HISTMODE = b.dataset.hm; histCompare(el, dist); });
-  el.querySelectorAll("[data-hv]").forEach((b) => b.onclick = () => { HISTVIEW = b.dataset.hv; histCompare(el, dist); });
+  el.querySelectorAll("[data-hm]").forEach((b) => b.onclick = () => { HISTMODE = b.dataset.hm; histKeep(); histCompare(el, dist); });
+  el.querySelectorAll("[data-hv]").forEach((b) => b.onclick = () => { HISTVIEW = b.dataset.hv; histKeep(); histCompare(el, dist); });
 }
 /* counts per zone: below lower / lower margin / inside / upper margin / above upper */
 function zoneStrip(e, cnt, dist, k, sd) {

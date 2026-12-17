@@ -318,6 +318,7 @@ async function renderDetail(el, grade, check, opts = {}) {
       <details class="dmore"><summary><b>상세 수치 ${stats.length}개</b><span class="mono">${stats.slice(0, 6).map(([k]) => k).join(" · ")} …</span>${basis}</summary>
         <div class="stats compact">${stats.map(([k, v]) => `<div class="stat"><div class="k">${term(k)}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div></details>
       <div class="dact"><a class="btn" href="#evidence">근거 패키지</a><button class="btn pri" id="sdefopen">모니터링 정의 열기</button></div>`;
+    if (d.dist) d.dist.lean = th;
     histCompare($(".d-hist", el), d.dist);
     trendChart($(".d-trend", el), d.trend);
     $$("[data-nav]", el).forEach((b) => b.onclick = () => sigNav(+b.dataset.nav));

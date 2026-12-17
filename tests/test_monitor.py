@@ -93,7 +93,8 @@ def test_detail_decisions_and_export(mon_job):
     share, w = np.array(E["shares"][str(row["line_k"])]), np.array(E["with"], bool)
     assert len(share) == len(w) == row["eggs"] and set(E["val"]) <= {0, 1}
     assert abs((share[w] >= row["alert"]).mean() - row["capture"]) < 1e-4      # the card can redo the table's figures
-    assert det["map"] and len(det["map"]["x"]) == len(det["map"]["v"]) and sum(det["dist"]["all"]) > 0
+    assert det["map"] and len(det["map"]["x"]) == len(det["map"]["v"]) and sum(det["dist"]["good_counts"]) > 0
+    assert len(det["dist"]["good_counts"]) == len(det["dist"]["grade_counts"]) == len(det["dist"]["edges"]) + 1
     mixes = [r for r in mon["rows"] if r["type"] == "mix"]
     for r in mixes[:1]:
         dm = app.monitor_detail(r["group_grade"], r["check_code"])

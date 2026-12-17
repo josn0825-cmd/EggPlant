@@ -443,15 +443,25 @@ def detail(sm: Sample, grade: str, check: str, theta: float, k: float | None = N
     lo, hi = np.quantile(v[ok], [0.002, 0.998]) if ok.any() else (0.0, 1.0)
     far = max(float(k) for k in sm.P["lines"]) * sd
     lo, hi = (min(lo, limit - far * 1.3), max(hi, limit + sd)) if side == "upper" else (min(lo, limit - sd), max(hi, limit + far * 1.3))
-    edges = np.linspace(lo, hi, 61)
+    edges = np.linspace(lo, hi, 81)
+    nb = len(edges)
+
+    def counts(sel):                      # [below] + bins + [above], as the signal explorer's distribution
+        b = np.searchsorted(edges, v[sel], side="right")
+        return np.bincount(b, minlength=nb + 1)[: nb + 1].tolist()
+
+    c = sm.checks.get(check)
+    good_i = sm.rc.good_i
     out = {"grade": grade, "check": check, "side": side, "limit": limit, "sigma": sd, "lines": [float(k) for k in sm.P["lines"]],
            "with_rule": rule, "cut_off": S["cut"], "burden_target": float(sm.P["burden_target"]),
            "eggs": {"with": w[use].astype(int).tolist(), "val": sm.egg_val[use].astype(int).tolist(),
                     "grade_n": cnt[use].astype(int).tolist(),
                     "shares": {str(q): np.round(s[use], 5).tolist() for q, s in S["shares"].items()},
                     "gshares": {str(q): np.round(s[use], 5).tolist() for q, s in S["gshares"].items()}},
-           "dist": {"edges": np.round(edges, 6).tolist(), "all": np.histogram(v[ok], edges)[0].tolist(),
-                    "grade": np.histogram(v[ok & (sm.rc.label == gi)], edges)[0].tolist()}, "map": None}
+           "dist": {"edges": np.round(edges, 6).tolist(), "good": sm.rc.grades[good_i] if 0 <= good_i < len(sm.rc.grades) else "정상",
+                    "good_counts": counts(ok & (sm.rc.label == good_i)), "grade_counts": counts(ok & (sm.rc.label == gi)),
+                    "lower": None if c is None or c.lower is None or not np.isfinite(c.lower) else float(c.lower),
+                    "upper": None if c is None or c.upper is None or not np.isfinite(c.upper) else float(c.upper)}, "map": None}
     G = sm.grid()
     if G is not None:
         k = float(k) if k is not None and float(k) in S["shares"] else sorted(S["shares"])[len(S["shares"]) // 2]
