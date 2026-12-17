@@ -73,7 +73,9 @@ def pick_pairs(job: Job, results_dir: Path) -> pd.DataFrame:
         if r.check_code in seen or len(seen) < int(P["max_checks"]):
             seen.add(r.check_code)
             keep.append(r)
-    return pd.DataFrame(keep, columns=top.columns)[cols].reset_index(drop=True) if keep else pd.DataFrame(columns=cols)
+    out = pd.DataFrame(keep, columns=top.columns)[cols].reset_index(drop=True) if keep else pd.DataFrame(columns=cols)
+    out.attrs["cut"] = int(len(top) - len(keep))          # pairs left out because the item budget was full
+    return out
 
 
 class Sample:
@@ -397,6 +399,7 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
     s = {"seconds": round(time.time() - t0, 2), "pairs": int(len(df)), "defined": int(df["capture"].notna().sum()) if len(df) else 0,
          "grades": int(df["group_grade"].nunique()) if len(df) else 0}
     s["background"] = build_background(job, out_dir, sm)
+    s.update(per_grade=int(mcfg(job)["per_grade"]), max_checks=int(mcfg(job)["max_checks"]), cut_by_budget=int(pairs.attrs.get("cut", 0)))
     s.update(replay_trays=len(sm.rc.units) if sm else 0, replay_elements=int(sm.rc.n) if sm else 0,
              replay_checks=len(sm.rc.manifest.get("columns") or []) if sm else 0, cache=bool(sm))
     info["monitor"] = info["s7"] = s
