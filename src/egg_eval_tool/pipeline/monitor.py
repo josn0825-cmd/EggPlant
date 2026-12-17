@@ -39,8 +39,11 @@ COLS = ["group_grade", "check_code", "type", "side", "limit", "sigma", "line_k",
         # the grade's own gate item this candidate's name is most alike, and how alike (share of common '_' tokens)
         "similar_to", "similar", "theta",
         # without a definition: how far inside the limit the grade's elements stay (their nearest 5 %, in good sigmas)
-        "gap_sigma"]
-TEXT_COLS = ("group_grade", "check_code", "type", "side", "with_rule", "position", "note", "parts", "unit", "grid_type", "via", "similar_to")
+        "gap_sigma",
+        # name family (first '_' tokens), the family's representative this row is folded under ("" = shown on
+        # its own), passing members of the family in this grade, affected eggs this row adds to the representative
+        "family", "family_of", "family_n", "family_new"]
+TEXT_COLS = ("group_grade", "check_code", "type", "side", "with_rule", "position", "note", "parts", "unit", "grid_type", "via", "similar_to", "family", "family_of")
 MIX_MAX, MIX_GAIN = 3, 0.03          # parts in a mixed index; capture a further part has to add
 
 
@@ -50,9 +53,19 @@ def mcfg(job: Job) -> dict:
     return {**DEFAULTS["analysis"]["monitor"], **(job.config["analysis"].get("monitor") or {})}
 
 
+def family_key(name: str, n: int) -> str:
+    """The first ``n`` '_' tokens of an item name. A name with no more tokens than that is its own family
+    and the head of every longer name that starts with it. ``n`` <= 0 turns families off."""
+    return "_".join(str(name).split("_")[:n]) if n > 0 else str(name)
+
+
 def pick_pairs(job: Job, results_dir: Path) -> pd.DataFrame:
-    """Candidates: per grade the strongest unscreened pairs, a grade's own gate checks included."""
-    cols = ["group_grade", "check_code", "type", "score", "theta", "position", "via"]
+    """Candidates: per grade the strongest unscreened families, a grade's own gate checks included.
+
+    A grade gets ``per_grade`` families (same type, same leading name tokens), not pairs, so one family with
+    many branches cannot take every slot. Of each family the strongest ``family_keep`` members are loaded,
+    which is what lets ``fold_families`` check on the values whether they flag the same eggs."""
+    cols = ["group_grade", "check_code", "type", "score", "theta", "position", "via", "family", "family_n"]
     mp, cp = Path(results_dir) / "meta_assoc.parquet", Path(results_dir) / "case_table.parquet"
     if not mp.exists() or not cp.exists():
         return pd.DataFrame(columns=cols)
@@ -69,15 +82,71 @@ def pick_pairs(job: Job, results_dir: Path) -> pd.DataFrame:
         j.loc[via, "theta"] = j.loc[via, "grid_theta"]
     if "position" not in j.columns:
         j["position"] = ""
-    top = j.groupby("group_grade", sort=False).head(int(P["per_grade"]))
+    j["family"] = [family_key(c, int(P.get("family_tokens", 3))) for c in j["check_code"]]
+    fam = ["group_grade", "type", "family"]
+    j["family_n"] = j.groupby(fam)["check_code"].transform("size")
+    j["_m"] = j.groupby(fam, sort=False).cumcount()                      # 0 = the family's strongest member
+    lead = j[j["_m"] == 0]
+    slot = lead.assign(_f=lead.groupby("group_grade", sort=False).cumcount())[fam + ["_f"]]
+    j = j.merge(slot, on=fam, how="left", sort=False)
+    top = j[(j["_f"] < int(P["per_grade"])) & (j["_m"] < max(1, int(P.get("family_keep", 4))))]
+    top = top.sort_values(["_m", "score"], ascending=[True, False], kind="stable")   # every family's lead first
+    top = pd.concat([top[top["_m"] == 0], top[top["_m"] > 0].sort_values("score", ascending=False)])
     keep, seen = [], set()
-    for r in top.itertuples(index=False):          # strongest first, within the column budget
+    for r in top.itertuples(index=False):          # leads first, then strongest first, within the column budget
         if r.check_code in seen or len(seen) < int(P["max_checks"]):
             seen.add(r.check_code)
             keep.append(r)
     out = pd.DataFrame(keep, columns=top.columns)[cols].reset_index(drop=True) if keep else pd.DataFrame(columns=cols)
     out.attrs["cut"] = int(len(top) - len(keep))          # pairs left out because the item budget was full
     return out
+
+
+def fold_families(sm: "Sample", rows: list[dict]) -> None:
+    """Within a grade and type, fold the members of one name family under its representative.
+
+    Representative: the member whose definition separates best (capture - burden; the burden target is the
+    same for all; among near ties the shortest name), the strongest by score if none has a definition. Another member stays a candidate of its
+    own only if its alert flags affected eggs nobody kept so far flags, at least ``family_split`` of them:
+    alike names that see a different set of eggs are a different thing to monitor. The rest get ``family_of``."""
+    P = sm.P
+    need = float(P.get("family_split", 0.15))
+    groups: dict[tuple, list[dict]] = {}
+    for r in rows:
+        if r.get("type") != "mix" and r.get("family"):
+            groups.setdefault((r["group_grade"], r["type"], r["family"]), []).append(r)
+
+    def gain(r):
+        ok = (r["group_grade"], r["check_code"]) in sm.kept and pd.notna(r.get("capture"))
+        return (1, float(r["capture"]) - float(r["burden"]), float(r["score"])) if ok else (0, 0.0, float(r["score"]))
+
+    for (grade, _, _), ms in groups.items():
+        if len(ms) < 2:
+            continue
+        ms.sort(key=gain, reverse=True)
+        top = gain(ms[0])
+        if top[0]:          # members that separate about as well: the shortest name leads (the item the branches start from)
+            near = [r for r in ms if gain(r)[0] and gain(r)[1] >= top[1] - 0.02]
+            lead = min(near, key=lambda r: (len(str(r["check_code"]).split("_")), -gain(r)[1]))
+            ms.remove(lead)
+            ms.insert(0, lead)
+        head = ms[0]
+        _, w, _ = sm.grade_eggs(grade)
+        caught = None
+        if gain(head)[0]:
+            share, use = sm.kept[(grade, head["check_code"])]
+            caught = use & w & (share >= float(head["alert"]))
+        for r in ms[1:]:
+            r["family_of"] = head["check_code"]
+            if caught is None or not gain(r)[0]:
+                continue
+            share, use = sm.kept[(grade, r["check_code"])]
+            mine = use & w & (share >= float(r["alert"]))
+            base = max(int((use & w).sum()), 1)
+            r["family_new"] = float((mine & ~caught).sum() / base)
+            if r["family_new"] >= need:
+                r["family_of"] = ""                 # sees other eggs: a candidate of its own
+                caught = caught | mine
 
 
 class Sample:
@@ -227,7 +296,8 @@ def choose(sh: dict, w: np.ndarray, use: np.ndarray, P: dict) -> tuple[float, fl
 def define(sm: Sample, grade: str, check: str, theta: float) -> dict:
     """One candidate's default definition and its figures (NaN where the sample is too thin)."""
     row = {c: np.nan for c in COLS}
-    row.update(group_grade=grade, check_code=check, side="", with_rule="", note="", parts="", unit="", grid_type="", via="", similar_to="")
+    row.update(group_grade=grade, check_code=check, side="", with_rule="", note="", parts="", unit="", grid_type="", via="", similar_to="",
+               family="", family_of="")
     sl = sm.side(check, theta)
     sd = sm.sd(check)
     if sl is None or sd is None:
@@ -320,6 +390,7 @@ def mix(sm: Sample, grade: str, rows: list[dict]) -> dict | None:
         d = float((a.mean() - o.mean()) / o.std())
         if d > 0:
             cand.append({"check": r["check_code"], "type": r["type"], "line_k": r["line_k"], "side": r["side"],
+                         "family": r.get("family") or r["check_code"],
                          "center": float(o.mean()), "scale": float(o.std()), "d": d})
     cand.sort(key=lambda c: -c["d"])
     if len(cand) < 2:
@@ -340,6 +411,8 @@ def mix(sm: Sample, grade: str, rows: list[dict]) -> dict | None:
     for c in cand[1:]:
         if len(parts) >= MIX_MAX:
             break
+        if any(p["family"] == c["family"] for p in parts):      # one family twice is the same information twice
+            continue
         cap, a, x2, u2 = score(parts + [c])
         if cap >= best + MIX_GAIN:
             parts, best, alert, x, use = parts + [c], cap, a, x2, u2
@@ -353,7 +426,7 @@ def mix(sm: Sample, grade: str, rows: list[dict]) -> dict | None:
     cap, bur, lift = rates(x, w, use, alert)
     vcap, vbur, _ = rates(x, w, use & sm.egg_val, alert)
     row.update(group_grade=grade, check_code=" + ".join(p["check"] for p in parts), type="mix", side="", with_rule=rule,
-               note="", position="", unit="", grid_type="", via="", similar_to="", alert=alert, eggs=int(use.sum()), eggs_with=int((use & w).sum()),
+               note="", position="", unit="", grid_type="", via="", similar_to="", family="", family_of="", alert=alert, eggs=int(use.sum()), eggs_with=int((use & w).sum()),
                share_with=float(x[use & w].mean()), share_without=float(x[use & ~w].mean()), capture=cap, burden=bur,
                lift=lift, val_capture=vcap, val_burden=vbur, score=max(r["score"] for r in rows),
                parts=json.dumps([{k: p[k] for k in ("check", "type", "weight", "line_k", "side", "center", "scale")}
@@ -385,7 +458,7 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
                 continue
             d = define(sm, r.group_grade, r.check_code, float(r.theta))
             d.update(type=r.type, score=float(r.score), position=r.position or "", via=r.via or "", similar_to="",
-                     theta=float(r.theta))
+                     theta=float(r.theta), family=r.family, family_of="", family_n=int(r.family_n))
             if r.type in ("new", "other"):      # alike a gate item of this grade by name: an expected candidate
                 best = max(((name_likeness(r.check_code, g), g) for g in gates.get(r.group_grade, []) if g != r.check_code),
                            default=(0.0, ""))
@@ -393,8 +466,9 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
                 if best[0] >= float(sm.P.get("similar_min", 0.6)):
                     d["similar_to"] = best[1]
             rows.append(d)
+        fold_families(sm, rows)
         for g in dict.fromkeys(r["group_grade"] for r in rows):
-            m = mix(sm, g, [r for r in rows if r["group_grade"] == g and not r.get("similar_to")])
+            m = mix(sm, g, [r for r in rows if r["group_grade"] == g and not r.get("similar_to") and not r.get("family_of")])
             if m:
                 rows.append(m)
     df = pd.DataFrame(rows, columns=COLS) if rows else pd.DataFrame(columns=COLS)
@@ -409,6 +483,7 @@ def run_monitor(job: Job, out_dir: Path | None = None, build: bool = True, log=N
     s = {"seconds": round(time.time() - t0, 2), "pairs": int(len(df)), "defined": int(df["capture"].notna().sum()) if len(df) else 0,
          "grades": int(df["group_grade"].nunique()) if len(df) else 0}
     s["background"] = build_background(job, out_dir, sm)
+    s.update(family_tokens=int(mcfg(job).get("family_tokens", 3)), folded=int((df["family_of"] != "").sum()) if len(df) else 0)
     s.update(per_grade=int(mcfg(job)["per_grade"]), max_checks=int(mcfg(job)["max_checks"]), cut_by_budget=int(pairs.attrs.get("cut", 0)))
     s.update(replay_trays=len(sm.rc.units) if sm else 0, replay_elements=int(sm.rc.n) if sm else 0,
              replay_checks=len(sm.rc.manifest.get("columns") or []) if sm else 0, cache=bool(sm))

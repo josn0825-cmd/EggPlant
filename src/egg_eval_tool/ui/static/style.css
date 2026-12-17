@@ -935,3 +935,11 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .srow .snmf { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font: 650 13.5px/1.3 var(--mono); min-width: 0; margin-bottom: 4px; }
 .srow .snmf > span:first-child { overflow-wrap: anywhere; min-width: 0; } .srow .snmf .tag { flex: none; }
 .srow:not(.c) > .no { grid-row: span 2; align-self: start; padding-top: 2px; } .srow:not(.c) .snm small { margin-top: 0; white-space: normal; }
+
+/* ---- name families in the candidate list ---- */
+.mfam { margin: -2px 0 6px 14px; border-left: 2px solid var(--line); padding-left: 8px; }
+.mfamb { display: flex; align-items: baseline; gap: 6px; width: 100%; text-align: left; background: none; border: 0; padding: 4px 6px; font-size: 12px; color: var(--ink2, #6b5d55); cursor: pointer; border-radius: 6px; }
+.mfamb:hover:not([disabled]) { background: var(--hover, rgba(0,0,0,.04)); } .mfamb[disabled] { cursor: default; }
+.mfamb i { font-style: normal; width: 10px; } .mfamb b { color: var(--ink); } .mfamb small { margin-left: 4px; opacity: .8; }
+.mrow.fam { opacity: .92; } .mrow.fam .mn > b { font-weight: 500; }
+.tag.tfam { background: #ece6e0; color: #6b5d55; } .tag.tfam2 { background: #e3eef0; color: #1d6f7a; }

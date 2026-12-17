@@ -60,6 +60,7 @@ class SynthSpec:
     days_between_trays: int = 3
     seed: int = 7
     map_signals: bool = False             # map coordinates + checks for the signal screening
+    siblings: int = 0                     # per planted signal item: near-copies named <item>_v1.. (one name family)
 
     @classmethod
     def profile(cls, name: str) -> "SynthSpec":
@@ -444,10 +445,31 @@ def generate_dataset(out_dir: str | Path, spec: SynthSpec | None = None) -> dict
     (out / "trays").mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(spec.seed)
     checks, truth = build_catalog(spec, rng)
+    sib: list[tuple[str, str, float]] = []          # (new item, item it follows, noise in the item's sd)
+    if spec.siblings:
+        mp = truth.get("map") or {}
+        bases = [mp[k] for k in ("ramp", "halo", "sharp", "spike", "jump", "gmate", "gcorner", "gspot") if k in mp] + [SIGNAL_CHECK]
+        by = {c.check_code: c for c in checks}
+        order = max(c.check_order for c in checks)
+        for b0 in dict.fromkeys(bases):
+            if b0 not in by:
+                continue
+            for j in range(1, spec.siblings + 1):
+                order += 1
+                code = f"{b0}_v{j}"
+                checks.append(CheckMeta(**{**by[b0].to_dict(), "check_code": code, "check_order": order,
+                                           "is_gate": False, "grade_code": None}))
+                sib.append((code, b0, 0.15 * truth["dist"][b0]["sd"]))
+        truth["siblings"] = {c: b0 for c, b0, _ in sib}
     write_catalog(checks, out / "check_catalog.csv")
+    base_checks = [c for c in checks if c.check_code not in {x[0] for x in sib}]
     units = []
     for t in range(spec.n_trays):
-        frame = generate_tray(t, spec, checks, truth, np.random.default_rng(spec.seed * 1000 + t))
+        frame = generate_tray(t, spec, base_checks, truth, np.random.default_rng(spec.seed * 1000 + t))
+        if sib:
+            r2 = np.random.default_rng(spec.seed * 7919 + t)
+            extra = {c: (frame[b0].to_numpy(np.float64) + r2.normal(0, sd, len(frame))).astype(np.float32) for c, b0, sd in sib}
+            frame = pd.concat([frame, pd.DataFrame(extra, index=frame.index)], axis=1)
         tray_id = frame["tray_id"].iloc[0]
         frame.to_parquet(out / "trays" / f"{tray_id}.parquet", index=False)
         units.append({"tray_id": tray_id, "unit_time": str(pd.Timestamp(frame["check_time"].iloc[0]).date())})

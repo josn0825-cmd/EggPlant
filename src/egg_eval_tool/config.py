@@ -47,7 +47,11 @@ DEFAULTS: dict[str, Any] = {
                     # grids: how much the marginal elements must pile up (lift) or agree inside a grid (align)
                     "grid_lift_min": 3.0, "grid_align_min": 2.0,
                     # a new item whose name shares this share of '_' tokens with a gate item of the grade is "alike"
-                    "similar_min": 0.6},
+                    "similar_min": 0.6,
+                    # items whose names share the first ``family_tokens`` '_' tokens are one family: a grade's
+                    # candidate slots go to families, ``family_keep`` members of each are loaded and compared,
+                    # and a member stays a candidate of its own only if it adds ``family_split`` of the affected eggs
+                    "family_tokens": 3, "family_keep": 4, "family_split": 0.15},
         # grid-mates (methods.gridmates): good elements of grids in which a grade occurs against the same places
         # without it. A pair counts when enough trays agree; backfill processes earlier trays again
         "grid": {"enabled": True, "min_trays": 5, "z_min": 4.0, "min_effect": 0.1, "sign_min": 0.7, "core_min": 0.5,

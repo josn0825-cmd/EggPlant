@@ -460,7 +460,7 @@ class App:
                  ("analysis", "screen", "min_effect"), ("analysis", "screen", "tail_share_max"),
                  ("analysis", "screen", "valley_min"), ("analysis", "screen", "retention_min"),
                  ("analysis", "screen", "mode_mass_max"), ("analysis", "screen", "backfill"), ("analysis", "grid", "backfill"),
-                 ("analysis", "monitor", "per_grade"), ("analysis", "monitor", "burden_target"),
+                 ("analysis", "monitor", "per_grade"), ("analysis", "monitor", "family_tokens"), ("analysis", "monitor", "burden_target"),
                  ("analysis", "replay", "sample_trays"), ("source", "columns", "position_x"),
                  ("source", "columns", "position_y"), ("source", "columns", "grid_x"), ("source", "columns", "grid_y")]
 

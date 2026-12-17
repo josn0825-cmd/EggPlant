@@ -152,3 +152,83 @@ def test_candidates_without_a_definition_say_why_and_still_open(mon_job, monkeyp
 
 
 orig = __import__("egg_eval_tool.pipeline.monitor", fromlist=["Sample"]).Sample.shares
+
+
+def test_candidate_slots_go_to_name_families(tmp_path):
+    """One family with many branches must not take every slot of a grade."""
+    from types import SimpleNamespace
+
+    from egg_eval_tool.pipeline.monitor import family_key, pick_pairs
+
+    assert family_key("aa_bb_cc_dd_ee", 3) == "aa_bb_cc" and family_key("aa_bb", 3) == "aa_bb"
+    assert family_key("aa_bb_cc", 3) == family_key("aa_bb_cc_x_y_z", 3)      # the short name heads its branches
+    assert family_key("aa_bb_cc_dd", 0) == "aa_bb_cc_dd"                     # off
+    big = [f"aa_bb_cc_{i:02d}" for i in range(20)]                           # 20 branches, all stronger than the rest
+    rest = [f"k{i}_x_y_z" for i in range(6)]
+    names = big + rest
+    pd.DataFrame({"group_grade": "g1", "check_code": names, "score": np.linspace(9, 1, len(names)),
+                  "theta_shrunk": 1.0}).to_parquet(tmp_path / "meta_assoc.parquet")
+    pd.DataFrame({"group_grade": "g1", "check_code": names, "case_type": "case1"}).to_parquet(tmp_path / "case_table.parquet")
+    P = dict(DEFAULTS["analysis"]["monitor"], per_grade=5)
+    job = SimpleNamespace(config={"analysis": {"monitor": P}})
+    got = pick_pairs(job, tmp_path)
+    fams = list(dict.fromkeys(got["family"]))
+    assert len(fams) == 5 and fams[0] == "aa_bb_cc" and set(fams[1:]) == {f"k{i}_x_y" for i in range(4)}
+    mine = got[got["family"] == "aa_bb_cc"]
+    assert list(mine["check_code"]) == big[:P["family_keep"]] and (mine["family_n"] == 20).all()
+    off = pick_pairs(SimpleNamespace(config={"analysis": {"monitor": dict(P, family_tokens=0)}}), tmp_path)
+    assert list(off["check_code"]) == big[:5]                                # families off: the old top-N
+
+
+def test_family_members_fold_unless_they_flag_other_eggs():
+    from egg_eval_tool.pipeline.monitor import fold_families
+
+    n = 200
+    w = np.zeros(n, bool); w[:40] = True
+    use = np.ones(n, bool)
+
+    def share(idx):
+        x = np.zeros(n); x[list(idx)] = 1.0
+        return x
+
+    sm = Sample.__new__(Sample)
+    sm.P = dict(DEFAULTS["analysis"]["monitor"])
+    sm.grade_eggs = lambda g: (w.astype(float), w, "any")
+    sm.kept = {("g1", "a_b_c"): (share(range(0, 20)), use),             # flags affected eggs 0..19
+               ("g1", "a_b_c_1"): (share(range(2, 20)), use),           # the same eggs, fewer: a duplicate
+               ("g1", "a_b_c_2"): (share(range(20, 36)), use),          # other affected eggs: its own candidate
+               ("g1", "z_z_z"): (share(range(0, 20)), use)}             # same eggs but another family: untouched
+    def row(c, cap, fam):
+        return {"group_grade": "g1", "check_code": c, "type": "new", "score": 1.0, "capture": cap, "burden": 0.0,
+                "alert": 0.5, "family": fam, "family_of": ""}
+    rows = [row("a_b_c_1", 0.45, "a_b_c"), row("a_b_c", 0.5, "a_b_c"), row("a_b_c_2", 0.4, "a_b_c"), row("z_z_z", 0.5, "z_z_z"),
+            {**row("a_b_c_3", np.nan, "a_b_c"), "alert": np.nan}]      # no definition: nothing says it differs
+    fold_families(sm, rows)
+    by = {r["check_code"]: r for r in rows}
+    assert by["a_b_c"]["family_of"] == "" and by["z_z_z"]["family_of"] == ""
+    assert by["a_b_c_1"]["family_of"] == "a_b_c" and by["a_b_c_1"]["family_new"] == 0.0
+    assert by["a_b_c_2"]["family_of"] == "" and by["a_b_c_2"]["family_new"] == pytest.approx(0.4)
+    assert by["a_b_c_3"]["family_of"] == "a_b_c"
+
+
+def test_near_copies_fold_in_a_full_run(tmp_path):
+    d = tmp_path
+    spec = SynthSpec(n_trays=20, eggs_per_tray=6, elements_per_egg=900, n_checks=110, n_grades=12, seed=5, map_signals=True, siblings=2)
+    truth = generate_dataset(d / "data", spec)
+    cfg = write_config(d, work={"max_workers": 2, "memory_budget_gb": 4, "state_dir": "./.state", "sampling_trays": 6},
+                       analysis={"monitor": {"family_tokens": 2}})
+    assert run_job(cfg)["state"] == "completed"
+    df = pd.read_parquet(d / "out" / "results" / "monitor_def.parquet")
+    sib = truth["siblings"]
+    fam = df[df["family_n"] > 1]
+    assert len(fam), "no family with more than one passing member"
+    folded = df[df["family_of"] != ""]
+    assert len(folded) and (folded["family_new"].fillna(0) < 0.15).all()
+    for r in folded.itertuples():                                   # folded under a member of its own family
+        assert r.family_of.split("_v")[0] == r.check_code.split("_v")[0]
+        assert r.check_code in sib or r.family_of in sib
+    lead = df[(df["type"] != "mix") & (df["family_of"] == "")]
+    assert not lead.duplicated(["group_grade", "type", "family"]).any()     # copies never show twice on their own
+    for m in df[df["type"] == "mix"].itertuples():                  # and never get mixed with each other
+        parts = [p.split("_v")[0] for p in m.check_code.split(" + ")]
+        assert len(parts) == len(set(parts))
