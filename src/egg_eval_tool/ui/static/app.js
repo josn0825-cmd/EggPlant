@@ -25,7 +25,7 @@ const TITLES = { overview: "요약", run: "실행", signals: "신호 탐색", gr
 const MOVED = { proposals: () => "#monitor", sweetspot: () => "#monitor", ranking: () => "#signals", grade: (p) => "#signals/grade" + (p ? "/" + encodeURIComponent(p) : ""), firstfail: (p) => "#signals/fail" + (p ? "/" + encodeURIComponent(p) : ""),
   cases: (p) => "#signals" + (p && p !== "opposite" ? "?c=" + p : "") };
 const STATE = { running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패", idle: "대기" };
-const CASE = { case1: ["판정항목", "c1"], case2: ["타 등급 판정", "c2"], case3: ["신규 후보", "c3"], case1_weak: ["재검토", "cw"], screened: ["가비지 후보", "cg"] };
+const CASE = { case1: ["판정항목", "c1"], case2: ["타 아이템", "c2"], case3: ["신규 아이템", "c3"], case1_weak: ["재검토", "cw"], screened: ["가비지 후보", "cg"] };
 /* why a pair was set aside by the signal screening */
 const SCREEN = {
   discrete: ["이산형", "값이 사실상 0/1처럼 한 값에 몰려 있습니다"],
@@ -546,7 +546,7 @@ const V = {
       if (!location.hash.startsWith("#run") || !$("#run-top")) return;
       const finished = s.state === "completed" && !st.worker_alive && !st.post_running && !!(st.results && st.results.s8);
       const R = st.results || {}, nNew = (R.cases || {}).case3;
-      const fin = finished ? `<div class="grid"><a class="finline" href="#overview">${eggIcon("chick", 40)}<div><b>다 낳았어요!${nNew ? ` 신규 후보 ${nNew.toLocaleString()}개가 기다려요` : " 결과를 확인하세요"}</b>
+      const fin = finished ? `<div class="grid"><a class="finline" href="#overview">${eggIcon("chick", 40)}<div><b>다 낳았어요!${nNew ? ` 신규 아이템 ${nNew.toLocaleString()}개가 기다려요` : " 결과를 확인하세요"}</b>
           <small>tray ${(R.units ?? s.units_done ?? 0).toLocaleString()}개${R.scored != null ? ` · 유의 ${R.scored.toLocaleString()}쌍` : ""}${R.screen && R.screen.screened ? ` · 가비지 ${R.screen.screened.toLocaleString()}쌍 제외` : ""}</small></div><span class="btn pri">요약 보기 →</span></a></div>` : "";
       $("#run-top").innerHTML = (fin + `<div class="grid"><div class="card s12 runtop" style="display:flex;gap:32px;align-items:center;flex-wrap:wrap">
           ${eggPile(p, fmt(p * 100, 0) + "%", `${s.units_done ?? 0} / ${s.units_total ?? "–"} tray`, s.units_total,
@@ -605,6 +605,7 @@ const V = {
   },
 
   async evidence() {
+    try { if (!MON.data) await loadMonitor(); } catch (e) { /* capture, burden and verdicts are optional here */ }
     const o = await api.get("/api/overview");
     setSource(o.source);
     await EV.mount($("#view"), {

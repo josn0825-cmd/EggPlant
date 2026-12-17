@@ -332,7 +332,9 @@ const EV = (() => {
         : `<div class="ev-h"><h3></h3><span class="tags"></span>${COPY_BTN}</div><div class="verdict"><i></i><span></span></div><canvas class="cv big" data-tip=""></canvas><div class="tbl"></div>`;
       el._kind = kind; el._h3 = el.querySelector("h3"); el._tags = el.querySelector(".tags");
       el._k = [...el.querySelectorAll(".stat .k")]; el._v = [...el.querySelectorAll(".stat .v")];
-      ["효과 δ", "score A", "lfsr", "안정성 π"].forEach((k, j) => { if (el._k[j]) el._k[j].innerHTML = term(k); });
+      // the same four figures as on every other sheet; the raw statistics stay one hover away
+      ["신호 세기 (원소)", "포착 (egg)", "부담", "판단"].forEach((k, j) => { if (el._k[j]) el._k[j].textContent = k; });
+      el._stats = el.querySelector(".stats");
       el._cv = [...el.querySelectorAll("canvas")]; el._ver = el.querySelector(".verdict"); el._tbl = el.querySelector(".tbl");
       el._cv.forEach((cv) => { cv._ctx = cv.getContext("2d"); cv.addEventListener("mousemove", hover); });
       el._copy = el.querySelector(".evcopy");
@@ -354,7 +356,14 @@ const EV = (() => {
         const m = it.m;
         el._h3.textContent = `${m.group_grade} × ${m.check_code}`;
         el._tags.innerHTML = caseTag(m.case_type) + dirTag(m.theta_shrunk);
-        [m.theta_shrunk, m.score, m.lfsr, m.pi_stability].forEach((v, j) => { el._v[j].textContent = fmt(v, 3); });
+        const md = (typeof MON !== "undefined" && MON.data) || {}, key = m.group_grade + "|" + m.check_code;
+        const mr = (md.rows || []).find((x) => x.group_grade + "|" + x.check_code === key), dc = (md.decisions || {})[key];
+        const ug = mr && mr.unit === "grid", cap = mr && mr.capture != null ? (ug ? mr.g_capture : mr.capture) : null, bur = cap != null ? (ug ? mr.g_burden : mr.burden) : null;
+        const pc = (v) => (v == null ? "–" : (v * 100).toFixed(0) + "%");
+        el._v[0].textContent = `${STRENGTH[strengthOf(m.theta_shrunk)]} · ${m.theta_shrunk >= 0 ? "높음" : "낮음"}`;
+        el._v[1].textContent = pc(cap); el._v[2].textContent = pc(bur);
+        el._v[3].textContent = dc && dc.status && MSTAT[dc.status] ? MSTAT[dc.status][0] : "없음";
+        el._stats.setAttribute("data-tip", `<b>통계 값</b><br>효과 δ ${fmt(m.theta_shrunk, 3)} · 점수 ${fmt(m.score, 3)}<br>부호 오류율 ${m.lfsr != null && m.lfsr < 0.001 ? "< 0.001" : fmt(m.lfsr, 3)} · 기간 안정성 ${fmt(m.pi_stability, 3)}${cap == null ? "<br>포착 · 부담은 등급별 상위 후보에만 계산됩니다" : ""}`);
       } else {
         el._h3.textContent = it.checks.join(" + ");
         el._tags.innerHTML = `<span class="tag c2">기준 시나리오</span>`;
