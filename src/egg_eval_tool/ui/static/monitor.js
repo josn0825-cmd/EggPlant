@@ -499,6 +499,22 @@ function monState(d) {
   return { grades, state, done: grades.filter((g) => keys.some((k) => k.startsWith(g + "|") && dec[k].status === "confirmed")).length };
 }
 
+/* where the definitions stand, as one bar: grades confirmed, with candidates only, on hold, untouched.
+   The grades themselves open on demand (the ones still to do first) */
+function monProgress(d) {
+  const dec = d.decisions || {}, keys = Object.keys(dec), grades = [...new Set((d.rows || []).map((r) => r.group_grade))];
+  const kind = (g) => { const ss = keys.filter((k) => k.startsWith(g + "|")).map((k) => dec[k].status); return ss.includes("confirmed") ? "ok" : ss.includes("candidate") ? "ca" : ss.includes("hold") ? "ho" : "no"; };
+  const by = { ok: [], ca: [], ho: [], no: [] };
+  grades.forEach((g) => by[kind(g)].push(g));
+  const name = { ok: "확정", ca: "후보만", ho: "보류만", no: "정의 없음" }, n = grades.length || 1;
+  const chip = (g, k) => `<a class="mgs ${k === "ok" ? "ok" : k === "ca" ? "ca" : ""}" href="#monitor/${encodeURIComponent(g)}">${gdot(g)}<b class="mono">${esc(g)}</b></a>`;
+  const next = by.ca[0] || by.no[0] || by.ho[0] || null;
+  return { grades, by, next, done: by.ok.length,
+    html: `<div class="mpg"><div class="mpgbar">${["ok", "ca", "ho"].map((k) => `<i class="${k}" style="width:${(by[k].length / n * 100).toFixed(1)}%"></i>`).join("")}</div>
+      <div class="mpgk">${["ok", "ca", "ho", "no"].map((k) => `<span><i class="${k}"></i>${name[k]} <b>${by[k].length}</b></span>`).join("")}
+        <details class="mpgd"><summary>등급 보기</summary>${["no", "ca", "ho", "ok"].filter((k) => by[k].length).map((k) => `<div><small>${name[k]}</small><div class="mgsw">${by[k].map((g) => chip(g, k)).join("")}</div></div>`).join("")}</details></div></div>` };
+}
+
 /* summary screen: where the definitions stand, and a self-check of the method on what is already known:
    a grade's own gate item should come out as a signal for that grade */
 async function overviewMon(rows) {
@@ -511,12 +527,20 @@ async function overviewMon(rows) {
   const self = own.length ? `<div class="selfchk"><b>자가 점검</b> 등급 자신의 판정항목이 신호로 다시 잡힌 비율
       <b class="mono">${hit.length}/${own.length}</b> (${(hit.length / own.length * 100).toFixed(0)}%)${tip("이미 아는 관계(등급 × 그 등급의 판정항목)를 이 분석이 다시 찾아내는지 본 것입니다. 낮으면 기간이 짧거나 그 등급의 원소가 적은 경우가 많습니다")}
       ${miss.length ? `<small>못 잡은 예: ${miss.map((r) => `<a class="lnk mono" href="#signals?c=case1_weak">${esc(r.group_grade)}×${midName(r.check_code, 26)}</a>`).join(" · ")}${own.length - hit.length > miss.length ? " …" : ""}</small>` : ""}</div>` : "";
-  let body = "";
-  if (d && d.available) {
-    const st = monState(d);
-    body = `<h3>등급별 모니터링 정의<small>${st.grades.length}개 등급 중 ${st.done}개 확정</small><span class="sp"></span><a class="lnk" href="#decided">확정 목록 ›</a></h3><div class="mgsw">${st.state}</div>`;
+  if (d && d.available && (d.rows || []).length) {      // the work as four steps, the one to continue marked
+    const P = monProgress(d), strong = rows.filter((r) => r.score > 0 && r.case_type !== "screened"), res = (STATUS && STATUS.results) || {};
+    const nConf = Object.values(d.decisions || {}).filter((v) => v.status === "confirmed").length, left = P.grades.length - P.done;
+    const top = document.createElement("div");
+    top.className = "card ovsteps";
+    top.innerHTML = `<a href="#run"><small>① 분석</small><b>${res.units != null ? "집계됨" : "–"}</b><span>${res.units != null ? `tray ${res.units.toLocaleString()}개` : "실행에서 시작"}</span></a>
+      <a href="#signals"><small>② 신호 확인</small><b>${strong.length.toLocaleString()}<em>쌍</em></b><span>신규 아이템 ${strong.filter((r) => r.case_type === "case3").length} · 가비지 제외 ${rows.filter((r) => r.case_type === "screened").length}</span></a>
+      <a class="${left ? "go" : ""}" href="#monitor${P.next ? "/" + encodeURIComponent(P.next) : ""}"><small>③ 모니터링 정의</small><b>${P.done}<em>/ ${P.grades.length} 등급 확정</em></b>
+        <div class="mpgbar">${["ok", "ca", "ho"].map((k) => `<i class="${k}" style="width:${(P.by[k].length / (P.grades.length || 1) * 100).toFixed(1)}%"></i>`).join("")}</div><span class="nx">${left && P.next ? `이어서 하기 → ${esc(P.next)}` : "모든 등급 확정"}</span></a>
+      <a href="#decided"><small>④ 내보내기</small><b>${nConf}<em>건 확정</em></b><span>확정 목록 · 엑셀 · 근거 패키지</span></a>`;
+    $("#view").prepend(top);
   }
-  if (!body && !self) return;
+  const body = "";
+  if (!self) return;
   const el = document.createElement("div");
   el.className = "card ovmon";
   el.innerHTML = body + self;
@@ -582,7 +606,7 @@ async function viewDecided() {
     body = order.map((s) => { const ks = keys.filter((k) => dec[k].status === s).sort(); return ks.length ? `<h4 class="dh"><span class="mst ${MSTAT[s][1]}">${MSTAT[s][0]}</span>${ks.length}건</h4>${table(ks.map((k) => tr(k, s)).join(""))}` : ""; }).join("");
   }
   view(`<div class="card"><h3>등급별 정의 현황<small>${grades.length ? `${grades.length}개 등급 중 ${done}개 확정` : ""}</small><span class="sp"></span>
-      <button class="btn sm" id="dxl">엑셀로 내보내기</button></h3><div class="mgsw">${state || `<span class="mnone">아직 후보가 계산되지 않았습니다</span>`}</div><div id="dmsg"></div></div>
+      <button class="btn sm" id="dxl">엑셀로 내보내기</button></h3>${grades.length ? monProgress(d).html : `<span class="mnone">아직 후보가 계산되지 않았습니다</span>`}<div id="dmsg"></div></div>
     <div class="card"><div class="bar" style="margin-bottom:10px"><span class="seg mini" id="dpiv"><button class="${MON.dpivot === "item" ? "" : "on"}" data-v="status">판단별</button><button class="${MON.dpivot === "item" ? "on" : ""}" data-v="item">항목별</button></span>
       <span class="dim" style="font-size:12px">항목을 누르면 이 화면 오른쪽에 정의가 열립니다</span></div>${body}</div>`);
   $$("#dpiv button").forEach((b) => b.onclick = () => { MON.dpivot = b.dataset.v; viewDecided(); });
@@ -634,8 +658,12 @@ function drawLadder(box, L, dec) {
 async function navCount() {
   try {
     const d = MON.data || await loadMonitor(), n = Object.values(d.decisions || {}).filter((v) => v.status === "confirmed").length;
-    const a = $('#nav a[href="#decided"]'); if (!a) return;
-    let b = a.querySelector(".nc"); if (!b) { b = document.createElement("span"); b.className = "nc"; a.appendChild(b); }
-    b.textContent = n || "";
+    const badge = (href, text, cls) => {
+      const a = $(`#nav a[href="${href}"]`); if (!a) return;
+      let b = a.querySelector(".nc"); if (!b) { b = document.createElement("span"); a.appendChild(b); }
+      b.className = "nc " + (cls || ""); b.textContent = text;
+    };
+    badge("#decided", n || "", n ? "ok" : "");
+    if ((d.rows || []).length) { const P = monProgress(d), left = P.grades.length - P.done; badge("#monitor", left ? `${left} 남음` : "완료", left ? "todo" : "ok"); }
   } catch (e) { /* the list is optional */ }
 }

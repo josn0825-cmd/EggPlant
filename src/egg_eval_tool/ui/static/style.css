@@ -999,3 +999,22 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .mdet > .mctl:first-of-type { margin-top: 14px; } .mlist .mreuse { max-height: none; overflow: visible; padding: 0 2px; } .mlist .mreuse h4 { margin: 14px 6px 4px; font-size: 13px; }
 .mlist .mreuse .mnone { padding: 0 6px; }
 .mctl label small { font-weight: 400; color: var(--ink-3); font-size: 11.5px; }
+
+/* ---- signal list: one pair, one line ---- */
+.srow.one { align-items: center; padding: 7px 12px; } .srow.one > .no { grid-row: auto; align-self: center; padding: 0; } .srow.one.kid { background: rgba(0,0,0,.018); } .srow.one.kid .snm2 { padding-left: 12px; border-left: 2px solid var(--line-2); }
+.snm2 { min-width: 0; } .snm2 b { font: 650 13px/1.3 var(--mono); display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; } .snm2 b > span:first-child { overflow-wrap: anywhere; min-width: 0; } .snm2 mark { background: #ffe08a; color: inherit; padding: 0; border-radius: 2px; }
+.sfam { display: inline-block; font-size: 11.5px; color: var(--ink-3); margin-top: 1px; cursor: pointer; } .sfam:hover { color: var(--hi-ink); }
+.sds { display: grid; grid-template-columns: auto 1fr; gap: 0 6px; align-items: center; white-space: nowrap; } .sds b { font-size: 12px; } .sds b.up { color: var(--hi-ink); } .sds b.dn { color: var(--lo-ink); } .sds small { grid-column: 1 / -1; font-size: 11px; color: var(--ink-3); }
+.scb2 { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 3px 6px; align-items: center; } .scb2 em { font: 500 11.5px var(--mono); font-style: normal; text-align: right; color: var(--ink-2); } .scb2 em:first-child { color: var(--ink); font-weight: 700; }
+.scb2 i { height: 7px; border-radius: 4px; min-width: 2px; display: block; } .scb2 i.w { background: var(--lo); } .scb2 i.o { background: #c9b8a8; }
+
+/* ---- progress of the definitions; the work as four steps ---- */
+.mpgbar { height: 10px; border-radius: 5px; background: var(--panel-2); display: flex; overflow: hidden; } .mpgbar i { display: block; height: 100%; } .mpgbar i.ok, .mpgk i.ok { background: var(--hi); } .mpgbar i.ca, .mpgk i.ca { background: #e8c58a; } .mpgbar i.ho, .mpgk i.ho { background: #c9b8a8; }
+.mpgk { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin-top: 8px; font-size: 12.5px; color: var(--ink-2); } .mpgk > span > i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; } .mpgk i.no { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line-2); } .mpgk b { color: var(--ink); }
+.mpgd { flex: 1 1 100%; } .mpgd summary { cursor: pointer; color: var(--hi-ink); font-size: 12.5px; width: max-content; } .mpgd > div { margin-top: 8px; } .mpgd small { display: block; color: var(--ink-3); font-size: 11.5px; margin-bottom: 4px; }
+.ovsteps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 12px; margin-bottom: 16px; }
+.ovsteps > a { display: block; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; background: #fffdfb; color: inherit; text-decoration: none; min-width: 0; } .ovsteps > a:hover { border-color: var(--ink-3); }
+.ovsteps small { display: block; color: var(--ink-3); font-size: 11.5px; } .ovsteps b { font-size: 21px; font-weight: 650; } .ovsteps b em { font-style: normal; font-size: 12.5px; font-weight: 400; color: var(--ink-2); margin-left: 5px; }
+.ovsteps span { display: block; font-size: 11.5px; color: var(--ink-2); } .ovsteps .mpgbar { height: 6px; margin: 4px 0; } .ovsteps a.go { border-color: var(--hi); box-shadow: 0 0 0 2px var(--hi-bg); } .ovsteps .nx { color: var(--hi-ink); font-weight: 600; }
+@media (max-width: 1100px) { .ovsteps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+#nav a .nc.todo { background: #f6e3c8; color: #8a5a10; border-radius: 9px; padding: 1px 7px; font-family: var(--sans); font-weight: 600; } #nav a .nc.ok { background: var(--hi); color: #fff; border-radius: 9px; padding: 1px 7px; }

@@ -10,8 +10,8 @@ let DIST_GEN = null, SPARK_T = null, SPARK_IO = null;
 const SPARK_Q = new Set();
 /* classification groups in reading order: what is new first, what is expected or set aside last */
 const CLS = [
-  ["case3", "신규 후보", "어느 등급의 판정항목도 아닌데 유의 — 새 기준 후보"],
-  ["case2", "타 등급 판정", "다른 등급의 판정항목인데 이 등급과도 관련"],
+  ["case3", "신규 아이템", "어느 등급의 판정항목도 아닌데 유의 — 새 기준 후보"],
+  ["case2", "타 아이템", "다른 등급의 판정항목인데 이 등급과도 관련"],
   ["case1", "판정항목", "그 등급을 가르는 항목이라 유의한 것이 당연"],
   ["case1_weak", "재검토", "판정항목인데 유의하지 않음"],
   ["screened", "가비지 후보", "유의하지만 찾으려는 신호가 아니라고 판정해 순위에서 뺌"]];
@@ -85,19 +85,45 @@ function contCell(r, size = 22) {
 }
 
 /* ---------- signal explorer ---------- */
-const SIG_COLS = "24px minmax(110px,1fr) 170px 74px 68px 96px 88px 48px 118px 84px 92px";
+/* one pair, one line: # · item · distribution · direction and strength · grade · capture/burden · distance · place · periods · verdict */
+const SIG_COLS = "24px minmax(150px,1.3fr) 180px 118px 84px 124px 122px 86px 96px 56px";
 /* the monitoring definition of a pair, when one was computed (the best candidates of every grade) */
 const monOf = (key) => ((MON.data && MON.data.rows) || []).find((x) => mkey(x) === key);
 const sigHl = (name) => { let h = wrapName(name); (SIG.q || "").toLowerCase().split(/\s+/).filter((w) => w.length > 1).forEach((w) => { const i = name.toLowerCase().indexOf(w); if (i >= 0 && !/[<>&]/.test(w)) h = h.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").split("_").join("_(?:<wbr>)?"), "i"), (m) => `<mark>${m}</mark>`); }); return h; };
-function sigRow(r, i, compact, gp) {
+function sigRow(r, i, compact, gp, fold) {
   const k = esc(r.key), st = strengthOf(sth(r)), on = SIG.sel === r.key ? " on" : "";
   if (compact) return `<div class="srow c${on}" data-k="${k}">${sparkSlot(r, 112, 30)}<div class="snm"><b>${wrapName(r.check_code)}</b><small>${gname(r.group_grade)}</small></div><span>${seg5(st)}</span></div>`;
-  return `<div class="srow${on}" data-k="${k}" style="grid-template-columns:${SIG_COLS}"><span class="no">${i + 1}</span>
-    <b class="snmf"><span>${sigHl(r.check_code).replace(/_/g, "_<wbr>")}</span>${gp(r.check_code)}${viaGrid(r) ? `<span class="tag side gtag"${tip("등급 원소 자신이 아니라, 그 등급이 나온 그리드의 정상 원소에서 보이는 신호")}>그리드</span>` : ""}</b>
-    <div class="snm"><small>${sigSay(r)}${r.opposite_across_grades ? " · 등급 간 반대" : ""}</small></div>
-    ${sparkSlot(r, 180, 36)}<span>${gname(r.group_grade)}</span><span>${dirTag(isUp(r) ? 1 : -1)}</span><span class="st">${seg5(st, true)}</span>
-    ${((mr, dc) => `<span class="scb">${mr && mr.capture != null ? `<b>${mpc(mr.unit === "grid" ? mr.g_capture : mr.capture)}</b> / ${mpc(mr.unit === "grid" ? mr.g_burden : mr.burden)}` : `<span class="dim">–</span>`}</span><span>${dc ? statBadge(dc.status) : mr && mr.similar_to ? `<span class="tag tsim"${tip(`기존 판정항목 ${esc(mr.similar_to)}와 이름이 닮음`)}>유사</span>` : ""}</span>`)(monOf(r.key), ((MON.data && MON.data.decisions) || {})[r.key])}
-    <span class="mg" data-mg="${k}" data-th="${sth(r) || 0}">${r.cached ? "" : `<span class="dim">–</span>`}</span>${contCell(r)}<span>${piDots(r.pi_stability)}</span></div>`;
+  const mr = monOf(r.key), dc = ((MON.data && MON.data.decisions) || {})[r.key], up = isUp(r);
+  const cap = mr && mr.capture != null ? (mr.unit === "grid" ? mr.g_capture : mr.capture) : null, bur = cap != null ? (mr.unit === "grid" ? mr.g_burden : mr.burden) : null;
+  const fam = (fold && fold.n) || 0;
+  return `<div class="srow one${on}${fold && fold.kid ? " kid" : ""}" data-k="${k}" style="grid-template-columns:${SIG_COLS}"><span class="no">${i + 1}</span>
+    <div class="snm2"><b><span>${sigHl(r.check_code).replace(/_/g, "_<wbr>")}</span>${gp(r.check_code)}${viaGrid(r) ? `<span class="tag side gtag"${tip("등급 원소 자신이 아니라, 그 등급이 나온 그리드의 정상 원소에서 보이는 신호")}>그리드</span>` : ""}</b>
+      ${fam ? `<a class="sfam" data-fam="${k}"${tip("이름 앞 토큰이 같고 잡는 egg도 겹치는 항목입니다(모니터링 정의와 같은 규칙). 누르면 펼칩니다")}>${fold.open ? "▾" : "▸"} 같은 계열 외 ${fam}개</a>` : ""}</div>
+    ${sparkSlot(r, 180, 36)}
+    <span class="sds"${tip(`${sigSay(r)}${r.opposite_across_grades ? "<br>다른 등급에서는 반대 방향입니다" : ""}`)}><b class="${up ? "up" : "dn"}">${up ? "▲ 높음" : "▼ 낮음"}</b>${seg5(st)}<small>${STRENGTH[st]}${r.opposite_across_grades ? " · 등급 간 반대" : ""}</small></span>
+    <span>${gname(r.group_grade)}</span>
+    ${cap != null ? `<span class="scb2"${tip(`모니터링 정의의 기본값으로 잰 값 (egg 단위${mr.unit === "grid" ? " · 가장 나쁜 그리드" : ""})<br>등급 나온 egg 중 <b>${mpc(cap)}</b> 주의 (포착) · 그 외 egg 중 <b>${mpc(bur)}</b> 주의 (부담)`)}><em>${mpc(cap)}</em><i class="w" style="width:${Math.max(1, cap * 100).toFixed(1)}%"></i><em>${mpc(bur)}</em><i class="o" style="width:${Math.max(1, bur * 100).toFixed(1)}%"></i></span>` : `<span class="dim"${tip(mr ? "이 쌍은 기본 정의가 나오지 않았습니다" : "등급별 상위 후보에만 계산됩니다")}>–</span>`}
+    <span class="mg" data-mg="${k}" data-th="${sth(r) || 0}">${r.cached ? "" : `<span class="dim">–</span>`}</span>${contCell(r)}<span>${piDots(r.pi_stability)}</span>
+    <span>${dc ? statBadge(dc.status) : mr && mr.similar_to ? `<span class="tag tsim"${tip(`기존 판정항목 ${esc(mr.similar_to)}와 이름이 닮음`)}>유사</span>` : ""}</span></div>`;
+}
+/* rows the monitoring definitions folded under their family's representative stay folded here too, unless searched for or opened */
+function sigFold(a, searching) {
+  const keys = new Set(a.map((r) => r.key)), kids = new Map(), info = new Map();
+  if (searching) return { show: a, info };
+  SIG.famOpen = SIG.famOpen || new Set();
+  a.forEach((r) => {
+    const mr = monOf(r.key);
+    if (!mr || !mr.family_of) return;
+    const rep = r.group_grade + "|" + mr.family_of;
+    if (keys.has(rep)) { if (!kids.has(rep)) kids.set(rep, []); kids.get(rep).push(r.key); }
+  });
+  const hidden = new Set();
+  kids.forEach((ks, rep) => {
+    const open = SIG.famOpen.has(rep) || ks.includes(SIG.sel);
+    info.set(rep, { n: ks.length, open });
+    ks.forEach((k) => { if (open) info.set(k, { kid: true }); else hidden.add(k); });
+  });
+  return { show: a.filter((r) => !hidden.has(r.key)), info };
 }
 function pivotSeg(pivot) {
   return `<div class="seg pivot">${[["check", "항목별"], ["grade", "등급별"], ["fail", "불합격 원인"]].map(([k, n]) => `<button data-p="${k}" class="${k === pivot ? "on" : ""}">${n}</button>`).join("")}</div>`;
@@ -145,9 +171,9 @@ function drawSignals() {
     const a = by[k] || [];
     if (!on.has(k)) return a.length ? `<button class="sfold ${k}" data-open="${k}">▸ <b>${name} ${a.length.toLocaleString()}쌍</b><span>${split ? "접어 둠" : `${k === "screened" ? reasons() + " — 순위에서 뺌" : desc} · 접어 둠`}</span></button>` : "";
     if (!a.length) return filtered && cnt[k] ? `<div class="sgrp"><div class="sgh">${caseTag(k)}<small>조건에 맞는 항목이 없습니다</small></div></div>` : "";
-    const lim = SIG.more[k] || 100, show = a.slice(0, lim);
-    return `<div class="sgrp"><div class="sgh">${caseTag(k)}${split ? "" : `<small>${desc}</small>`}<span class="sp"></span><small class="mono">${a.length.toLocaleString()}쌍</small></div>
-      ${show.map((r) => sigRow(r, no++, split, gp)).join("")}${a.length > lim ? `<button class="btn sm smore" data-more="${k}">${(a.length - lim).toLocaleString()}쌍 더 보기</button>` : ""}</div>`;
+    const F = sigFold(a, !!words.length || split), lim = SIG.more[k] || 100, show = F.show.slice(0, lim), folded = a.length - F.show.length;
+    return `<div class="sgrp"><div class="sgh">${caseTag(k)}${split ? "" : `<small>${desc}</small>`}<span class="sp"></span><small class="mono">${a.length.toLocaleString()}쌍${folded ? ` · 같은 계열 ${folded}쌍 접음` : ""}</small></div>
+      ${show.map((r) => sigRow(r, no++, split, gp, F.info.get(r.key))).join("")}${F.show.length > lim ? `<button class="btn sm smore" data-more="${k}">${(F.show.length - lim).toLocaleString()}쌍 더 보기</button>` : ""}</div>`;
   };
   const body = CLS.map(group).join("") || `<div class="empty">표시할 신호가 없습니다</div>`;
   const chips = CLS.filter(([k]) => cnt[k]).map(([k, name]) => `<button class="fchip ${k}${on.has(k) ? " on" : ""}" data-c="${k}">${name}<b>${cnt[k].toLocaleString()}</b></button>`).join("");
@@ -158,8 +184,9 @@ function drawSignals() {
       <div class="seg mini">${[["", "방향 전체"], ["high", "높음 ▲"], ["low", "낮음 ▼"]].map(([k, n]) => `<button data-d="${k}" class="${SIG.dir === k ? "on" : ""}">${n}</button>`).join("")}</div>
       <button class="fchip${SIG.marg ? " on" : ""}" data-marg${tip("마지널 위험(score C)이 있는 쌍만 · 기준선 안쪽 마지널 구간에 등급 원소가 몰려 있는 항목")}>마지널 구간만</button>
       <span class="sp"></span><label class="ssort">정렬<select data-sort>${Object.entries(SORTS).map(([k, v]) => `<option value="${k}"${SIG.sort === k ? " selected" : ""}>${v[0]}</option>`).join("")}</select></label></div>`;
-  const head = `<div class="sh" style="grid-template-columns:${SIG_COLS}"><span>#</span><span>평가항목 · 한 줄 해석</span><span>분포 (정상 vs 등급)</span><span>등급</span><span>방향</span><span>${term("세기", "효과 δ")}</span><span${tip("모니터링 정의의 기본값으로 잰 값입니다(egg 단위).<br><b>포착</b> 등급 나온 egg 중 주의 / <b>부담</b> 그 외 egg 중 주의<br>등급별 상위 후보에만 계산됩니다")} class="term">포착 / 부담</span><span>정의</span>
-    <span${tip("등급 원소 중앙값이 기준선에서 얼마나 떨어져 있는지 (정상군 σ 단위)")} class="term">기준선과 거리</span><span${tip("값이 분포와 이어지면 위치와 상관없이 마지널입니다.<br><b>영역형</b> 맵에서 한 영역으로 모임 (더 명확)<br><b>산발형</b> 맵 전체에 무작위로 흩어짐<br>그림은 유형을 나타내는 기호입니다")} class="term">위치 유형</span><span>${term("기간 일관성", "안정성 π")}</span></div>`;
+  const head = `<div class="sh" style="grid-template-columns:${SIG_COLS}"><span>#</span><span>평가항목</span><span>분포 (정상 vs 등급)</span><span>${term("방향 · 세기", "효과 δ")}</span><span>등급</span>
+    <span${tip("모니터링 정의의 기본값으로 잰 값입니다(egg 단위).<br><b>포착</b> 등급 나온 egg 중 주의 / <b>부담</b> 그 외 egg 중 주의<br>포착이 길고 부담이 짧을수록 좋습니다. 등급별 상위 후보에만 계산됩니다")} class="term">포착 / 부담</span>
+    <span${tip("등급 원소 중앙값이 기준선에서 얼마나 떨어져 있는지 (정상군 σ 단위)")} class="term">기준선과 거리</span><span${tip("값이 분포와 이어지면 위치와 상관없이 마지널입니다.<br><b>영역형</b> 맵에서 한 영역으로 모임 (더 명확)<br><b>산발형</b> 맵 전체에 무작위로 흩어짐<br>그림은 유형을 나타내는 기호입니다")} class="term">위치 유형</span><span>${term("기간 일관성", "안정성 π")}</span><span>판단</span></div>`;
   const key = `<div class="skey"><span><i class="ln" style="background:${C.teal}"></i>정상</span><span><i class="ln" style="background:${C.coral}"></i>해당 등급</span><span><i class="ln" style="background:${C.amberHi}"></i>기준선</span><span><i style="background:${C.margin}"></i>마지널 구간</span>
     <span class="gk">${mapGlyph("smooth", 16)}영역형 ${mapGlyph("scatter", 16)}산발형 ${mapGlyph("step", 16)}계단형 ${mapGlyph("binary", 16)}급격한 이상치 · 0/1형</span><span class="sp"></span><span class="dim">행을 누르면 근거 · <kbd>↑</kbd><kbd>↓</kbd> 이동</span></div>`;
   const keep = $(".slist") ? $(".slist").scrollTop : 0;
@@ -182,6 +209,7 @@ function drawSignals() {
   $("[data-marg]", root).onclick = () => { SIG.marg = !SIG.marg; drawSignals(); };
   $("[data-sort]", root).onchange = (e) => { SIG.sort = e.target.value; drawSignals(); };
   $$(".srow", root).forEach((el) => el.onclick = () => sigSelect(el.dataset.k));
+  $$(".sfam", root).forEach((el) => el.onclick = (e) => { e.stopPropagation(); const f = el.dataset.fam; SIG.famOpen.has(f) ? SIG.famOpen.delete(f) : SIG.famOpen.add(f); drawSignals(); });
   sparkWatch(root);
   if (split) {
     const r = t._by.get(SIG.sel), cur = $(".srow.on", root);
@@ -251,8 +279,8 @@ function verdictOf(grade, m, ctype, gate, cont) {
     : `${esc(grade)} 원소와 정상 사이에 <em class="mute">뚜렷한 차이가 확인되지 않았습니다</em>`;
   const badge = screened ? ["warn", "가비지 후보", SCREEN[m.screen][0] + " · 순위에서 뺌"]
     : !sig ? ["mute", "유의하지 않음", "순위에 없음"]
-      : ctype === "case3" ? ["ok", "볼 만한 신규 후보", "판정항목이 아닌데 유의"]
-        : ctype === "case2" ? ["s3", "타 등급 판정항목", `${gate ? esc(gate) + "의 판정항목 · " : ""}이 등급과도 관련`]
+      : ctype === "case3" ? ["ok", "볼 만한 신규 아이템", "판정항목이 아닌데 유의"]
+        : ctype === "case2" ? ["s3", "타 아이템", `${gate ? esc(gate) + "의 판정항목 · " : ""}이 등급과도 관련`]
           : ["mute", "이미 아는 신호", "이 등급의 판정항목"];
   const pts = [];
   if (grid) pts.push(["ok", `그리드 신호: ${esc(grade)} 원소 자신은 차이가 없고 같은 그리드의 정상 원소에서 보임 · tray ${fmt(m.grid_trays, 0)}개 중 ${fmt((m.grid_sign || 0) * 100, 0)}%가 같은 방향`]);
@@ -348,8 +376,8 @@ async function viewOverview() {
       ${box(term("통계적으로 유의", "유의 신호"), (strong.length + scr.length).toLocaleString(), "쌍", "#signals?c=case3,case2,case1,screened")}<i class="arr">›</i>
       <a class="fl cut" href="#signals?c=screened"><small>${term("가비지로 제외", "가비지 후보")}</small><b>− ${scr.length.toLocaleString()}</b><span class="why">${Object.keys(SCREEN).filter((k) => rc[k]).map((k) => `<span>${SCREEN[k][0]} ${rc[k]}</span>`).join("") || `<span>해당 없음</span>`}</span></a><i class="arr">›</i>
       <div class="fl keep"><div><small>남은 신호</small><b>${strong.length.toLocaleString()}<em>쌍</em></b></div>
-        <div class="splitk"><a href="#signals?c=case1"><small>${term("판정항목")} · 이미 앎</small><b>${c1.toLocaleString()}</b></a><a href="#signals?c=case2"><small>${term("타 등급 판정")}</small><b>${c2.toLocaleString()}</b></a>
-          <a class="h" href="#signals?c=case3"><small>신규 후보 · 새로 볼 것</small><b>${c3.toLocaleString()}</b></a></div></div></div></div>`;
+        <div class="splitk"><a href="#signals?c=case1"><small>${term("판정항목")} · 이미 앎</small><b>${c1.toLocaleString()}</b></a><a href="#signals?c=case2"><small>${term("타 아이템")}</small><b>${c2.toLocaleString()}</b></a>
+          <a class="h" href="#signals?c=case3"><small>신규 아이템 · 새로 볼 것</small><b>${c3.toLocaleString()}</b></a></div></div></div></div>`;
   // first things to look at: new candidates, then other-grade gates, then the rest
   const order = { case3: 0, case2: 1, case1: 2 };
   const picks = strong.slice().sort((a, b) => (order[a.case_type] ?? 3) - (order[b.case_type] ?? 3) || b.score - a.score).slice(0, 3);
@@ -358,7 +386,7 @@ async function viewOverview() {
       <div class="fspk">${r.cached ? `<span class="spk wait" data-spark="${esc(r.key)}" data-h="78" data-lab="1"></span>` : ""}</div>
       <div class="fm"><div>세기<span>${seg5(strengthOf(r.theta_shrunk), true)}</span></div><div>기간 일관성<span>${piDots(r.pi_stability)}</span></div>
         <div>기준선과 거리<span class="mg" data-mg="${esc(r.key)}" data-th="${sth(r) || 0}" data-sub="0"><span class="dim">–</span></span></div><div>위치 유형${contCell(r, 20)}</div></div></a>`;
-  const finds = picks.length ? `<h3 class="ovh">먼저 볼 신호<small>${c3 ? `신규 후보 ${c3}개 중 점수 상위` : "신규 후보가 없어 점수 상위 신호를 보여 줍니다"}</small><span class="sp"></span><a class="lnk" href="#signals">신호 탐색 ›</a></h3><div class="finds">${picks.map(find).join("")}</div>` : "";
+  const finds = picks.length ? `<h3 class="ovh">먼저 볼 신호<small>${c3 ? `신규 아이템 ${c3}개 중 점수 상위` : "신규 아이템가 없어 점수 상위 신호를 보여 줍니다"}</small><span class="sp"></span><a class="lnk" href="#signals">신호 탐색 ›</a></h3><div class="finds">${picks.map(find).join("")}</div>` : "";
   // one line per grade: reject volume and its strongest checks
   const perGrade = ov.per_grade.filter((g) => g.n_first_fail).sort((a, b) => b.n_first_fail - a.n_first_fail);
   const gmax = Math.max(...perGrade.map((g) => g.n_first_fail), 1), byG = {};
@@ -370,7 +398,7 @@ async function viewOverview() {
       <span class="cks">${top.map((r) => `<button class="ck${r.case_type === "case3" ? " new" : ""}" data-k="${esc(r.key)}"${tip(`${esc(r.check_code)} · ${CASE[r.case_type] ? CASE[r.case_type][0] : ""} · ${sigSay(r)}`)}><span>${midName(r.check_code, 24)}</span><u>${isUp(r) ? "▲" : "▼"}</u></button>`).join("") || `<span class="dim">유의 항목 없음</span>`}
         ${a.length > 3 ? `<a class="lnk more" href="#signals/grade/${encodeURIComponent(g.group_grade)}">+${a.length - 3}</a>` : ""}</span></div>`;
   };
-  const glist = `<div class="card s8 ovc"><h3>등급별 한 줄 요약<small>불합격 많은 순 · 등급마다 강한 항목 3개 · <span class="newk">색칠 = 신규 후보</span></small><span class="sp"></span>
+  const glist = `<div class="card s8 ovc"><h3>등급별 한 줄 요약<small>불합격 많은 순 · 등급마다 강한 항목 3개 · <span class="newk">색칠 = 신규 아이템</span></small><span class="sp"></span>
       ${perGrade.length > GSHOW ? `<a class="lnk" href="#signals/grade">전체 ${perGrade.length}개 등급 ›</a>` : ""}</h3>${perGrade.slice(0, GSHOW).map(gline).join("") || `<div class="empty">불합격 집계 없음</div>`}</div>`;
   const stop = scr.slice().sort((a, b) => (b.score_raw || 0) - (a.score_raw || 0)).slice(0, 6);
   const garb = `<div class="card s4 ovc"><h3>${term("가비지로 제외한 것", "가비지 후보")}<small>${scr.length.toLocaleString()}쌍</small><span class="sp"></span>${scr.length ? `<a class="lnk" href="#signals?c=screened">전체 보기 ›</a>` : ""}</h3>
