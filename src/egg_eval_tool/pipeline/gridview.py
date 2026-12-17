@@ -84,10 +84,15 @@ class Grid:
         self.psame = self.eg[self.pa] == self.eg[self.pb]
 
     # ------------------------------------------------------------------ per definition
-    def worst(self, band: np.ndarray, ok: np.ndarray) -> np.ndarray:
-        """Per egg: the marginal share of its worst grid."""
+    def measured(self, ok: np.ndarray) -> np.ndarray:
+        """Per grid of every egg: its measured elements (the same for every line of one item)."""
+        return np.bincount(self.eg[ok & self.valid], minlength=self.n_eg)
+
+    def worst(self, band: np.ndarray, ok: np.ndarray, nn: np.ndarray | None = None) -> np.ndarray:
+        """Per egg: the marginal share of its worst grid. ``nn`` = ``measured(ok)`` when already at hand."""
         nm = np.bincount(self.eg[band & self.valid], minlength=self.n_eg)
-        nn = np.bincount(self.eg[ok & self.valid], minlength=self.n_eg)
+        if nn is None:
+            nn = self.measured(ok)
         sh = np.where(nn >= self.gmin, nm / np.maximum(nn, 1), 0.0)
         out = np.zeros(self.n_eggs)
         np.maximum.at(out, self.eg_egg, sh)

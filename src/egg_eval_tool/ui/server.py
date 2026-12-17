@@ -29,7 +29,7 @@ from .. import __version__
 from ..config import build_job, load_config_dict, load_job
 from ..export.evidence import export_evidence
 from ..export.results import RESULT_TABLES, ResultSource
-from ..state.store import FileStateStore, atomic_write_json, read_json
+from ..state.store import atomic_write_json, FileStateStore, read_json, safe_replace
 
 STATIC = Path(__file__).parent / "static"
 mimetypes.add_type("font/woff2", ".woff2")
@@ -141,6 +141,7 @@ class App:
         self.config_path = Path(config_path).resolve()
         self.lock = threading.Lock()
         self.mon_lock = threading.RLock()   # sample cache and decisions
+        self.det_lock = threading.Lock()    # which cards are being computed
         self.proc: subprocess.Popen | None = None
         self.restarts: list[float] = []
         self.reload()
@@ -668,9 +669,12 @@ class App:
         from ..pipeline.replay import replay_dir
 
         man = read_json(replay_dir(self.job) / "_manifest.json", {}) or {}
-        num = df.select_dtypes("number").columns
-        df = df.assign(**{c: df[c].astype(float).round(5) for c in num})
-        return {"available": True, "rows": df_records(df), "decisions": self.decisions(), "info": info,
+        def rows():
+            num = df.select_dtypes("number").columns
+            return df_records(df.assign(**{c: df[c].astype(float).round(5) for c in num}))
+
+        self._warm_start()          # the sample view is built before the first candidate is opened
+        return {"available": True, "rows": self.memo(("monitor_rows",), rows), "decisions": self.decisions(), "info": info,
                 "trays": len(man.get("units", [])), "burden_target": float(self._mon_cfg()["burden_target"])}
 
     def item_ladder(self, check: str, side: str, grades: list[str]) -> dict:
@@ -701,7 +705,7 @@ class App:
             raise ValueError("표본 캐시가 없습니다. 실행(또는 다시 집계)을 먼저 하세요")
         sig = (read_json(man_p, {}).get("signature"), man_p.stat().st_mtime)
         if getattr(self, "_mon_sig", None) != sig:
-            self._mon = Sample(self.job, ReplayCache(replay_dir(self.job)))
+            self._mon = Sample(self.job, ReplayCache(replay_dir(self.job))).prepare()
             self._mon_sig = sig
         return self._mon
 
@@ -761,22 +765,151 @@ class App:
 
         return mcfg(self.job)
 
+    # ---- the definition card's data: computed once per pair, kept compressed in memory and on disk
+    DETAIL_MEM = 400        # payloads kept in memory (a payload is some tens of KB compressed)
+
+    def _detail_tag(self) -> str | None:
+        from ..export.cards import card_tag
+
+        return card_tag(self.job)
+
+    def monitor_detail_gz(self, grade: str, check: str, warm: bool = True) -> bytes:
+        """The card's JSON, gzip-compressed. Memory, then disk, then computed (and stored in both)."""
+        from ..export.cards import card_dump, card_read, card_write
+
+        tag = self._detail_tag()
+        if tag is None:
+            raise ValueError("표본 캐시가 없습니다. 실행(또는 다시 집계)을 먼저 하세요")
+        mem = self.__dict__.setdefault("_det_mem", {})
+        key = (tag, grade, check)
+        body = mem.pop(key, None)
+        if body is None:
+            body = card_read(self.job, tag, grade, check)
+        if body is None:
+            # a card already being computed (being warmed, or asked for twice) is waited for, not computed again
+            busy = self.__dict__.setdefault("_det_busy", {})
+            with self.det_lock:
+                ev = busy.get(key)
+                mine = ev is None
+                if mine:
+                    ev = busy[key] = threading.Event()
+            if not mine:
+                ev.wait(60)
+                body = mem.get(key) or card_read(self.job, tag, grade, check)
+            if body is None:
+                try:
+                    body = card_dump(self.monitor_detail(grade, check))
+                    card_write(self.job, tag, grade, check, body)
+                    mem[key] = body
+                finally:
+                    if mine:
+                        busy.pop(key, None)
+                        ev.set()
+        mem.pop(key, None)
+        mem[key] = body                                      # most recently used last
+        while len(mem) > self.DETAIL_MEM:
+            mem.pop(next(iter(mem)), None)
+        if warm:
+            self._warm_grade(grade, check)
+        return body
+
+    def monitor_detail_peek(self, grade: str, check: str) -> bytes | None:
+        """The stored card if there is one; otherwise it goes to the front of the warming queue."""
+        from ..export.cards import card_read
+
+        tag = self._detail_tag()
+        if tag is None:
+            return None
+        mem = self.__dict__.setdefault("_det_mem", {})
+        body = mem.get((tag, grade, check))
+        if body is None:
+            body = card_read(self.job, tag, grade, check)
+            if body is not None:
+                mem[(tag, grade, check)] = body
+        if body is None:
+            q = self.__dict__.setdefault("_warm_q", [])
+            if (tag, grade, check) not in q:                 # keep the order the screen asked for
+                self._warm_q = [(tag, grade, check)] + q
+            self._warm_start()
+        return body
+
+    def monitor_warm(self, grade: str, checks: list[str]) -> dict:
+        """The screen's own order of a grade's candidates (as listed, from the one after the open card):
+        prepare them in that order, before anything else that was queued."""
+        from ..export.cards import card_path
+
+        tag = self._detail_tag()
+        if tag is None:
+            return {"queued": 0}
+        mem = self.__dict__.setdefault("_det_mem", {})
+        want = [(tag, grade, c) for c in dict.fromkeys(checks[:60])
+                if (tag, grade, c) not in mem and not card_path(self.job, tag, grade, c).exists()]
+        rest = [j for j in self.__dict__.setdefault("_warm_q", []) if j not in set(want) and j[1] == grade]
+        self._warm_q = want + rest
+        if want:
+            self._warm_start()
+        return {"queued": len(want)}
+
+    # ---- warming: while one candidate of a grade is looked at, the grade's other cards are prepared
+    def _warm_start(self) -> None:
+        if getattr(self, "_warm_thread", None) and self._warm_thread.is_alive():
+            return
+        self.__dict__.setdefault("_warm_q", [])
+        self.__dict__.setdefault("_fg", 0)
+        self._warm_thread = threading.Thread(target=self._warm_loop, name="detail-warm", daemon=True)
+        self._warm_thread.start()
+
+    def _warm_loop(self) -> None:
+        try:
+            with self.mon_lock:
+                self._mon_sample()
+        except Exception:  # noqa: BLE001 - nothing to warm without a sample cache
+            return
+        idle = 0
+        while idle < 600:                     # the thread ends after a minute without work; a request starts it again
+            job = None
+            if not self._fg and self._warm_q:
+                try:
+                    job = self._warm_q.pop(0)
+                except IndexError:
+                    job = None
+            if job is None:
+                idle += 1
+                time.sleep(0.1)
+                continue
+            idle = 0
+            try:
+                if job[0] == self._detail_tag():
+                    self.monitor_detail_gz(job[1], job[2], warm=False)
+            except Exception:  # noqa: BLE001 - a card that cannot be computed is reported when it is opened
+                pass
+
+    def _warm_grade(self, grade: str, check: str) -> None:
+        """Queue the grade's other candidates (the ones shown first come first), replacing what was queued."""
+        tag = self._detail_tag()
+        try:
+            df = self.src._read(self.job.out_dir / "results" / "monitor_def.parquet")
+        except OSError:
+            return
+        g = df[df["group_grade"] == grade]
+        can = g["capture"].notna() | g["note"].isin(["no_margin", "no_split"])
+        g = g[can & (g["check_code"] != check)]
+        if not len(g):
+            return
+        gain = (g["capture"].fillna(0) - g["burden"].fillna(0)).to_numpy()
+        lead = (g["family_of"].fillna("") == "").to_numpy() if "family_of" in g.columns else np.ones(len(g), bool)
+        order = np.lexsort((-gain, ~lead))                   # representatives first, best separating first
+        mem = self.__dict__.setdefault("_det_mem", {})
+        self._warm_q = [(tag, grade, c) for c in g["check_code"].to_numpy()[order] if (tag, grade, c) not in mem][:40]
+        self._warm_start()
+
     def monitor_detail(self, grade: str, check: str) -> dict:
         import json as _json
 
-        from ..methods.replay import ReplayCache
-        from ..pipeline.monitor import Sample, detail, detail_mix
-        from ..pipeline.replay import replay_dir
+        from ..pipeline.monitor import detail, detail_mix
 
-        man_p = replay_dir(self.job) / "_manifest.json"
-        if not man_p.exists():
-            raise ValueError("표본 캐시가 없습니다. 실행(또는 다시 집계)을 먼저 하세요")
-        sig = (read_json(man_p, {}).get("signature"), man_p.stat().st_mtime)
         with self.mon_lock:
-            if getattr(self, "_mon_sig", None) != sig:
-                self._mon = Sample(self.job, ReplayCache(replay_dir(self.job)))
-                self._mon_sig = sig
-            sm = self._mon
+            sm = self._mon_sample()
             df = self.src._read(self.job.out_dir / "results" / "monitor_def.parquet")
             row = df[(df["group_grade"] == grade) & (df["check_code"] == check)]
             if len(row) and row.iloc[0]["type"] == "mix":
@@ -791,7 +924,8 @@ class App:
                 k = r0["g_line_k"] if r0.get("unit") == "grid" else r0["line_k"]
             m0 = m.iloc[0]
             theta = m0["grid_theta"] if m0.get("signal_via") == "grid" else m0["theta_shrunk"]
-            return detail(sm, grade, check, float(theta), None if k is None or pd.isna(k) else float(k))
+        # the card itself is computed outside the lock: one being warmed does not hold up one being waited for
+        return detail(sm, grade, check, float(theta), None if k is None or pd.isna(k) else float(k))
 
     def detail(self, grade: str, check: str) -> dict:
         cache, src = self.src.evidence_cache()
@@ -818,7 +952,7 @@ def make_handler(app: App):
         def log_message(self, fmt, *args):  # keep the console quiet
             return
 
-        def _send(self, code: int, body: bytes, ctype: str):
+        def _send(self, code: int, body: bytes, ctype: str, headers: dict | None = None):
             t0 = getattr(self, "_t0", None)
             if t0 is not None:   # slow screen requests go to the run log with their path
                 dt = time.time() - t0
@@ -832,8 +966,18 @@ def make_handler(app: App):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
+
+        def _send_gz(self, body: bytes):
+            """A stored gzip-compressed JSON body, sent as it is when the browser takes gzip."""
+            import gzip
+
+            if "gzip" not in (self.headers.get("Accept-Encoding") or ""):
+                return self._send(200, gzip.decompress(body), "application/json; charset=utf-8")
+            return self._send(200, body, "application/json; charset=utf-8", {"Content-Encoding": "gzip"})
 
         def _json(self, obj, code: int = 200):
             self._send(code, to_json(obj), "application/json; charset=utf-8")
@@ -908,8 +1052,23 @@ def make_handler(app: App):
                     return self._json(app.grade_info(q["grade"]))
                 if u.path == "/api/grade_space":
                     return self._json(read_json(app.job.out_dir / "results" / "grade_space.json", {}) or {})
+                if u.path == "/api/monitor_warm":
+                    return self._json(app.monitor_warm(q["grade"], [c for c in q.get("checks", "").split("\x1f") if c]))
+                if u.path == "/api/monitor_detail" and q.get("pre"):     # asked ahead: only what is ready
+                    body = app.monitor_detail_peek(q["grade"], q["check"])
+                    if body is None:
+                        self.send_response(204)
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        return None
+                    return self._send_gz(body)
                 if u.path == "/api/monitor_detail":
-                    return self._json(app.monitor_detail(q["grade"], q["check"]))
+                    app._fg = getattr(app, "_fg", 0) + 1         # a card being waited for goes before warming
+                    try:
+                        body = app.monitor_detail_gz(q["grade"], q["check"])
+                    finally:
+                        app._fg -= 1
+                    return self._send_gz(body)
                 if u.path == "/api/detail":
                     return self._json(app.detail(q["grade"], q["check"]))
                 return self._json({"error": "not found"}, 404)

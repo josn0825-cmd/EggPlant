@@ -286,3 +286,98 @@ def test_try_a_definition_on_another_grade_and_item_grades(mon_job):
     assert r["group_grade"] in [x["grade"] for x in gs]
     assert [x["score"] for x in gs] == sorted((x["score"] for x in gs), reverse=True)
     assert app.item_grades("no_such_item") == []
+
+
+def test_per_egg_quantiles_match_the_grouped_ones():
+    rng = np.random.default_rng(1)
+    for egg in (np.repeat(np.arange(60), 400), rng.permutation(np.sort(rng.integers(0, 60, 24000)))):
+        v = rng.normal(0, 1, len(egg))
+        v[rng.random(len(egg)) < 0.03] = np.nan
+        v[egg == 7] = np.nan                                           # an egg with nothing measured
+        sm = _sample(egg)
+        got = sm.egg_quantiles(v, (0.16, 0.5, 0.84))
+        ref = pd.Series(v).groupby(egg).quantile([0.16, 0.5, 0.84]).unstack().reindex(range(60)).to_numpy()
+        assert np.allclose(got, ref, equal_nan=True, atol=1e-12) and np.isnan(got[7]).all()
+
+
+def test_lookup_tables_give_what_the_tray_files_give(mon_job):
+    """One pair's distribution and weekly effects come from tables the aggregation wrote, not from a scan."""
+    from egg_eval_tool.ui.server import App
+
+    d, cfg, _ = mon_job
+    app = App(str(cfg))
+    res = app.src.results_dir
+    assert (res / "stats_total.parquet").exists() and (res / "trend_weekly.parquet").exists()
+    meta, _ = app.src.table("meta_assoc")
+    pick = meta.sample(8, random_state=1)[["group_grade", "check_code"]].astype(str).to_numpy().tolist()
+    fast = [(app.src.distribution(g, c), app.src.trend(g, c)) for g, c in pick]
+    hidden = [(res / f"{n}.parquet", res / f"{n}.parquet.off") for n in ("stats_total", "trend_weekly")]
+    for a, b in hidden:
+        a.rename(b)
+    try:
+        slow = [(app.src.distribution(g, c), app.src.trend(g, c)) for g, c in pick]
+    finally:
+        for a, b in hidden:
+            b.rename(a)
+    assert any(f[1] for f in fast)
+    for (fd, ft), (sd, st) in zip(fast, slow):
+        assert (fd is None) == (sd is None)
+        if fd is not None:
+            assert fd["counts"] == sd["counts"] and fd["edges"] == sd["edges"]
+        assert [x["label"] for x in ft] == [x["label"] for x in st] and [x["n"] for x in ft] == [x["n"] for x in st]
+        assert np.allclose([x["effect"] for x in ft], [x["effect"] for x in st], atol=1e-5)
+        assert np.allclose([x["se"] for x in ft], [x["se"] for x in st], atol=1e-5)
+
+
+def test_cards_are_stored_warmed_and_served_compressed(mon_job):
+    import gzip
+    import time
+    import urllib.request
+
+    from egg_eval_tool.export.cards import card_read
+    from egg_eval_tool.ui.server import make_server
+
+    d, cfg, _ = mon_job
+    httpd, app = make_server(str(cfg), "127.0.0.1", 0)
+    import threading
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        info = json.loads((d / "out" / "results" / "results_info.json").read_text())
+        assert info["s7"]["cards_first"] > 0                               # the grades' opening cards were written by S7
+        rows = [r for r in app.monitor()["rows"] if r.get("capture") is not None and r["type"] != "mix"]
+        by: dict = {}
+        for r in rows:
+            by.setdefault(r["group_grade"], []).append(r)
+        g = max(by, key=lambda k: len(by[k]))
+        assert len(by[g]) >= 2
+        tag = app._detail_tag()
+        stored = [r for r in by[g] if card_read(app.job, tag, g, r["check_code"]) is not None]
+        assert stored                                                      # at least the grade's best candidate
+        fresh = next(r for r in by[g] if r not in stored) if len(stored) < len(by[g]) else None
+        r0 = stored[0]
+        url = f"{base}/api/monitor_detail?grade={g}&check={r0['check_code']}"
+        req = urllib.request.Request(url, headers={"Accept-Encoding": "gzip"})
+        with urllib.request.urlopen(req) as resp:
+            assert resp.headers["Content-Encoding"] == "gzip"
+            got = json.loads(gzip.decompress(resp.read()))
+        with urllib.request.urlopen(url) as resp:                          # a client that does not take gzip
+            assert resp.headers.get("Content-Encoding") is None and json.loads(resp.read()) == got
+        want = json.loads(json.dumps(app.monitor_detail(g, r0["check_code"])))
+        assert got["eggs"]["shares"] == want["eggs"]["shares"] and got["dist"] == want["dist"] and got["limit"] == want["limit"]
+        if fresh is not None:                                              # opening one card prepares the grade's others
+            c = fresh["check_code"]
+            deadline = time.time() + 60
+            while time.time() < deadline and card_read(app.job, tag, g, c) is None:
+                time.sleep(0.2)
+            assert card_read(app.job, tag, g, c) is not None
+            with urllib.request.urlopen(f"{base}/api/monitor_detail?grade={g}&check={c}&pre=1") as resp:
+                assert resp.status == 200 and json.loads(resp.read())["check"] == c
+        # asked ahead for a card that is not ready: nothing is sent, and nothing is computed in the request
+        other = next(k for k in by if k != g)
+        c2 = by[other][-1]["check_code"]
+        if card_read(app.job, tag, other, c2) is None:
+            with urllib.request.urlopen(f"{base}/api/monitor_detail?grade={other}&check={c2}&pre=1") as resp:
+                assert resp.status == 204 and resp.read() == b""
+    finally:
+        httpd.shutdown()
