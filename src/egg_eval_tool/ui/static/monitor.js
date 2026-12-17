@@ -266,7 +266,7 @@ function paintMon() {
         <span>${p.side === "upper" ? "상한 −" : "하한 +"}${p.line_k}σ 선</span><span class="mwt"><i style="width:${(p.weight * 100).toFixed(0)}%"></i></span><em class="mono">× ${p.weight.toFixed(2)}</em></div>`).join("")}</div></div>` : "";
   el.innerHTML = monHead(r) + (det.mix ? partsTbl : `<div class="mtwo">
       ${det.map ? `<div class="mbox"><h4>egg 한 장에서 본 모습<small>표본 중 이 등급이 나온 egg 하나</small></h4><div id="mmap"></div></div>` : ""}
-      <div class="mbox"><h4>모니터링 선<small>판정 기준은 그대로 두고 안쪽에 선을 더함</small></h4><div id="mhist"></div></div></div>`)
+      <div class="mbox"><h4>모니터링 선<small>판정 기준은 그대로 두고 안쪽에 선을 더함 · 정상 원소와 비교</small></h4><div id="mhist" class="d-hist mhistc"></div></div></div>`)
     + ctl + `${det.grid ? `<div class="mbox"><h4>그리드로 본 모습<small>기본 선(${det.side === "upper" ? "상한 −" : "하한 +"}${det.grid.k}σ) 기준 · 표본 egg 전체를 겹침</small></h4><div id="mgrid"></div></div>` : ""}
     <div class="mbox"><h4>egg별 ${det.mix ? "혼합 지수" : byGrid ? "가장 나쁜 그리드의 마지널 비율" : "마지널 비율"}<small>egg 하나가 점 하나 · 주의 기준을 넘으면 오른쪽</small></h4><div id="mdots"></div></div>
     <div class="mtiles">${tiles}</div>
@@ -323,23 +323,10 @@ function drawMonMap(det, line) {
 }
 
 function drawMonHist(det, line) {
-  const e = det.dist.edges, a = det.dist.all, g = det.dist.grade, W = 380, H = 230, L = 8, R = 8, T = 40, B = 24;
-  const X = scale(e[0], e[e.length - 1], L, W - R), ma = Math.max(1, ...a), mg = Math.max(1, ...g), Y = (v, m) => H - B - (v / m) * (H - B - T);
-  const stepPath = (arr, m) => arr.map((v, i) => `${i ? "L" : "M"}${X(e[i]).toFixed(1)},${Y(v, m).toFixed(1)}H${X(e[i + 1]).toFixed(1)}`).join("");
-  const up = det.side === "upper", x0 = X(Math.min(line, det.limit)), x1 = X(Math.max(line, det.limit));
-  const ticks = niceTicks(e[0], e[e.length - 1], 4).map((t) => `<text class="ax" x="${X(t).toFixed(1)}" y="${H - 8}" text-anchor="middle">${fmt(t, 2)}</text>`).join("");
-  const lx = X(line), mx = X(det.limit);
-  $("#mhist").innerHTML = `<svg class="mhist" viewBox="0 0 ${W} ${H}">
-    <rect class="zone" x="${x0.toFixed(1)}" y="${T}" width="${(x1 - x0).toFixed(1)}" height="${H - B - T}"/>
-    <path class="all" d="${stepPath(a, ma)}V${H - B}H${X(e[0]).toFixed(1)}Z"/>
-    <path class="grd" d="${stepPath(g, mg)}"/>
-    <line class="base" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
-    <line class="lim" x1="${mx.toFixed(1)}" x2="${mx.toFixed(1)}" y1="16" y2="${H - B}"/>
-    <line class="mline" x1="${lx.toFixed(1)}" x2="${lx.toFixed(1)}" y1="31" y2="${H - B}"/><circle class="mline" cx="${lx.toFixed(1)}" cy="33" r="3.5"/>
-    <text class="lb lim" x="${mx.toFixed(1)}" y="12" text-anchor="${mx > W * 0.7 ? "end" : mx < W * 0.3 ? "start" : "middle"}">판정 ${up ? "상한" : "하한"} ${fmt(det.limit, 3)}</text>
-    <text class="lb mline" x="${lx.toFixed(1)}" y="27" text-anchor="${lx > W * 0.7 ? "end" : lx < W * 0.3 ? "start" : "middle"}">모니터링 선 ${fmt(line, 3)}</text>
-    ${ticks}</svg>
-    <div class="mleg"><span><i class="s"></i>전체 원소</span><span><i class="gl"></i>${esc(det.grade)} 원소 (자체 높이)</span><span><i class="m"></i>마지널 구간</span></div>`;
+  // the same chart and the same views as the signal explorer; the band runs from the monitoring line to the limit
+  const D = det.dist, good = D.good || "정상";
+  histCompare($("#mhist"), { edges: D.edges, counts: { [good]: D.good_counts, [det.grade]: D.grade_counts }, good_grade: good, grade: det.grade,
+    lower: D.lower, upper: D.upper, sigma_good: det.sigma, k_sigma: MON.k, side: det.side, mline: line });
 }
 
 /* the marginal elements of every sample egg laid over each other: by grid (same grid on every egg)
