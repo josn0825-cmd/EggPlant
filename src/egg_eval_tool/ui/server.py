@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import numpy as np
 import pandas as pd
 import yaml
 
@@ -689,6 +690,57 @@ class App:
                 raise ValueError("이 항목의 원본 값이 표본 캐시에 없습니다")
             return ladder(self._mon, check, side if side in ("upper", "lower") else "upper", [g for g in grades if g][:12])
 
+    def _mon_sample(self):
+        """The sample cache view the monitoring figures are computed on (call with ``mon_lock`` held)."""
+        from ..methods.replay import ReplayCache
+        from ..pipeline.monitor import Sample
+        from ..pipeline.replay import replay_dir
+
+        man_p = replay_dir(self.job) / "_manifest.json"
+        if not man_p.exists():
+            raise ValueError("표본 캐시가 없습니다. 실행(또는 다시 집계)을 먼저 하세요")
+        sig = (read_json(man_p, {}).get("signature"), man_p.stat().st_mtime)
+        if getattr(self, "_mon_sig", None) != sig:
+            self._mon = Sample(self.job, ReplayCache(replay_dir(self.job)))
+            self._mon_sig = sig
+        return self._mon
+
+    def monitor_try(self, grade: str, check: str, side: str) -> dict:
+        """A definition settled for another grade, tried on this one: the default line and its figures
+        for ``grade`` x ``check`` on the given side of the item, whether or not the pair is a candidate."""
+        from ..pipeline.monitor import define
+
+        with self.mon_lock:
+            sm = self._mon_sample()
+            if check not in set(sm.rc.manifest.get("columns") or []):
+                raise ValueError("이 항목의 원본 값이 표본 캐시에 없습니다")
+            if grade not in sm.rc.grades:
+                raise ValueError("표본 tray에 이 등급이 없습니다")
+            keep = dict(sm.kept)
+            row = define(sm, grade, check, 1.0 if side != "lower" else -1.0)
+            sm.kept = keep                       # a trial leaves nothing behind
+        out = {"group_grade": grade, "check_code": check}
+        for k in ("side", "note", "unit", "line_k", "line", "alert", "capture", "burden", "val_capture", "val_burden", "eggs", "eggs_with"):
+            v = row.get(k)
+            out[k] = None if (isinstance(v, float) and not np.isfinite(v)) else (v.item() if hasattr(v, "item") else v)
+        return out
+
+    def item_grades(self, check: str) -> list[dict]:
+        """Every grade the item gives a passing signal for (strongest first): one item, several grades."""
+        meta, _ = self.src.table("meta_assoc")
+        case, _ = self.src.table("case_table")
+        if not len(meta) or not len(case):
+            return []
+        m = meta[meta["check_code"].astype(str) == check].merge(case[["group_grade", "check_code", "case_type"]], on=["group_grade", "check_code"])
+        m = m[(m["score"] > 0) & m["case_type"].isin(["case1", "case2", "case3"])].sort_values("score", ascending=False).head(16)
+        out = []
+        for r in m.itertuples(index=False):
+            via = getattr(r, "signal_via", None) == "grid"
+            th = getattr(r, "grid_theta", None) if via else r.theta_shrunk
+            out.append({"grade": str(r.group_grade), "theta": None if th is None or not np.isfinite(th) else round(float(th), 4),
+                        "score": round(float(r.score), 4), "case_type": r.case_type, "via": "grid" if via else ""})
+        return out
+
     def grade_info(self, grade: str) -> dict:
         from ..pipeline.gradeinfo import grade_info
 
@@ -848,6 +900,10 @@ def make_handler(app: App):
                     return self._json(app.monitor())
                 if u.path == "/api/item_ladder":
                     return self._json(app.item_ladder(q["check"], q.get("side", "upper"), q.get("grades", "").split(",")))
+                if u.path == "/api/monitor_try":
+                    return self._json(app.monitor_try(q["grade"], q["check"], q.get("side", "upper")))
+                if u.path == "/api/item_grades":
+                    return self._json({"check": q["check"], "grades": app.item_grades(q["check"])})
                 if u.path == "/api/grade_info":
                     return self._json(app.grade_info(q["grade"]))
                 if u.path == "/api/grade_space":

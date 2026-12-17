@@ -80,6 +80,21 @@ def collect(profile: str) -> dict:
         for c, rs in by_check.items():
             if len(rs) > 1:
                 ladders[c] = app.item_ladder(c, rs[0]["side"], [r["group_grade"] for r in rs])
+        rows = [r for r in monitor.get("rows", []) if r.get("type") != "mix"]
+        item_grades = {c: app.item_grades(c) for c in sorted({r["check_code"] for r in rows})}
+        space = json.loads((app.job.out_dir / "results" / "grade_space.json").read_text())
+        tries = {}                        # a definition made for an alike grade, tried on this one (decisions are made in the page)
+        own = {(r["group_grade"], r["check_code"]) for r in rows}
+        for g in sorted({r["group_grade"] for r in rows}):
+            for o, sim in (space.get("top") or {}).get(g, [])[:8]:
+                for r in rows:
+                    if sim >= 0.15 and r["group_grade"] == o and r.get("capture") is not None and (g, r["check_code"]) not in own:
+                        key = f"{g}|{r['check_code']}|{r['side']}"
+                        if key not in tries:
+                            try:
+                                tries[key] = app.monitor_try(g, r["check_code"], r["side"])
+                            except ValueError:
+                                pass
         status = app.status()
         status["worker_alive"] = True   # demo: frozen "running" snapshot (controls answer with the demo notice)
         status["status"].update(_demo_workers(time.time()))  # illustrative live-pool snapshot (demo only)
@@ -87,8 +102,8 @@ def collect(profile: str) -> dict:
         storage["disk_free"] = 200e9
         config = {"path": "sample/sample.yaml (demo)", "text": CONFIG, "form": app.config_form()}
         return {"status": status, "storage": storage, "config": config, "overview": app.overview(), "criteria": app.criteria_status(),
-                "tables": tables, "details": details, "evidence_keys": ek, "signals": app.signals(), "monitor": monitor, "monitor_details": mon_details, "ladders": ladders,
-                "grade_space": json.loads((app.job.out_dir / "results" / "grade_space.json").read_text()),
+                "tables": tables, "details": details, "evidence_keys": ek, "signals": app.signals(), "monitor": monitor, "monitor_details": mon_details, "ladders": ladders, "monitor_tries": tries, "item_grades": item_grades,
+                "grade_space": space,
                 "grade_info": {g: app.grade_info(g) for g in sorted({r["group_grade"] for r in monitor.get("rows", [])})},
                 "evidence_bundle_b64": base64.b64encode(app.evidence_bundle()).decode()}
     finally:
@@ -152,16 +167,16 @@ def build(out: Path, profile: str) -> Path:
     blob = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str).replace("</", "<\\/")
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     css = (STATIC / "style.css").read_text(encoding="utf-8")
-    js = {n: (STATIC / n).read_text(encoding="utf-8") for n in ("charts.js", "evidence.js", "demo_shim.js", "signals.js", "gradespace.js", "monitor.js", "gradecard.js", "app.js")}
+    js = {n: (STATIC / n).read_text(encoding="utf-8") for n in ("charts.js", "evidence.js", "demo_shim.js", "signals.js", "monitor.js", "gradecard.js", "app.js")}
     for font in ("PretendardVariable.woff2", "GeistMono-Variable.woff2"):
         b64 = base64.b64encode((STATIC / "fonts" / font).read_bytes()).decode()
         css = css.replace(f'url("/static/fonts/{font}")', f'url("data:font/woff2;base64,{b64}")')
     html = html.replace('<link rel="stylesheet" href="/static/style.css">', f"<style>\n{css}\n</style>")
     html = html.replace("<title>Egg Plant</title>", "<title>Egg Plant 데모</title>")
     scripts = (f"<script>window.DEMO_DATA = {blob};</script>\n"
-               f"<script>\n{js['charts.js']}\n</script>\n<script>\n{js['evidence.js']}\n</script>\n<script>\n{js['demo_shim.js']}\n</script>\n<script>\n{js['signals.js']}\n</script>\n<script>\n{js['gradespace.js']}\n</script>\n<script>\n{js['monitor.js']}\n</script>\n<script>\n{js['gradecard.js']}\n</script>\n"
+               f"<script>\n{js['charts.js']}\n</script>\n<script>\n{js['evidence.js']}\n</script>\n<script>\n{js['demo_shim.js']}\n</script>\n<script>\n{js['signals.js']}\n</script>\n<script>\n{js['monitor.js']}\n</script>\n<script>\n{js['gradecard.js']}\n</script>\n"
                f"<script>\n{js['app.js']}\n</script>")
-    html = html.replace('<script src="/static/charts.js"></script>\n<script src="/static/evidence.js"></script>\n<script src="/static/signals.js"></script>\n<script src="/static/gradespace.js"></script>\n<script src="/static/monitor.js"></script>\n<script src="/static/gradecard.js"></script>\n<script src="/static/app.js"></script>', scripts)
+    html = html.replace('<script src="/static/charts.js"></script>\n<script src="/static/evidence.js"></script>\n<script src="/static/signals.js"></script>\n<script src="/static/monitor.js"></script>\n<script src="/static/gradecard.js"></script>\n<script src="/static/app.js"></script>', scripts)
     if "/static/" in html:
         raise RuntimeError("unresolved static reference in demo build")
     out.parent.mkdir(parents=True, exist_ok=True)

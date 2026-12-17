@@ -265,3 +265,24 @@ def test_grade_card_data(mon_job):
     shp = gate_shapes({"edges": [0, 1, 2, 6], "counts": {"ok": [0, 10, 10, 10, 0], "bad": [0, 0, 0, 4, 0]}, "good_grade": "ok", "grade": "bad",
                        "lower": None, "upper": 5.0, "sigma_good": 1.0})
     assert shp["good"] == [1.0, 1.0, 0.25] and shp["room"]["upper"] == pytest.approx(1 / 3, abs=1e-4)
+
+
+def test_try_a_definition_on_another_grade_and_item_grades(mon_job):
+    from egg_eval_tool.ui.server import App
+
+    d, cfg, _ = mon_job
+    app = App(str(cfg))
+    rows = [r for r in app.monitor()["rows"] if r["type"] != "mix" and r.get("capture") is not None]
+    r = rows[0]
+    same = app.monitor_try(r["group_grade"], r["check_code"], r["side"])          # the pair's own default comes back
+    assert same["capture"] == pytest.approx(r["capture"], abs=1e-4) and same["line_k"] == r["line_k"]
+    other = next(g for g in sorted({x["group_grade"] for x in rows}) if g != r["group_grade"])
+    t = app.monitor_try(other, r["check_code"], r["side"])
+    assert t["group_grade"] == other and (t["capture"] is None or 0 <= t["capture"] <= 1) and (t["capture"] is not None or t["note"])
+    assert not any(k[0] == other and k[1] == r["check_code"] for k in app._mon.kept) or (other, r["check_code"]) in {(x["group_grade"], x["check_code"]) for x in rows}
+    with pytest.raises(ValueError):
+        app.monitor_try(other, "no_such_item", "upper")
+    gs = app.item_grades(r["check_code"])
+    assert r["group_grade"] in [x["grade"] for x in gs]
+    assert [x["score"] for x in gs] == sorted((x["score"] for x in gs), reverse=True)
+    assert app.item_grades("no_such_item") == []

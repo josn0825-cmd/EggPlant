@@ -895,14 +895,12 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .tag.trec { background: var(--ink); color: var(--bg); } .tag.tsim { background: var(--neutral-bg); color: var(--s4-ink); border: 1px dashed var(--line-2); } .tag.tpos { background: var(--neutral-bg); color: var(--ink-2); }
 .msim h4 { color: var(--s4-ink); } .mgatebox { background: var(--panel-3); border-radius: 8px; padding: 10px 12px; margin: 0 2px 10px; font-size: 12px; }
 .mgatebox small { margin-left: 8px; color: var(--ink-3); font-size: 11.5px; } .mgatebox > div { margin-top: 5px; overflow-wrap: anywhere; } .mgatebox em { font-style: normal; color: var(--ink-3); margin-left: 6px; }
-.mdcol { display: grid; gap: 14px; min-width: 0; } .mginfo { padding: 12px 14px; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
+.mdcol { display: grid; gap: 14px; min-width: 0; } .mginfo { padding: 12px 14px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 14px; align-items: start; }
 @media (max-width: 1500px) { .mginfo { grid-template-columns: 1fr; } }
 .mgi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; } .mgit svg { display: block; max-width: 100%; } .mgit .mgtr { display: block; margin-top: 2px; } .mgit small { display: block; font-size: 11.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 2px; }
 .mgit span, .mgit em { font-size: 11.5px; color: var(--ink-3); font-style: normal; } .mgit b.big { display: block; font: 500 22px/1.2 var(--mono); letter-spacing: -.03em; } .mgit b.up { color: var(--lo-ink); } .mgit b.dn { color: var(--hi-ink); }
 .mgit.wide { grid-column: 1 / -1; } .mgal { display: flex; flex-wrap: wrap; gap: 6px; } .mgal a { display: inline-flex; align-items: center; gap: 2px; padding: 3px 8px; border: 1px solid var(--line-2); border-radius: 8px; font-size: 12px; cursor: pointer; }
 .mgal a:hover { background: var(--hover); } .mgal em { margin-left: 6px; font-family: var(--mono); color: var(--ink-2); }
-.mgs3 { border: 1px solid #14110f; border-radius: 10px; overflow: hidden; background: #14110f; box-shadow: inset 0 0 0 1px rgba(255,241,229,.06); } .gscv { display: block; touch-action: none; cursor: grab; } .gscap { font-size: 11.5px; color: #a79d94; padding: 7px 10px 9px; border-top: 1px solid rgba(255,241,229,.1); background: #1c1815; } .gscap .lnk { color: #55d6c9; cursor: pointer; }
-.gscap b { color: #f6ece1; } .gsnone { padding: 30px 14px; font-size: 12px; color: var(--ink-3); text-align: center; }
 .mtt .mtn { overflow-wrap: anywhere; min-width: 0; font-size: 16px; } .mtt { min-width: 0; }
 .psum { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr; gap: 10px; align-items: center; border: 1.5px solid var(--ink); border-radius: 8px; padding: 8px 12px; margin-top: 10px; }
 .psum small { display: block; font-size: 11px; color: var(--ink-3); } .psum span { display: inline-flex; align-items: center; gap: 8px; } .psum b.big { font-size: 17px; font-weight: 500; }
@@ -981,3 +979,13 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .gccard { padding: 0; overflow: hidden; } .gccard .gcb2 { overflow: visible; padding-top: 4px; } .gccard .gch { border-radius: 0; }
 .gcgalh { font-size: 11.5px; margin: 8px 0 4px; color: var(--ink-2); } .gcgal { display: flex; gap: 10px; flex-wrap: wrap; } .gcgal > div { text-align: center; } .gcgal span { display: block; font: 10.5px var(--mono); color: var(--ink-3); margin-top: 2px; }
 .shell.solo main { max-width: none; }
+
+/* ---- definitions of alike grades tried here; the other grades of an item ---- */
+.mreuse h4 { margin: 0 0 6px; font-size: 12.5px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; } .mreuse h4 small { font-weight: 400; color: var(--ink-3); font-size: 11.5px; }
+.mreuse { min-width: 0; max-height: 322px; overflow-y: auto; } .mreuse .mnone { font-size: 12px; line-height: 1.5; }
+.mru { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; margin-top: 6px; background: #fffdfb; font-size: 12px; } .mru.go { cursor: pointer; } .mru.go:hover { border-color: var(--ink-3); }
+.mru1, .mru2 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .mru1 small, .mru2 > span:not(.mst) { color: var(--ink-2); font-size: 11.5px; } .mru > b { display: block; margin: 3px 0; font-size: 12px; overflow-wrap: anywhere; }
+.mru .mst { margin: 0; } .mru2 em { font-style: normal; margin-left: auto; color: var(--ink-3); font-size: 11.5px; } .mru.go .mru2 em { color: var(--hi-ink); }
+.moth { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 2px; } .moth > small { font-size: 11.5px; color: var(--ink-2); margin-right: 2px; }
+.mog { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line-2); border-radius: 14px; padding: 2px 9px; font-size: 12px; cursor: pointer; background: var(--panel); }
+.mog:hover { border-color: var(--ink-3); } .mog i { font-style: normal; font-size: 10px; color: var(--hi-ink); } .mog.opp { opacity: .6; border-style: dashed; } .mog.opp i { color: var(--lo-ink); } .mog em { font-style: normal; color: var(--ink-2); font-size: 11.5px; } .mog .mst { margin: 0; }
