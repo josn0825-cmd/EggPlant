@@ -439,6 +439,7 @@ const EV = (() => {
       const n = at(top + 8);
       if (n === onIdx) return; onIdx = n;
       btns.forEach((b) => b.classList.toggle("on", +b.dataset.i === n));
+      { const nm = btns[n] && btns[n].querySelector(".nm"); if (nm && typeof gcFocus === "function") gcFocus(nm.textContent); }   // the grade card follows the item in view
       const b = btns[n]; if (b) { const r = b.offsetTop - pa.scrollTop; if (r < 40 || r > pa.clientHeight - 40) pa.scrollTop = b.offsetTop - pa.clientHeight / 2; }
     }
     function armWarm() {

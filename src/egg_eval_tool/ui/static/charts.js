@@ -510,7 +510,7 @@ function gradeColor(g) {
   return GRADE_HUES[Math.abs(n) % GRADE_HUES.length];
 }
 const gdot = (g) => `<i class="gdot" style="--gc:${gradeColor(g)}"></i>`;
-const gname = (g) => `<span class="gn">${gdot(g)}${esc(g)}</span>`;
+const gname = (g) => `<span class="gn" data-gp="${esc(g)}">${gdot(g)}${esc(g)}</span>`;      // data-gp: the short grade card opens on it
 /* worker indicator: an egg inside a three-part ring (load, compute, write). The colour is the
    state: working, waiting, starting, waiting to restart, off. */
 const WK_EGG = "M24 13.4c4.6 0 7 6.2 7 11.2a7 7 0 0 1-14 0c0-5 2.4-11.2 7-11.2z";

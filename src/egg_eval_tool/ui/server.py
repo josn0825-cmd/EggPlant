@@ -692,7 +692,17 @@ class App:
     def grade_info(self, grade: str) -> dict:
         from ..pipeline.gradeinfo import grade_info
 
-        return grade_info(self.job, self.job.out_dir / "results", grade)
+        from ..pipeline.gradecard import grade_card
+
+        res = self.job.out_dir / "results"
+        info = grade_info(self.job, res, grade)
+        key = (grade, (res / "grade_card.json").stat().st_mtime if (res / "grade_card.json").exists() else 0)
+        cache = self.__dict__.setdefault("_gcards", {})
+        if key not in cache:                      # the gate distributions read the tray histograms: once per grade
+            if len(cache) > 400:
+                cache.clear()
+            cache[key] = grade_card(self.job, res, grade, self.src.distribution)
+        return {**info, **cache[key]}
 
     def _mon_cfg(self) -> dict:
         from ..pipeline.monitor import mcfg

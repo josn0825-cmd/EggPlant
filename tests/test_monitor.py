@@ -232,3 +232,36 @@ def test_near_copies_fold_in_a_full_run(tmp_path):
     for m in df[df["type"] == "mix"].itertuples():                  # and never get mixed with each other
         parts = [p.split("_v")[0] for p in m.check_code.split(" + ")]
         assert len(parts) == len(set(parts))
+
+
+def test_grade_card_data(mon_job):
+    """The reference card: gate items with their affected eggs, place, weekly spread, tray shares, gate outlines."""
+    from egg_eval_tool.pipeline.gradecard import gate_shapes
+    from egg_eval_tool.ui.server import App
+
+    d, cfg, _ = mon_job
+    res = d / "out" / "results"
+    card = json.loads((res / "grade_card.json").read_text())
+    assert card["cells"] and card["mask"] and card["grades"]
+    tray = pd.read_parquet(res / "grade_tray.parquet")
+    assert (tray.groupby("tray_id")["n"].sum() == tray.groupby("tray_id")["total"].first()).all()
+    app = App(str(cfg))
+    g = next(k for k, v in card["grades"].items() if v["gates"] and any(x["reps"] for x in v["gates"]))
+    info = app.grade_info(g)
+    c = info["card"]
+    assert 0 < c["eggs_with"] <= c["eggs"] and 0 <= c["stopped"] <= 1
+    assert len(c["place"]) == len(info["mask"]) and max(c["place"]) == 9
+    gate = next(x for x in c["gates"] if x["reps"])
+    assert gate["n"] >= gate["reps"][0]["n"] > 0 and set(gate["reps"][0]["cells"]) <= set(info["mask"])
+    assert [r["n"] for r in gate["reps"]] == sorted((r["n"] for r in gate["reps"]), reverse=True)
+    assert sum(x["n"] for x in c["gates"]) <= c["elements"]
+    assert all(b[1] <= b[2] <= b[3] for b in c["band"]) and c["band"]
+    assert info["trays"] and info["tray_span"][2] == tray["tray_id"].nunique()
+    sh = gate["shape"]
+    assert sh and len(sh["x"]) == len(sh["good"]) == len(sh["grade"]) and max(sh["good"]) == 1.0 and sh["room"]
+    assert all(0 <= v <= 1 for v in sh["room"].values())
+    assert app.grade_info(g) is not None and app.grade_info("no_such_grade")["card"] == {}
+    # outlines are densities: a wide bin holding as many elements as a narrow one must come out lower
+    shp = gate_shapes({"edges": [0, 1, 2, 6], "counts": {"ok": [0, 10, 10, 10, 0], "bad": [0, 0, 0, 4, 0]}, "good_grade": "ok", "grade": "bad",
+                       "lower": None, "upper": 5.0, "sigma_good": 1.0})
+    assert shp["good"] == [1.0, 1.0, 0.25] and shp["room"]["upper"] == pytest.approx(1 / 3, abs=1e-4)

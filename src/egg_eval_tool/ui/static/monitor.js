@@ -100,6 +100,7 @@ function monGradeList() {
 
 function drawMonitor() {
   const d = MON.data, dec = d.decisions || {};
+  gcFocus(MON.grade);
   const all = [...new Set(d.rows.map((r) => r.group_grade))], nOk = all.filter((g) => monStatusOf(g).ok).length;
   const mine = d.rows.filter((r) => r.group_grade === MON.grade);
   const top = Math.max(0.0001, ...mine.filter((r) => r.type !== "mix").map((r) => Math.max(r.share_with || 0, r.share_without || 0)));
