@@ -109,3 +109,17 @@ def test_detail_decisions_and_export(mon_job):
     wb = load_workbook(app.export_excel()["path"])
     assert "모니터링 정의" in wb.sheetnames and wb["확정 목록"]["C2"].value == "확정"
     assert app.save_decision({"key": key, "status": ""})["decisions"] == {}
+
+
+def test_ladder_shows_where_a_grade_sets_in(mon_job):
+    from egg_eval_tool.ui.server import App
+
+    d, cfg, mp = mon_job
+    app = App(str(cfg))
+    L = app.item_ladder(mp["halo"], "upper", [mp["regional_grade"], "no_such_grade"])
+    r = L["grades"][mp["regional_grade"]]
+    assert len(L["bands"]) == len(L["eggs"]) == len(r) == 4 and sum(L["eggs"]) > 0 and L["cuts"] == sorted(L["cuts"], reverse=True)
+    assert r[-1] > r[0] + 0.5                          # the eggs whose values come nearest the limit carry the grade
+    assert L["grades"]["no_such_grade"] == [0.0, 0.0, 0.0, 0.0] and sum(L["dist"]["all"]) > 0
+    with pytest.raises(ValueError):
+        app.item_ladder("not_cached_item", "upper", [mp["regional_grade"]])

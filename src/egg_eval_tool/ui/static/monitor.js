@@ -229,7 +229,8 @@ function bindMonHead(r, cur) {
       const out = await api.post("/api/decision", body);
       MON.data.decisions = out.decisions;
       notify(b.dataset.st ? `${MSTAT[b.dataset.st][0]}(으)로 담았습니다` : "판단을 지웠습니다", false);
-      drawMonitor(); navCount();
+      if (MON.drawer) { paintMon(); if (MON.onDrawer) MON.onDrawer(); } else drawMonitor();
+      navCount();
     } catch (e) { notify(e.message); }
   });
 }
@@ -438,26 +439,80 @@ async function overviewMon(rows) {
 }
 
 /* ------------------------------------------------------------ decided list */
+/* ---- the definition card as a panel on the right of whatever screen is open (no change of screen) ---- */
+function closeDefDrawer() { const el = $("#defdrawer"); if (el) el.remove(); MON.drawer = false; MON.onDrawer = null; }
+async function openDefDrawer(key, onChange) {
+  const d = MON.data || await loadMonitor(), r = (d.rows || []).find((x) => mkey(x) === key);
+  if (!r) { notify("이 쌍은 모니터링 후보로 계산되지 않았습니다 (등급별 상위 후보만 계산합니다)", false); return; }
+  closeDefDrawer();
+  const el = document.createElement("div");
+  el.id = "defdrawer"; el.className = "defdrawer";
+  el.innerHTML = `<div class="ddbar"><b>모니터링 정의</b><button class="btn sm ghost" id="ddclose">닫기 ✕</button></div><div class="mdet" id="mdet"><div class="empty loading"><span class="spin"></span>불러오는 중…</div></div>`;
+  document.body.appendChild(el);
+  $("#ddclose").onclick = closeDefDrawer;
+  MON.drawer = true; MON.onDrawer = onChange || null; MON.grade = r.group_grade; MON.key = key; MON.k = MON.alert = null;
+  loadMonDetail();
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#defdrawer")) closeDefDrawer(); });
+window.addEventListener("hashchange", () => closeDefDrawer());
+
+/* names alike by their '_' tokens (the rule of the pipeline) */
+const nameAlike = (a, b) => { const A = new Set(a.toLowerCase().split("_").filter(Boolean)), B = new Set(b.toLowerCase().split("_").filter(Boolean)); let c = 0; A.forEach((t) => { if (B.has(t)) c++; }); const u = A.size + B.size - c; return u ? c / u : 0; };
+
+/* ------------------------------------------------------------ decided list */
 async function viewDecided() {
   const d = await loadMonitor(), dec = d.decisions || {}, keys = Object.keys(dec);
   const { grades, state, done } = monState(d);
   const order = ["confirmed", "candidate", "hold", "excluded"];
-  const rowsOf = (s) => keys.filter((k) => dec[k].status === s).sort().map((k) => {
+  const defText = (v) => (v.type === "mix" ? `혼합 지수 ≥ ${(+v.alert).toFixed(2)}` : v.line_k != null ? `${v.side === "upper" ? "상한 −" : "하한 +"}${v.line_k}σ (${fmt(v.line, 3)}) · ${v.unit === "grid" ? "가장 나쁜 그리드의 " : ""}마지널 비율 ≥ ${mpc1(v.alert)}` : "–");
+  const tr = (k, s) => {
     const v = dec[k], [g, c] = k.split("|"), t = MTYPE[v.type] || ["", "", ""];
-    const def = v.type === "mix" ? `혼합 지수 ≥ ${(+v.alert).toFixed(2)}` : v.line_k != null ? `${v.side === "upper" ? "상한 −" : "하한 +"}${v.line_k}σ (${fmt(v.line, 3)}) · ${v.unit === "grid" ? "가장 나쁜 그리드의 " : ""}마지널 비율 ≥ ${mpc1(v.alert)}` : "–";
-    return `<tr data-k="${esc(k)}"><td>${gdot(g)}<span class="mono">${esc(g)}</span></td><td><a class="lnk mono" href="#monitor/${encodeURIComponent(k)}">${esc(c)}</a></td>
-      <td><span class="tag ${t[2]}">${t[0]}</span></td><td>${def}</td><td class="num">${mpc(v.capture)}${v.val_capture != null ? `<small> · ${mpc(v.val_capture)}</small>` : ""}</td>
+    return `<tr data-k="${esc(k)}"><td>${gdot(g)}<span class="mono">${esc(g)}</span></td><td><a class="lnk mono dopen">${v.type === "mix" ? esc(c) : wrapName(c)}</a></td>
+      <td><span class="tag ${t[2]}">${t[0]}</span></td><td>${defText(v)}</td><td class="num">${mpc(v.capture)}${v.val_capture != null ? `<small> · ${mpc(v.val_capture)}</small>` : ""}</td>
       <td class="num">${mpc(v.burden)}${v.val_burden != null ? `<small> · ${mpc(v.val_burden)}</small>` : ""}</td><td class="memo">${esc(v.memo || "")}</td>
       <td><select class="dsel">${order.map((o) => `<option value="${o}" ${o === s ? "selected" : ""}>${MSTAT[o][0]}</option>`).join("")}<option value="">지우기</option></select></td></tr>`;
-  }).join("");
-  const blocks = order.map((s) => { const r = rowsOf(s); return r ? `<h4 class="dh"><span class="mst ${MSTAT[s][1]}">${MSTAT[s][0]}</span>${keys.filter((k) => dec[k].status === s).length}건</h4>
-    <table class="dtbl"><colgroup><col style="width:92px"><col><col style="width:118px"><col style="width:30%"><col style="width:112px"><col style="width:112px"><col style="width:17%"><col style="width:96px"></colgroup><thead><tr><th>등급</th><th>항목</th><th>유형</th><th>정의</th><th class="num">포착률<small> · 뒤 기간</small></th><th class="num">부담률<small> · 뒤 기간</small></th><th>메모</th><th>판단</th></tr></thead><tbody>${r}</tbody></table>` : ""; }).join("");
+  };
+  const table = (rows) => `<table class="dtbl"><colgroup><col style="width:92px"><col><col style="width:118px"><col style="width:30%"><col style="width:112px"><col style="width:112px"><col style="width:15%"><col style="width:96px"></colgroup><thead><tr><th>등급</th><th>항목</th><th>유형</th><th>정의</th><th class="num">포착률<small> · 뒤 기간</small></th><th class="num">부담률<small> · 뒤 기간</small></th><th>메모</th><th>판단</th></tr></thead><tbody>${rows}</tbody></table>`;
+  let body = "";
+  if (!keys.length) body = `<div class="empty">아직 담은 정의가 없습니다 · <a class="lnk" href="#monitor">모니터링 정의</a>에서 후보를 보고 후보 · 확정 · 보류 · 제외로 담으세요</div>`;
+  else if (MON.dpivot === "item") {
+    // one block per item; items with alike names share a block
+    const live = keys.filter((k) => dec[k].status === "confirmed" || dec[k].status === "candidate"), items = [...new Set(live.map((k) => k.split("|")[1]))].sort();
+    const groups = [];
+    items.forEach((c) => { const gr = groups.find((G) => G.some((o) => nameAlike(o, c) >= 0.6)); if (gr) gr.push(c); else groups.push([c]); });
+    groups.sort((a, b) => live.filter((k) => b.includes(k.split("|")[1])).length - live.filter((k) => a.includes(k.split("|")[1])).length);
+    body = groups.map((G, gi) => {
+      const ks = live.filter((k) => G.includes(k.split("|")[1])).sort(), gs = [...new Set(ks.map((k) => k.split("|")[0]))];
+      return `<div class="ditem" data-gi="${gi}"><div class="dih"><b class="mono">${wrapName(G[0])}</b>${G.length > 1 ? `<small>외 유사 ${G.length - 1}개: ${G.slice(1).map(esc).join(", ")}</small>` : ""}
+          <span class="sp"></span>${gs.map((g) => `<span class="gn">${gdot(g)}<span class="mono">${esc(g)}</span></span>`).join("")}
+          ${((own) => {      // the ladder runs towards one limit: the grades monitored on that side of this item
+            const bySide = {}; own.forEach((k) => { const sd = dec[k].side; if (sd) (bySide[sd] = bySide[sd] || []).push(k.split("|")[0]); });
+            const side = Object.keys(bySide).sort((p, q) => bySide[q].length - bySide[p].length)[0], on = side ? [...new Set(bySide[side])] : [];
+            const rest = gs.filter((g) => !on.includes(g));
+            return on.length > 1 ? `<button class="btn sm dlad" data-c="${esc(G[0])}" data-side="${side}" data-g="${esc(on.join(","))}">값 구간별 등급 보기</button>${rest.length ? `<small>${rest.map(esc).join(", ")}: 반대쪽 기준이라 제외</small>` : ""}` : "";
+          })(ks.filter((k) => k.split("|")[1] === G[0] && dec[k].type !== "mix"))}</div>
+        <div class="dladbox"></div>${table(ks.map((k) => tr(k, dec[k].status)).join(""))}</div>`;
+    }).join("") || `<div class="empty">확정 · 후보로 담은 정의가 없습니다</div>`;
+  } else {
+    body = order.map((s) => { const ks = keys.filter((k) => dec[k].status === s).sort(); return ks.length ? `<h4 class="dh"><span class="mst ${MSTAT[s][1]}">${MSTAT[s][0]}</span>${ks.length}건</h4>${table(ks.map((k) => tr(k, s)).join(""))}` : ""; }).join("");
+  }
   view(`<div class="card"><h3>등급별 정의 현황<small>${grades.length ? `${grades.length}개 등급 중 ${done}개 확정` : ""}</small><span class="sp"></span>
       <button class="btn sm" id="dxl">엑셀로 내보내기</button></h3><div class="mgsw">${state || `<span class="mnone">아직 후보가 계산되지 않았습니다</span>`}</div><div id="dmsg"></div></div>
-    <div class="card">${keys.length ? blocks : `<div class="empty">아직 담은 정의가 없습니다 · <a class="lnk" href="#monitor">모니터링 정의</a>에서 후보를 보고 후보 · 확정 · 보류 · 제외로 담으세요</div>`}</div>`);
+    <div class="card"><div class="bar" style="margin-bottom:10px"><span class="seg mini" id="dpiv"><button class="${MON.dpivot === "item" ? "" : "on"}" data-v="status">판단별</button><button class="${MON.dpivot === "item" ? "on" : ""}" data-v="item">항목별</button></span>
+      <span class="dim" style="font-size:12px">항목을 누르면 이 화면 오른쪽에 정의가 열립니다</span></div>${body}</div>`);
+  $$("#dpiv button").forEach((b) => b.onclick = () => { MON.dpivot = b.dataset.v; viewDecided(); });
+  $$(".mgs").forEach((a) => { a.removeAttribute("href"); a.style.cursor = "pointer"; a.onclick = () => { const rows = d.rows.filter((r) => r.group_grade === a.querySelector(".mono").textContent), b = monPick(rows); if (b) openDefDrawer(mkey(b), viewDecided); }; });
+  $$(".dopen").forEach((a) => a.onclick = () => openDefDrawer(a.closest("tr").dataset.k, viewDecided));
   $$(".dsel").forEach((s) => s.onchange = async () => {
     const k = s.closest("tr").dataset.k;
-    try { await api.post("/api/decision", { ...dec[k], key: k, status: s.value }); navCount(); viewDecided(); } catch (e) { notify(e.message); }
+    try { const out = await api.post("/api/decision", { ...dec[k], key: k, status: s.value }); MON.data.decisions = out.decisions; navCount(); viewDecided(); } catch (e) { notify(e.message); }
+  });
+  $$(".dlad").forEach((b) => b.onclick = async () => {
+    const box = b.closest(".ditem").querySelector(".dladbox");
+    if (box.innerHTML) { box.innerHTML = ""; return; }
+    box.innerHTML = `<div class="empty loading"><span class="spin"></span>계산 중…</div>`;
+    try { drawLadder(box, await api.get(`/api/item_ladder?check=${encodeURIComponent(b.dataset.c)}&side=${b.dataset.side}&grades=${encodeURIComponent(b.dataset.g)}`), dec); }
+    catch (e) { box.innerHTML = `<div class="bad-t">${esc(e.message)}</div>`; }
   });
   $("#dxl").onclick = async () => {
     try {
@@ -465,6 +520,29 @@ async function viewDecided() {
       $("#dmsg").innerHTML = r.ok === false ? `<span class="bad-t">${esc(r.message || "")}</span>` : `<span class="ok-t">내보냈습니다</span> <a class="lnk" href="/download/${encodeURIComponent(r.name || "")}">${esc(r.name || "")}</a> · '모니터링 정의'와 '확정 목록' 시트`;
     } catch (e) { notify(e.message); }
   };
+}
+
+/* one item over several grades: the bands of its values towards the limit, the share of eggs with
+   each grade per band, and where the kept monitoring lines sit */
+function drawLadder(box, L, dec) {
+  if (L.note) { box.innerHTML = `<div class="mnone">${esc(MNOTE[L.note] || "계산할 수 없습니다")}</div>`; return; }
+  const gs = Object.keys(L.grades), up = L.side === "upper", W = 560, H = 96, e = L.dist.edges, a = L.dist.all, ma = Math.max(1, ...a);
+  const X = scale(e[0], e[e.length - 1], 0, W), sx = (k) => X(up ? L.limit - k * L.sigma : L.limit + k * L.sigma);
+  const bars = a.map((v, i) => `<rect x="${X(e[i]).toFixed(1)}" y="${(H - 16 - v / ma * (H - 30)).toFixed(1)}" width="${Math.max(1, X(e[i + 1]) - X(e[i]) - 0.6).toFixed(1)}" height="${(v / ma * (H - 30)).toFixed(1)}" fill="#cfe6e3"/>`).join("");
+  const cl = (k) => Math.max(-1, Math.min(6, k));      // where each egg group's nearest values (95th percentile) lie
+  const zone = L.cuts.slice(0, -1).map((k0, i) => `<rect x="${Math.min(sx(cl(k0)), sx(cl(L.cuts[i + 1]))).toFixed(1)}" y="6" width="${Math.max(1, Math.abs(sx(cl(L.cuts[i + 1])) - sx(cl(k0)))).toFixed(1)}" height="${H - 22}" fill="#c86a00" opacity="${(0.1 + 0.16 * i).toFixed(2)}"/>`).join("");
+  const lines = gs.map((g) => { const v = dec[g + "|" + L.check]; if (!v || v.line_k == null) return ""; const x = sx(+v.line_k).toFixed(1); return `<line x1="${x}" x2="${x}" y1="10" y2="${H - 16}" stroke="${gradeColor(g)}" stroke-width="2.2"/><circle cx="${x}" cy="10" r="3.5" fill="${gradeColor(g)}"/>`; }).join("");
+  const top = Math.max(0.01, ...gs.flatMap((g) => L.grades[g].filter((v) => v != null)));
+  const cell = (g, v) => (v == null ? `<td class="na">–</td>` : `<td><i style="height:${Math.max(2, v / top * 34).toFixed(0)}px;background:${gradeColor(g)};opacity:${(0.35 + 0.65 * v / top).toFixed(2)}"></i><em>${mpc(v)}</em></td>`);
+  // a grade "sets in" at the first group where it reaches the middle of its rise; a grade that is as frequent in every group has no place in the order
+  const rise = gs.map((g) => { const v = L.grades[g].filter((x) => x != null), lo = Math.min(...v), hi = Math.max(...v); return [g, hi - lo >= 0.2 && L.grades[g][L.grades[g].length - 1] > L.grades[g][0] ? L.grades[g].findIndex((x) => x != null && x >= lo + (hi - lo) / 2) : -1]; });
+  const first = rise.filter((x) => x[1] >= 0).sort((p, q) => p[1] - q[1]), flat = rise.filter((x) => x[1] < 0).map((x) => x[0]);
+  box.innerHTML = `<div class="dlad2"><svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px">${zone}${bars}${lines}
+      <line x1="${sx(0).toFixed(1)}" x2="${sx(0).toFixed(1)}" y1="2" y2="${H - 16}" stroke="var(--s4-ink)" stroke-width="1.6" stroke-dasharray="4 3"/>
+      <text x="${sx(0).toFixed(1)}" y="${H - 3}" text-anchor="${up ? "end" : "start"}" font-size="11" font-weight="700" fill="var(--s4-ink)">판정 ${up ? "상한" : "하한"}</text></svg>
+    <table class="dladt"><thead><tr><th></th>${L.bands.map((b, i) => `<th>${["가장 먼 무리", "", "", "가장 가까운 무리"][i] || "&nbsp;"}<small>${esc(b)} · egg ${L.eggs[i]}개</small></th>`).join("")}</tr></thead>
+      <tbody>${gs.map((g) => `<tr><th>${gdot(g)}<span class="mono">${esc(g)}</span></th>${L.grades[g].map((v) => cell(g, v)).join("")}</tr>`).join("")}</tbody></table>
+    <div class="mcap2">${first.length > 1 ? `값이 기준에 가까워질수록 <b>${first.map((x) => esc(x[0])).join(" → ")}</b> 순으로 나타납니다 (각 등급의 비율이 오르는 폭의 절반에 처음 이르는 무리 기준)${flat.length ? ` · ${flat.map(esc).join(", ")}: 무리에 따른 차이 없음` : ""}` : first.length === 1 ? `<b>${esc(first[0][0])}</b>는 값이 기준에 가까운 무리에서 늘어납니다${flat.length ? ` · ${flat.map(esc).join(", ")}: 무리에 따른 차이 없음` : ""} · egg마다 값이 기준에 가장 가까이 간 정도(원소의 95번째 백분위)로 네 무리로 나눈 것입니다` : "egg마다 값이 기준에 가장 가까이 간 정도(원소의 95번째 백분위)로 네 무리로 나누고, 무리마다 각 등급이 나온 egg의 비율을 잰 것입니다"} · 색 선 = 담아 둔 모니터링 선</div></div>`;
 }
 
 /* confirmed count next to the menu entry */

@@ -85,13 +85,17 @@ function contCell(r, size = 22) {
 }
 
 /* ---------- signal explorer ---------- */
-const SIG_COLS = "26px minmax(150px,1fr) 180px 76px 78px 100px 132px 96px 88px";
+const SIG_COLS = "24px minmax(150px,1fr) 170px 74px 68px 96px 88px 48px 118px 84px 72px";
+/* the monitoring definition of a pair, when one was computed (the best candidates of every grade) */
+const monOf = (key) => ((MON.data && MON.data.rows) || []).find((x) => mkey(x) === key);
+const sigHl = (name) => { let h = wrapName(name); (SIG.q || "").toLowerCase().split(/\s+/).filter((w) => w.length > 1).forEach((w) => { const i = name.toLowerCase().indexOf(w); if (i >= 0 && !/[<>&]/.test(w)) h = h.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").split("_").join("_(?:<wbr>)?"), "i"), (m) => `<mark>${m}</mark>`); }); return h; };
 function sigRow(r, i, compact, gp) {
   const k = esc(r.key), st = strengthOf(sth(r)), on = SIG.sel === r.key ? " on" : "";
   if (compact) return `<div class="srow c${on}" data-k="${k}">${sparkSlot(r, 112, 30)}<div class="snm"><b>${esc(r.check_code)}</b><small>${gname(r.group_grade)}</small></div><span>${seg5(st)}</span></div>`;
   return `<div class="srow${on}" data-k="${k}" style="grid-template-columns:${SIG_COLS}"><span class="no">${i + 1}</span>
-    <div class="snm"><b>${esc(r.check_code)}${gp(r.check_code)}${viaGrid(r) ? `<span class="tag side gtag"${tip("등급 원소 자신이 아니라, 그 등급이 나온 그리드의 정상 원소에서 보이는 신호")}>그리드</span>` : ""}</b><small>${sigSay(r)}${r.opposite_across_grades ? " · 등급 간 반대" : ""}</small></div>
+    <div class="snm"><b>${sigHl(r.check_code)}${gp(r.check_code)}${viaGrid(r) ? `<span class="tag side gtag"${tip("등급 원소 자신이 아니라, 그 등급이 나온 그리드의 정상 원소에서 보이는 신호")}>그리드</span>` : ""}</b><small>${sigSay(r)}${r.opposite_across_grades ? " · 등급 간 반대" : ""}</small></div>
     ${sparkSlot(r, 180, 36)}<span>${gname(r.group_grade)}</span><span>${dirTag(isUp(r) ? 1 : -1)}</span><span class="st">${seg5(st, true)}</span>
+    ${((mr, dc) => `<span class="scb">${mr && mr.capture != null ? `<b>${mpc(mr.unit === "grid" ? mr.g_capture : mr.capture)}</b> / ${mpc(mr.unit === "grid" ? mr.g_burden : mr.burden)}` : `<span class="dim">–</span>`}</span><span>${dc ? statBadge(dc.status) : mr && mr.similar_to ? `<span class="tag tsim"${tip(`기존 판정항목 ${esc(mr.similar_to)}와 이름이 닮음`)}>유사</span>` : ""}</span>`)(monOf(r.key), ((MON.data && MON.data.decisions) || {})[r.key])}
     <span class="mg" data-mg="${k}" data-th="${sth(r) || 0}">${r.cached ? "" : `<span class="dim">–</span>`}</span>${contCell(r)}<span>${piDots(r.pi_stability)}</span></div>`;
 }
 function pivotSeg(pivot) {
@@ -112,7 +116,7 @@ async function viewSignals() {
   if (q.get("c")) { const want = q.get("c").split(",").filter((k) => CLS.some((c) => c[0] === k)); if (want.length) { SIG.on = new Set(want); SIG.sel = null; } }
   if (q.get("sel")) SIG.sel = q.get("sel");
   if (pivot === "fail") return sigFail();
-  const [t, ov] = await Promise.all([loadSignals(), api.get("/api/overview")]);
+  const [t, ov] = await Promise.all([loadSignals(), api.get("/api/overview"), loadMonitor().catch(() => null)]);
   setSource(t.source);
   SIG.t = t; SIG.ov = ov;
   drawSignals();
@@ -123,13 +127,15 @@ function drawSignals() {
   const grades = ov.per_grade.slice().sort((a, b) => (b.n_first_fail || 0) - (a.n_first_fail || 0));
   if (pivot === "grade" && !grades.some((g) => g.group_grade === SIG.grade)) SIG.grade = grades[0] ? grades[0].group_grade : "";
   let rows = pivot === "grade" ? t._rows.filter((r) => r.group_grade === SIG.grade) : t._rows;
+  const words = (SIG.q || "").toLowerCase().split(/\s+/).filter(Boolean), nAll = rows.length;
+  if (words.length) rows = rows.filter((r) => { const h = (r.check_code + " " + r.group_grade).toLowerCase(); return words.every((w) => h.includes(w)); });
   const cnt = {}; rows.forEach((r) => { cnt[r.case_type] = (cnt[r.case_type] || 0) + 1; });
   if (SIG.dir) rows = rows.filter((r) => (isUp(r) ? "high" : "low") === SIG.dir);
   if (SIG.marg) rows = rows.filter((r) => r.score_C > 0);
   const sv = SORTS[SIG.sort][1], by = {};
   rows.forEach((r) => { (by[r.case_type] = by[r.case_type] || []).push(r); });
   Object.values(by).forEach((a) => a.sort((x, y) => sv(y) - sv(x)));
-  const filtered = !!(SIG.dir || SIG.marg);
+  const filtered = !!(SIG.dir || SIG.marg || words.length);
   if (SIG.sel && !(t._by.has(SIG.sel) && rows.some((r) => r.key === SIG.sel && on.has(r.case_type)))) SIG.sel = null;
   const split = !!SIG.sel && innerWidth >= SPLIT_MIN;
   const reasons = () => { const rc = {}; (by.screened || []).forEach((r) => { rc[r.screen] = (rc[r.screen] || 0) + 1; }); return Object.keys(SCREEN).filter((k) => rc[k]).map((k) => `${SCREEN[k][0]} ${rc[k]}`).join(" · "); };
@@ -146,11 +152,12 @@ function drawSignals() {
   const chips = CLS.filter(([k]) => cnt[k]).map(([k, name]) => `<button class="fchip ${k}${on.has(k) ? " on" : ""}" data-c="${k}">${name}<b>${cnt[k].toLocaleString()}</b></button>`).join("");
   const gItems = grades.map((x) => ({ g: x.group_grade, n: x.n_sig, ff: x.n_first_fail || 0 }));
   const bar = `${pivot === "grade" ? gradePicker(gItems, SIG.grade, null, { label: (x) => `유의 항목 ${x.n} · 불합격 ${x.ff.toLocaleString()}` }) : ""}
+    <div class="sigsearch"><input id="sigq" class="mgq" placeholder="항목 · 등급 검색 — 일부만 입력, 띄어 쓰면 모두 포함" value="${esc(SIG.q || "")}">${words.length ? `<small>${rows.length.toLocaleString()}쌍 일치 (전체 ${nAll.toLocaleString()}쌍) · <a class="lnk" id="sigqx">지우기</a></small>` : ""}</div>
     <div class="bar sigbar">${pivotSeg(pivot)}${chips}
       <div class="seg mini">${[["", "방향 전체"], ["high", "높음 ▲"], ["low", "낮음 ▼"]].map(([k, n]) => `<button data-d="${k}" class="${SIG.dir === k ? "on" : ""}">${n}</button>`).join("")}</div>
       <button class="fchip${SIG.marg ? " on" : ""}" data-marg${tip("마지널 위험(score C)이 있는 쌍만 · 기준선 안쪽 마지널 구간에 등급 원소가 몰려 있는 항목")}>마지널 구간만</button>
       <span class="sp"></span><label class="ssort">정렬<select data-sort>${Object.entries(SORTS).map(([k, v]) => `<option value="${k}"${SIG.sort === k ? " selected" : ""}>${v[0]}</option>`).join("")}</select></label></div>`;
-  const head = `<div class="sh" style="grid-template-columns:${SIG_COLS}"><span>#</span><span>평가항목 · 한 줄 해석</span><span>분포 (정상 vs 등급)</span><span>등급</span><span>방향</span><span>${term("세기", "효과 δ")}</span>
+  const head = `<div class="sh" style="grid-template-columns:${SIG_COLS}"><span>#</span><span>평가항목 · 한 줄 해석</span><span>분포 (정상 vs 등급)</span><span>등급</span><span>방향</span><span>${term("세기", "효과 δ")}</span><span${tip("모니터링 정의의 기본값으로 잰 값입니다(egg 단위).<br><b>포착</b> 등급 나온 egg 중 주의 / <b>부담</b> 그 외 egg 중 주의<br>등급별 상위 후보에만 계산됩니다")} class="term">포착 / 부담</span><span>정의</span>
     <span${tip("등급 원소 중앙값이 기준선에서 얼마나 떨어져 있는지 (정상군 σ 단위)")} class="term">기준선과 거리</span><span${tip("값이 분포와 이어지면 위치와 상관없이 마지널입니다.<br><b>영역형</b> 맵에서 한 영역으로 모임 (더 명확)<br><b>산발형</b> 맵 전체에 무작위로 흩어짐<br>그림은 유형을 나타내는 기호입니다")} class="term">위치 유형</span><span>${term("기간 일관성", "안정성 π")}</span></div>`;
   const key = `<div class="skey"><span><i class="ln" style="background:${C.teal}"></i>정상</span><span><i class="ln" style="background:${C.coral}"></i>해당 등급</span><span><i class="ln" style="background:${C.amberHi}"></i>기준선</span><span><i style="background:${C.margin}"></i>마지널 구간</span>
     <span class="gk">${mapGlyph("smooth", 16)}영역형 ${mapGlyph("scatter", 16)}산발형 ${mapGlyph("step", 16)}계단형 ${mapGlyph("binary", 16)}급격한 이상치 · 0/1형</span><span class="sp"></span><span class="dim">행을 누르면 근거 · <kbd>↑</kbd><kbd>↓</kbd> 이동</span></div>`;
@@ -166,6 +173,11 @@ function drawSignals() {
   $$("[data-open]", root).forEach((b) => b.onclick = () => toggle(b.dataset.open));
   $$("[data-more]", root).forEach((b) => b.onclick = () => { SIG.more[b.dataset.more] = (SIG.more[b.dataset.more] || 100) + 200; drawSignals(); });
   $$("[data-d]", root).forEach((b) => b.onclick = () => { SIG.dir = b.dataset.d; drawSignals(); });
+  const qi = $("#sigq");
+  if (qi) {
+    qi.oninput = () => { clearTimeout(SIG.qt); SIG.qt = setTimeout(() => { SIG.q = qi.value; SIG.more = {}; drawSignals(); const n = $("#sigq"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 220); };
+    const x = $("#sigqx"); if (x) x.onclick = () => { SIG.q = ""; drawSignals(); };
+  }
   $("[data-marg]", root).onclick = () => { SIG.marg = !SIG.marg; drawSignals(); };
   $("[data-sort]", root).onchange = (e) => { SIG.sort = e.target.value; drawSignals(); };
   $$(".srow", root).forEach((el) => el.onclick = () => sigSelect(el.dataset.k));
@@ -295,8 +307,9 @@ async function renderDetail(el, grade, check, opts = {}) {
       ...(m.score_raw > 0 && !(m.score > 0) ? [["걸러지기 전 score A", m.score_raw]] : [])] : [];
     const stats = [...st1, ...st2].filter(([, v]) => v != null);
     const basis = m.screen_basis ? `<span class="dim">가비지 판정 근거: ${m.screen_basis === "raw" ? `tray ${m.screen_trays || 0}개의 정밀 통계` : "저장된 구간 개수 (근사)"}</span>` : "";
-    el.innerHTML = `<div class="dhead"><h2>${gname(grade)} <em>×</em> ${esc(check)}</h2><span class="dtags">${caseTag(ctype)} ${th != null ? dirTag(th) : ""} ${screenTag(m.screen)}</span><span class="sp"></span>
+    el.innerHTML = `<div class="dhead"><h2>${gname(grade)} <em>×</em> <span class="dnm">${wrapName(check)}</span></h2><span class="dtags">${caseTag(ctype)} ${th != null ? dirTag(th) : ""} ${screenTag(m.screen)}</span><span class="sp"></span>
         ${opts.panel ? `<span class="dnav"><button class="btn sm" data-nav="-1">‹ 이전</button><button class="btn sm" data-nav="1">다음 ›</button><button class="btn sm" data-close>닫기</button></span>` : ""}</div>
+      ${((mr, dc) => pairSummary(th, mr ? (mr.unit === "grid" ? mr.g_capture : mr.capture) : null, mr ? (mr.unit === "grid" ? mr.g_burden : mr.burden) : null, dc && dc.status))(monOf(grade + "|" + check), ((MON.data && MON.data.decisions) || {})[grade + "|" + check])}
       <div class="verdict ${V.badge[0]}"><div class="vbig">${V.big}</div><ul class="vpts">${V.pts.map(([c, x]) => `<li class="${c}">${x}</li>`).join("")}</ul>
         <div class="vbadge"><span class="stamp"><b>${V.badge[1]}</b></span><small>${V.badge[2]}</small></div></div>
       <div class="g4">${gauges}</div>
@@ -304,11 +317,12 @@ async function renderDetail(el, grade, check, opts = {}) {
       <div class="card dcard"><h3>${term("기간별 효과")}</h3><div class="d-trend"></div></div>
       <details class="dmore"><summary><b>상세 수치 ${stats.length}개</b><span class="mono">${stats.slice(0, 6).map(([k]) => k).join(" · ")} …</span>${basis}</summary>
         <div class="stats compact">${stats.map(([k, v]) => `<div class="stat"><div class="k">${term(k)}</div><div class="v">${fmt(v, 3)}</div></div>`).join("")}</div></details>
-      <div class="dact"><a class="btn" href="#evidence">근거 패키지</a><a class="btn pri" href="#monitor/${encodeURIComponent(grade)}|${encodeURIComponent(check)}">모니터링 정의에서 보기 →</a></div>`;
+      <div class="dact"><a class="btn" href="#evidence">근거 패키지</a><button class="btn pri" id="sdefopen">모니터링 정의 열기</button></div>`;
     histCompare($(".d-hist", el), d.dist);
     trendChart($(".d-trend", el), d.trend);
     $$("[data-nav]", el).forEach((b) => b.onclick = () => sigNav(+b.dataset.nav));
     const cl = $("[data-close]", el); if (cl) cl.onclick = sigClose;
+    const so = $("#sdefopen", el); if (so) so.onclick = () => openDefDrawer(grade + "|" + check, () => drawSignals());
   } catch (e) { if (el._tok === tok) el.innerHTML = `<div class="empty bad">${esc(e.message)}</div>`; }
 }
 

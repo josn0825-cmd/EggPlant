@@ -469,3 +469,44 @@ def detail(sm: Sample, grade: str, check: str, theta: float, k: float | None = N
         if G is not None:
             out["map"]["grid"] = G.place[el].tolist()
     return out
+
+
+def _sig(x: float) -> str:
+    return f"{x:.1f}σ" if x >= 0 else f"밖 {abs(x):.1f}σ"
+
+
+def ladder(sm: Sample, check: str, side: str, grades: list[str], groups: int = 4) -> dict:
+    """One item, several grades: which grade shows up as the item's values come closer to the limit.
+
+    Every egg is placed by how near its values come to the limit: the 95th percentile of its
+    elements towards the limit (values cut off from the egg's distribution not counted), as a
+    distance inside the limit in good sigmas. The eggs are cut into ``groups`` equal groups from
+    the farthest to the nearest; per group: the share of its eggs in which each grade occurs."""
+    c = sm.checks.get(check)
+    sd = sm.sd(check)
+    limit = None if c is None else (c.upper if side == "upper" else c.lower)
+    if limit is None or sd is None:
+        return {"check": check, "note": "no_limit" if limit is None else "no_sigma"}
+    v = sm.rc.values(check).astype(np.float64)
+    ok = np.isfinite(v)
+    keep = ok & ~sm.cut_off(v, side)
+    n = np.bincount(sm.egg[ok], minlength=sm.n_eggs).astype(float)
+    use = n >= 30
+    q = pd.Series(v[keep]).groupby(sm.egg[keep]).quantile(0.95 if side == "upper" else 0.05).reindex(range(sm.n_eggs)).to_numpy()
+    depth = (limit - q) / sd if side == "upper" else (q - limit) / sd           # sigmas left to the limit
+    use &= np.isfinite(depth)
+    if use.sum() < groups * 3:
+        return {"check": check, "note": "few_eggs"}
+    cuts = np.quantile(depth[use], np.linspace(0, 1, groups + 1))[::-1]          # far ... near
+    band = np.clip(np.searchsorted(-cuts[1:-1], -depth, side="left"), 0, groups - 1)
+    out = {"check": check, "side": side, "limit": float(limit), "sigma": float(sd), "cuts": np.round(cuts, 3).tolist(),
+           "bands": [f"기준까지 {_sig(cuts[i])} ~ {_sig(cuts[i + 1])}" for i in range(groups)],
+           "eggs": [int(((band == bi) & use).sum()) for bi in range(groups)], "grades": {}}
+    for g in grades:
+        cnt, _, _ = sm.grade_eggs(g)
+        has = cnt >= 1
+        out["grades"][g] = [round(float(has[(band == bi) & use].mean()), 4) if ((band == bi) & use).any() else None for bi in range(groups)]
+    lo, hi = (limit - 6 * sd, limit + sd) if side == "upper" else (limit - sd, limit + 6 * sd)
+    edges = np.linspace(lo, hi, 57)
+    out["dist"] = {"edges": np.round(edges, 6).tolist(), "all": np.histogram(v[ok], edges)[0].tolist()}
+    return out

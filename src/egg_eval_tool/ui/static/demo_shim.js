@@ -66,6 +66,13 @@
         const keys = (q.get("keys") || "").split(",").filter(Boolean);
         return json({ source: D.evidence_keys.source, items: keys.map((k) => ({ key: k, ...(D.details[k] || { meta: null, dist: null, trend: [] }) })) });
       }
+      if (path === "/api/item_ladder") {
+        const L = (D.ladders || {})[q.get("check")];
+        if (!L) return json({ error: "데모에 없는 항목입니다" }, 404);
+        const want = (q.get("grades") || "").split(","), grades = {};
+        want.forEach((g) => { if (L.grades[g]) grades[g] = L.grades[g]; });
+        return json({ ...L, grades });
+      }
       if (path === "/api/grade_space") return json(D.grade_space || {});
       if (path === "/api/grade_info") return json(D.grade_info[q.get("grade")] || { grade: q.get("grade"), gates: [], alike: [], rate: [] });
       if (path === "/api/monitor") return json({ ...D.monitor, decisions: loadDec() });
