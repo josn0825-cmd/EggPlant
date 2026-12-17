@@ -38,9 +38,19 @@ async function mountGradeSpace(box, grade, onPick) {
   // a dark box with a floor: the grid in perspective, a drop line and a shadow under every point, and
   // points that shrink and fade with distance are what make the depth readable
   const K = { bg0: "#3a322c", bg1: "#14110f", grid: "rgba(255,241,229,.13)", gridHi: "rgba(255,241,229,.26)", text: "#f6ece1", dim: "#a79d94", me: "#ff7a9c", sel: "#55d6c9", near: "#fff4e6", far: "#8c8680", drop: "rgba(255,241,229,.22)" };
-  function frame() {
+  // left alone, the view wanders around the centre grade: the turning speed (and now and then its direction) and
+  // the height of the eye change slowly and never repeat exactly. After a drag it eases back into that path.
+  const ph = [0, 1, 2, 3].map(() => Math.random() * Math.PI * 2);
+  let last = 0, tw = 0;
+  function frame(now) {
     if (my !== GS.token || !cv.isConnected) return;
-    if (!drag && Date.now() > idle) GS.yaw += 0.0045;
+    const dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016); last = now;
+    if (!drag && Date.now() > idle) {
+      tw += dt;
+      GS.yaw += dt * (0.26 * Math.sin(tw * 0.11 + ph[0]) + 0.16 * Math.sin(tw * 0.27 + ph[1]) + 0.07);
+      const want = 0.56 + 0.26 * Math.sin(tw * 0.17 + ph[2]) + 0.1 * Math.sin(tw * 0.41 + ph[3]);     // between a low and a high view, the floor stays visible
+      GS.pitch += (want - GS.pitch) * Math.min(1, dt * 0.9);
+    }
     const ctx = cv.getContext("2d"), cy = Math.cos(GS.yaw), sy = Math.sin(GS.yaw), cp = Math.cos(GS.pitch), sp = Math.sin(GS.pitch), S = Math.min(W, H) * 0.36 / R;
     const proj = (p) => { const x = p[0] * cy + p[2] * sy, z0 = -p[0] * sy + p[2] * cy, y = p[1] * cp - z0 * sp, z = p[1] * sp + z0 * cp, k = 1 / (1 + z / (R * 2.6)); return { x: W / 2 + x * S * k, y: H * 0.44 - y * S * k, z, k }; };
     const fog = (z) => Math.max(0.28, Math.min(1, 0.72 - z / (R * 2.4)));          // nearer = clearer
