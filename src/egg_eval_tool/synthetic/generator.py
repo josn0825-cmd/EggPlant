@@ -30,6 +30,8 @@ Planted signals
 """
 from __future__ import annotations
 
+import os
+
 import json
 from dataclasses import dataclass, asdict
 from datetime import date, timedelta
@@ -72,14 +74,19 @@ class SynthSpec:
 
 GOOD = "g0001"
 SIGNAL_GRADE = "g0010"
-SIGNAL_CHECK = "check_0007"
-TWO_SIDED_CHECK = "check_0012"
-TWO_SIDED_HIGH = "g0020"
-TWO_SIDED_LOW = "g0030"
 
 
 def _code(i: int) -> str:
+    if os.environ.get("EGG_SYNTH_LONG_NAMES"):      # layout checks: names of about 50 characters, some alike each other
+        kinds = ("ratio_low_side_edge_mean", "ratio_low_side_edge_peak", "gain_curve_fit_residual_p95", "offset_drift_window_median")
+        return f"item_block_{'abcd'[i % 4]}_{kinds[(i // 4) % 4]}_stage_{i % 7:02d}_{i:04d}"
     return f"check_{i:04d}"
+
+
+SIGNAL_CHECK = _code(7)
+TWO_SIDED_CHECK = _code(12)
+TWO_SIDED_HIGH = "g0020"
+TWO_SIDED_LOW = "g0030"
 
 
 def _grade(i: int) -> str:
@@ -146,7 +153,7 @@ def build_catalog(spec: SynthSpec, rng: np.random.Generator) -> tuple[list[Check
     def gate_after(grade: str, ref_code: str, used: set[str]) -> str:
         """A gate check of ``grade`` ordered after the reference check, so that the
         reference is still measured for elements that fail it (early-stop aware)."""
-        ref = int(ref_code.split("_")[1])
+        ref = int(ref_code.split("_")[-1])
         cands = [c for c in checks if c.is_gate and c.grade_code == grade and c.check_order > ref]
         if cands:
             return cands[0].check_code

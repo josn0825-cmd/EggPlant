@@ -116,6 +116,15 @@ function term(label, key) {
 }
 
 function tip(html) { return ` data-tip="${esc(html)}"`; }
+/* item names run to about 50 characters. Where there is room: wrap after '_'. Where a single line is all there
+   is: keep the head and the tail (the tail usually tells alike names apart) and show the whole name on hover. */
+const wrapName = (n) => esc(n).replace(/_/g, "_<wbr>");
+function midName(n, max = 28) {
+  n = String(n == null ? "" : n);
+  if (n.length <= max) return esc(n);
+  const tail = Math.max(6, Math.floor(max * 0.42)), head = Math.max(4, max - tail - 1);
+  return `<span class="midn"${tip(esc(n))}>${esc(n.slice(0, head))}…${esc(n.slice(-tail))}</span>`;
+}
 function legend(items) {
   return `<div class="legend">${items.map((i) => `<span><i class="${i.line ? "ln" : ""}" style="background:${i.color}"></i>${i.term ? term(esc(i.label), i.term) : esc(i.label)}</span>`).join("")}</div>`;
 }
@@ -207,7 +216,7 @@ function histCompare(el, dist) {
   }
   const has = (side) => groups.some((g) => out[side].n[g] > 0);
   const view = HISTVIEW, G = dist.grade, O = dist.good_grade;
-  const W = el.clientWidth || 640, Hp = 250, mapH = core ? 22 : 0, H = Hp + mapH, T = 14, B = 28;
+  const W = el.clientWidth || 640, Hp = Math.round(Math.max(190, Math.min(250, W * 0.46))), mapH = core ? 22 : 0, H = Hp + mapH, T = 14, B = 28;
   const L = 44 + (has("l") ? 26 : 0), R = 10 + (has("r") ? 26 : 0);
   const x = scale(vlo, vhi, L, W - R);
   // rate view: share of grade elements among (good + grade) per bin, Wilson 95% band
@@ -219,7 +228,7 @@ function histCompare(el, dist) {
     return { ...b, m, p, plo: Math.max(0, c - h), phi: Math.min(1, c + h) };
   });
   const totG = cnt[G].reduce((a, b) => a + b, 0), totO = cnt[O].reduce((a, b) => a + b, 0), base = totG / ((totG + totO) || 1);
-  let y, yt;
+  let y, yt, rtop = 1;
   if (view === "log") {
     const pos = groups.flatMap((g) => dens[g].map((b) => b.d)).filter((d) => d > 0);
     const lo = Math.max(Math.min(...pos, ymax || 1) * 0.8, (ymax || 1) * 1e-6), l0 = Math.log10(lo), l1 = Math.log10((ymax || 1) * 1.5);
@@ -229,7 +238,7 @@ function histCompare(el, dist) {
     if (yt.length > 6) yt = yt.filter((_, i) => i % Math.ceil(yt.length / 6) === 0);
   } else if (view === "rate") {
     const top = Math.min(1, Math.max(base * 2, ...rate.filter((r) => r.p != null && r.m >= 20).map((r) => r.phi), 0.01) * 1.1);
-    y = scale(0, top, Hp - B, T); yt = niceTicks(0, top, 4);
+    y = scale(0, top, Hp - B, T); yt = niceTicks(0, top, 4); rtop = top;
   } else if (view === "self") { y = scale(0, 1.1, Hp - B, T); yt = [0, 0.5, 1]; }
   else { y = scale(0, ymax * 1.1 || 1, Hp - B, T); yt = niceTicks(0, ymax, 4); }
   const yl = (t) => view === "rate" ? fmt(t * 100, t < 0.1 ? 1 : 0) + "%" : view === "self" ? fmt(t * 100, 0) + "%" : view === "log" ? (t >= 1 ? fmt(t, 0) : t.toExponential(0)) : fmt(t, 2);
@@ -246,9 +255,11 @@ function histCompare(el, dist) {
     s += `<line x1="${L}" x2="${W - R}" y1="${y(base)}" y2="${y(base)}" stroke="${C.ink3 || C.axis}" stroke-dasharray="3 3"/><text class="lab" x="${L + 4}" y="${y(base) - 5}">전체 평균 ${fmt(base * 100, 2)}%</text>`;
     rate.forEach((r) => {
       if (r.p == null) return;
-      const op = r.m >= 20 ? 1 : 0.35;
-      s += `<rect x="${x(r.lo)}" y="${y(r.phi)}" width="${Math.max(x(r.hi) - x(r.lo), 1)}" height="${Math.max(y(r.plo) - y(r.phi), 0)}" fill="${C.coral}" fill-opacity="${0.18 * op}"/>`;
-      s += `<line x1="${x(r.lo)}" x2="${x(r.hi)}" y1="${y(r.p)}" y2="${y(r.p)}" stroke="${C.coral}" stroke-width="2.2" stroke-opacity="${op}"/>`;
+      // the axis is set by the bins with enough elements; a sparse bin above it is cut at the top and marked
+      const op = r.m >= 20 ? 1 : 0.35, cy = (v) => y(Math.min(v, rtop)), over = r.p > rtop;
+      s += `<rect x="${x(r.lo)}" y="${cy(r.phi)}" width="${Math.max(x(r.hi) - x(r.lo), 1)}" height="${Math.max(cy(r.plo) - cy(r.phi), 0)}" fill="${C.coral}" fill-opacity="${0.18 * op}"/>`;
+      if (over) s += `<path d="M${(x(r.lo) + x(r.hi)) / 2 - 4},${T + 6}l4,-6l4,6" fill="none" stroke="${C.coral}" stroke-width="1.6" stroke-opacity="${Math.max(op, 0.6)}"/>`;
+      else s += `<line x1="${x(r.lo)}" x2="${x(r.hi)}" y1="${y(r.p)}" y2="${y(r.p)}" stroke="${C.coral}" stroke-width="2.2" stroke-opacity="${op}"/>`;
     });
   } else {
     [[O, C.teal, "ga"], [G, C.coral, "gb"]].forEach(([g, col, gid]) => {

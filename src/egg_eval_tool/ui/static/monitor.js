@@ -74,8 +74,6 @@ async function viewMonitor(param) {
   drawMonitor();
 }
 
-/* long item names: break after '_' so a 50-character name wraps cleanly */
-const wrapName = (n) => esc(n).replace(/_/g, "_<wbr>");
 const monDots = (r) => (r.theta != null && isFinite(r.theta) ? seg5(strengthOf(r.theta)) : "");
 const monStatusOf = (g) => {
   const dec = (MON.data.decisions || {}), ks = Object.keys(dec).filter((k) => k.startsWith(g + "|"));
@@ -114,7 +112,7 @@ function drawMonitor() {
     const tags = `${rec && mkey(rec) === k && !off ? `<span class="tag trec">추천</span>` : ""}${r.similar_to ? `<span class="tag tsim"${tip(`이 등급의 기존 판정항목 <b>${esc(r.similar_to)}</b>와 이름 토큰이 ${(r.similar * 100).toFixed(0)}% 겹칩니다. 후보로 나오는 것이 당연한 항목이라 추천에서 뒤로 둡니다`)}>기존판정 유사 ${(+r.similar).toFixed(2)}</span>` : ""}${GTYPE[r.grid_type] ? `<span class="tag side">${GTYPE[r.grid_type]}</span>` : posName(r) ? `<span class="tag tpos">${posName(r)}</span>` : ""}${r.via === "grid" ? `<span class="tag side">그리드 신호</span>` : ""}${statBadge((dec[k] || {}).status)}`;
     const sub = off ? "" : mix ? `항목 ${r.check_code.split(" + ").length}개의 가중 합` : `${monDots(r)}<span>포착 <b>${mpc(ug ? r.g_capture : r.capture)}</b> · 부담 ${mpc(ug ? r.g_burden : r.burden)}${ug ? " · 그리드 단위" : ""}</span>`;
     return `<button class="mrow ${k === MON.key ? "on" : ""} ${off ? "off" : ""} ${r.similar_to ? "sim" : ""}" data-k="${esc(k)}">
-      <span class="mn"><b class="mono">${mix ? esc(r.check_code) : wrapName(r.check_code)}</b><span class="mtags">${tags}</span><small>${sub}</small></span>
+      <span class="mn"><b class="mono">${mix ? r.check_code.split(" + ").map(wrapName).join(" +<br>") : wrapName(r.check_code)}</b><span class="mtags">${tags}</span><small>${sub}</small></span>
       <span class="mbars">${bars}</span></button>`;
   };
   const byGain = (a, b) => monGain(b) - monGain(a);
@@ -228,7 +226,7 @@ function monHead(r) {
   const dec = (MON.data.decisions || {})[MON.key] || {}, t = MTYPE[r.type] || ["", "", ""];
   const side = r.side === "upper" ? "판정 상한 쪽" : r.side === "lower" ? "판정 하한 쪽" : "";
   const btn = (s) => `<button class="btn sm ${dec.status === s ? "pri" : ""}" data-st="${s}">${MSTAT[s][0]}</button>`;
-  return `<div class="mhd"><div class="mtt">${gdot(r.group_grade)}<b class="mono">${esc(r.group_grade)}</b><i>×</i><b class="mono mtn">${r.type === "mix" ? esc(r.check_code) : wrapName(r.check_code)}</b>
+  return `<div class="mhd"><div class="mtt">${gdot(r.group_grade)}<b class="mono">${esc(r.group_grade)}</b><i>×</i><b class="mono mtn">${r.type === "mix" ? r.check_code.split(" + ").map(wrapName).join(" +<br>") : wrapName(r.check_code)}</b>
       <span class="tag ${t[2]}">${t[0]}</span>${side ? `<span class="tag side">${side}</span>` : ""}</div>
     <div class="mact">${["candidate", "confirmed", "hold", "excluded"].map(btn).join("")}${dec.status ? `<button class="btn sm ghost" data-st="">지우기</button>` : ""}</div></div>
     <input class="mmemo" id="mmemo" maxlength="300" placeholder="메모 (판단과 함께 저장됩니다)" value="${esc(dec.memo || "")}"><div id="mpsum"></div>`;
@@ -273,7 +271,7 @@ function paintMon() {
       : ["값 연속성", det.cut_off >= 0.00005 ? "끊김 " + mpc1(det.cut_off) : "모두 이어짐", `egg 분포와 끊긴 값만 제외 · 흩어진 점은 포함${posName(r) ? " · " + posName(r) : ""}`],
   ].map(([k, v, s]) => `<div class="mtile"><small>${k}</small><b>${v}</b><span>${s}</span></div>`).join("");
   const partsTbl = det.mix ? `<div class="mbox"><h4>혼합 구성<small>가중치는 각 항목이 등급 나온 egg를 가르는 정도에 비례</small></h4>
-      <div class="mparts">${det.parts.map((p) => `<div><b class="mono">${esc(p.check)}</b><span class="tag ${MTYPE[p.type][2]}">${MTYPE[p.type][0]}</span>
+      <div class="mparts">${det.parts.map((p) => `<div><b class="mono">${wrapName(p.check)}</b><span class="tag ${MTYPE[p.type][2]}">${MTYPE[p.type][0]}</span>
         <span>${p.side === "upper" ? "상한 −" : "하한 +"}${p.line_k}σ 선</span><span class="mwt"><i style="width:${(p.weight * 100).toFixed(0)}%"></i></span><em class="mono">× ${p.weight.toFixed(2)}</em></div>`).join("")}</div></div>` : "";
   el.innerHTML = monHead(r) + (monOpen(r) ? `<div class="mwhy">${monWhy(r)}</div>` : "") + (det.mix ? partsTbl : `<div class="mtwo">
       ${det.map ? `<div class="mbox"><h4>egg 한 장에서 본 모습<small>표본 중 이 등급이 나온 egg 하나</small></h4><div id="mmap"></div></div>` : ""}
@@ -423,7 +421,7 @@ async function overviewMon(rows) {
   const miss = own.filter((r) => r.case_type === "case1_weak").slice(0, 6);
   const self = own.length ? `<div class="selfchk"><b>자가 점검</b> 등급 자신의 판정항목이 신호로 다시 잡힌 비율
       <b class="mono">${hit.length}/${own.length}</b> (${(hit.length / own.length * 100).toFixed(0)}%)${tip("이미 아는 관계(등급 × 그 등급의 판정항목)를 이 분석이 다시 찾아내는지 본 것입니다. 낮으면 기간이 짧거나 그 등급의 원소가 적은 경우가 많습니다")}
-      ${miss.length ? `<small>못 잡은 예: ${miss.map((r) => `<a class="lnk mono" href="#signals?c=case1_weak">${esc(r.group_grade)}×${esc(r.check_code)}</a>`).join(" · ")}${own.length - hit.length > miss.length ? " …" : ""}</small>` : ""}</div>` : "";
+      ${miss.length ? `<small>못 잡은 예: ${miss.map((r) => `<a class="lnk mono" href="#signals?c=case1_weak">${esc(r.group_grade)}×${midName(r.check_code, 26)}</a>`).join(" · ")}${own.length - hit.length > miss.length ? " …" : ""}</small>` : ""}</div>` : "";
   let body = "";
   if (d && d.available) {
     const st = monState(d);
@@ -465,12 +463,12 @@ async function viewDecided() {
   const defText = (v) => (v.type === "mix" ? `혼합 지수 ≥ ${(+v.alert).toFixed(2)}` : v.line_k != null ? `${v.side === "upper" ? "상한 −" : "하한 +"}${v.line_k}σ (${fmt(v.line, 3)}) · ${v.unit === "grid" ? "가장 나쁜 그리드의 " : ""}마지널 비율 ≥ ${mpc1(v.alert)}` : "–");
   const tr = (k, s) => {
     const v = dec[k], [g, c] = k.split("|"), t = MTYPE[v.type] || ["", "", ""];
-    return `<tr data-k="${esc(k)}"><td>${gdot(g)}<span class="mono">${esc(g)}</span></td><td><a class="lnk mono dopen">${v.type === "mix" ? esc(c) : wrapName(c)}</a></td>
+    return `<tr data-k="${esc(k)}"><td>${gdot(g)}<span class="mono">${esc(g)}</span></td><td><a class="lnk mono dopen">${v.type === "mix" ? c.split(" + ").map(wrapName).join(" +<br>") : wrapName(c)}</a></td>
       <td><span class="tag ${t[2]}">${t[0]}</span></td><td>${defText(v)}</td><td class="num">${mpc(v.capture)}${v.val_capture != null ? `<small> · ${mpc(v.val_capture)}</small>` : ""}</td>
       <td class="num">${mpc(v.burden)}${v.val_burden != null ? `<small> · ${mpc(v.val_burden)}</small>` : ""}</td><td class="memo">${esc(v.memo || "")}</td>
       <td><select class="dsel">${order.map((o) => `<option value="${o}" ${o === s ? "selected" : ""}>${MSTAT[o][0]}</option>`).join("")}<option value="">지우기</option></select></td></tr>`;
   };
-  const table = (rows) => `<table class="dtbl"><colgroup><col style="width:92px"><col><col style="width:118px"><col style="width:30%"><col style="width:112px"><col style="width:112px"><col style="width:15%"><col style="width:96px"></colgroup><thead><tr><th>등급</th><th>항목</th><th>유형</th><th>정의</th><th class="num">포착률<small> · 뒤 기간</small></th><th class="num">부담률<small> · 뒤 기간</small></th><th>메모</th><th>판단</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const table = (rows) => `<table class="dtbl"><colgroup><col style="width:84px"><col style="width:27%"><col style="width:112px"><col style="width:24%"><col style="width:104px"><col style="width:104px"><col><col style="width:92px"></colgroup><thead><tr><th>등급</th><th>항목</th><th>유형</th><th>정의</th><th class="num">포착률<small> · 뒤 기간</small></th><th class="num">부담률<small> · 뒤 기간</small></th><th>메모</th><th>판단</th></tr></thead><tbody>${rows}</tbody></table>`;
   let body = "";
   if (!keys.length) body = `<div class="empty">아직 담은 정의가 없습니다 · <a class="lnk" href="#monitor">모니터링 정의</a>에서 후보를 보고 후보 · 확정 · 보류 · 제외로 담으세요</div>`;
   else if (MON.dpivot === "item") {
@@ -481,7 +479,7 @@ async function viewDecided() {
     groups.sort((a, b) => live.filter((k) => b.includes(k.split("|")[1])).length - live.filter((k) => a.includes(k.split("|")[1])).length);
     body = groups.map((G, gi) => {
       const ks = live.filter((k) => G.includes(k.split("|")[1])).sort(), gs = [...new Set(ks.map((k) => k.split("|")[0]))];
-      return `<div class="ditem" data-gi="${gi}"><div class="dih"><b class="mono">${wrapName(G[0])}</b>${G.length > 1 ? `<small>외 유사 ${G.length - 1}개: ${G.slice(1).map(esc).join(", ")}</small>` : ""}
+      return `<div class="ditem" data-gi="${gi}"><div class="dih"><b class="mono">${G[0].split(" + ").map(wrapName).join(" + ")}</b>${G.length > 1 ? `<small>외 유사 ${G.length - 1}개: ${G.slice(1).map(wrapName).join(", ")}</small>` : ""}
           <span class="sp"></span>${gs.map((g) => `<span class="gn">${gdot(g)}<span class="mono">${esc(g)}</span></span>`).join("")}
           ${((own) => {      // the ladder runs towards one limit: the grades monitored on that side of this item
             const bySide = {}; own.forEach((k) => { const sd = dec[k].side; if (sd) (bySide[sd] = bySide[sd] || []).push(k.split("|")[0]); });
