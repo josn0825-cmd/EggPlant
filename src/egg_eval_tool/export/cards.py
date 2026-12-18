@@ -21,6 +21,7 @@ from ..config import Job
 from ..state.store import read_json, safe_replace
 
 FIRST_PER_GRADE = 2      # cards the definition stage writes per grade
+CARD_FORMAT = 2          # raised whenever a card gains or changes a field, so stored cards of the older shape are not served
 
 
 def card_tag(job: Job) -> str | None:
@@ -32,7 +33,7 @@ def card_tag(job: Job) -> str | None:
     # of the settings only what the cards are computed from: a new date range or worker count keeps them
     cfg = job.config
     how = hashlib.sha1(json.dumps([cfg.get("analysis"), cfg.get("policy_params")], sort_keys=True, default=str).encode()).hexdigest()
-    parts = [how, read_json(man_p, {}).get("signature"), man_p.stat().st_mtime_ns]
+    parts = [CARD_FORMAT, how, read_json(man_p, {}).get("signature"), man_p.stat().st_mtime_ns]
     for n in ("monitor_def.parquet", "meta_assoc.parquet"):
         parts.append((res / n).stat().st_mtime_ns if (res / n).exists() else 0)
     return hashlib.sha1(repr(parts).encode()).hexdigest()[:16]

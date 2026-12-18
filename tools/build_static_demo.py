@@ -13,6 +13,7 @@ import argparse
 import base64
 import time
 import datetime as dt
+import hashlib
 import json
 import shutil
 import sys
@@ -72,6 +73,34 @@ def collect(profile: str) -> dict:
         for r in monitor.get("rows", []):
             if r.get("capture") is not None or r.get("note") in ("no_margin", "no_split"):
                 mon_details[f"{r['group_grade']}|{r['check_code']}"] = app.monitor_detail(r["group_grade"], r["check_code"])
+        # the egg scatter puts another egg on the map on request: the page carries a handful per card (spread from far
+        # from the limit to nearest, plus the egg with most of the grade). Maps share their layout, stored once.
+        layouts, mon_eggs = {}, {}
+
+        def pack_map(m: dict) -> dict:
+            lay = {k: m[k] for k in ("x", "y", "grid") if k in m}
+            key = hashlib.sha1(json.dumps(lay).encode()).hexdigest()[:10]
+            layouts.setdefault(key, lay)
+            out = {k: v for k, v in m.items() if k not in ("x", "y", "grid", "v", "grade", "cut")}
+            out.update(layout=key, v=[None if x is None else float(f"{x:.5g}") for x in m["v"]],
+                       grade_i=[i for i, g in enumerate(m["grade"]) if g], cut_i=[i for i, c in enumerate(m["cut"]) if c])
+            return out
+
+        for key, det in mon_details.items():
+            if not det.get("map"):
+                continue
+            q, ids = det["eggs"].get("q"), det["eggs"].get("id")
+            if q and ids:
+                g, c = key.split("|", 1)
+                tail = q["p95"] if det["side"] == "upper" else q["p5"]
+                order = sorted((i for i, t in enumerate(tail) if t is not None), key=lambda i: tail[i] if det["side"] == "upper" else -tail[i])
+                rate = det["eggs"]["rate"]
+                picks = {order[round(f * (len(order) - 1))] for f in (0, 0.3, 0.6, 0.85, 1)} | {det["map"]["i"], max(order, key=lambda i: rate[i])}
+                det["map_eggs"] = sorted(picks)
+                for i in det["map_eggs"]:
+                    if i != det["map"]["i"]:
+                        mon_eggs[f"{key}|{ids[i]}"] = pack_map(app.monitor_egg(g, c, ids[i]))
+            det["map"] = pack_map(det["map"])
         ladders = {}                      # items that are a candidate for several grades
         by_check: dict = {}
         for r in monitor.get("rows", []):
@@ -102,7 +131,7 @@ def collect(profile: str) -> dict:
         storage["disk_free"] = 200e9
         config = {"path": "sample/sample.yaml (demo)", "text": CONFIG, "form": app.config_form()}
         return {"status": status, "storage": storage, "config": config, "overview": app.overview(), "criteria": app.criteria_status(),
-                "tables": tables, "details": details, "evidence_keys": ek, "signals": app.signals(), "monitor": monitor, "monitor_details": mon_details, "ladders": ladders, "monitor_tries": tries, "item_grades": item_grades,
+                "tables": tables, "details": details, "evidence_keys": ek, "signals": app.signals(), "monitor": monitor, "monitor_details": mon_details, "monitor_eggs": mon_eggs, "map_layouts": layouts, "ladders": ladders, "monitor_tries": tries, "item_grades": item_grades,
                 "grade_space": space,
                 "grade_info": {g: app.grade_info(g) for g in sorted({r["group_grade"] for r in monitor.get("rows", [])})},
                 "evidence_bundle_b64": base64.b64encode(app.evidence_bundle()).decode()}

@@ -130,7 +130,7 @@ function gcDecided(info, mon, limit) {
     const v = dec[k], r = (mon.rows || []).find((x) => x.group_grade + "|" + x.check_code === k) || {}, st = MSTAT[v.status] || ["", ""];
     const cap = v.capture != null ? v.capture : r.capture, bur = v.burden != null ? v.burden : r.burden;
     return `<a class="gcdl ${v.status}" data-gckey="${esc(k)}"><span class="mst ${st[1]}">${st[0]}</span><b class="mono">${k.slice(g.length + 1).split(" + ").map(wrapName).join(" + ")}</b>
-      <p>${v.line_k != null ? `${v.side === "lower" ? "하한" : "상한"} ${v.side === "lower" ? "+" : "−"}${v.line_k}σ · ` : ""}${cap != null ? `포착 ${gcPc(cap, 0)} · 부담 ${gcPc(bur, 0)}` : ""}${v.memo ? `${cap != null || v.line_k != null ? " — " : ""}“${esc(v.memo)}”` : ""}</p></a>`;
+      <p>${v.line_k != null ? `${v.side === "lower" ? "하한" : "상한"} ${v.side === "lower" ? "+" : "−"}${v.line_k}σ · ` : ""}${cap != null ? `Warning ${gcPc(cap, 0)} · 부담 ${gcPc(bur, 0)}` : ""}${v.memo ? `${cap != null || v.line_k != null ? " — " : ""}“${esc(v.memo)}”` : ""}</p></a>`;
   }).join("") + (ks.length > (limit || 99) ? `<div class="gcnone">외 ${ks.length - limit}건은 '크게'에서</div>` : "");
 }
 function gcSignals(info, mon, n) {
@@ -138,7 +138,7 @@ function gcSignals(info, mon, n) {
     .sort((a, b) => (b.capture - b.burden) - (a.capture - a.burden)).slice(0, n);
   if (!rows.length) return `<div class="gcnone">정의가 나온 후보가 없습니다</div>`;
   return rows.map((r) => `<a class="gcsig" data-gckey="${esc(r.group_grade + "|" + r.check_code)}"><b class="mono">${wrapName(r.check_code)}</b>
-    <p>${(MTYPE[r.type] || [""])[0]} · 포착 ${gcPc(r.capture, 0)} · 부담 ${gcPc(r.burden, 0)}${r.family_n > 1 ? ` · 같은 계열 ${r.family_n}개` : ""}</p></a>`).join("");
+    <p>${(MTYPE[r.type] || [""])[0]} · Warning ${gcPc(r.capture, 0)} · 부담 ${gcPc(r.burden, 0)}${r.family_n > 1 ? ` · 같은 계열 ${r.family_n}개` : ""}</p></a>`).join("");
 }
 const gcH = (t, s) => `<h5>${t}${s ? `<small>${s}</small>` : ""}</h5>`;
 
