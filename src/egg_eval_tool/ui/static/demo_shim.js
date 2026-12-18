@@ -105,6 +105,30 @@
         return json({ source: D.tables.meta_assoc.source, meta: m || null, dist: null, trend: [] });
       }
     } else {
+      if (path === "/api/monitor_eggs") {   // demo: laid over one another here, from the egg maps the page carries
+        const key = body.grade + "|" + body.check, det = D.monitor_details[key];
+        if (!det || !det.map) return json({ error: "데모에 없는 항목입니다" }, 404);
+        det.map = unpackMap(det.map);
+        const one = (id) => (det.map.egg === id ? det.map : (D.monitor_eggs || {})[key + "|" + id] ? unpackMap(D.monitor_eggs[key + "|" + id]) : null);
+        const ms = (body.eggs || []).map(one);
+        if (!ms.length || ms.some((m) => !m)) return json({ error: "데모에는 이 egg의 맵이 들어 있지 않습니다" }, 400);
+        const up = det.side === "upper", at = new Map(), out = { n: ms.length, x: [], y: [], meas: [], grade: [], beyond: [], cut: [], marg: {}, maps: [] };
+        det.lines.forEach((k) => { out.marg[k.toFixed(1)] = []; });
+        if (det.map.grid) out.grid = [];
+        ms.forEach((m) => m.x.forEach((x, i) => {
+          const id = x + "," + m.y[i]; let p = at.get(id);
+          if (p == null) { p = out.x.length; at.set(id, p); out.x.push(x); out.y.push(m.y[i]); ["meas", "grade", "beyond", "cut"].forEach((f) => out[f].push(0)); Object.values(out.marg).forEach((a) => a.push(0)); if (out.grid) out.grid.push(m.grid ? m.grid[i] : 0); }
+          if (m.grade[i]) out.grade[p]++;
+          const v = m.v[i]; if (v == null) return;
+          out.meas[p]++;
+          const beyond = up ? v >= det.limit : v <= det.limit;
+          if (beyond) { out.beyond[p]++; return; }
+          if (m.cut[i]) { out.cut[p]++; return; }
+          det.lines.forEach((k) => { const line = up ? det.limit - k * det.sigma : det.limit + k * det.sigma; if (up ? v >= line : v <= line) out.marg[k.toFixed(1)][p]++; });
+        }));
+        out.maps = (body.maps || []).slice(0, 8).map(one).filter(Boolean);
+        return json(out);
+      }
       if (path === "/api/decision") {   // demo: decisions live in this page only
         const d = loadDec();
         if (!body.status) delete d[body.key]; else { const { key, ...rest } = body; d[key] = { ...rest, updated: Date.now() / 1000 }; }

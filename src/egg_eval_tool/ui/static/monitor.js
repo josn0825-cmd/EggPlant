@@ -296,7 +296,7 @@ async function loadMonDetail() {
   clearTimeout(wait);
   if (gen !== MON.gen || !$("#mdet")) return;
   el.classList.remove("busy");
-  MON.det = det; MON.egg = null;
+  MON.det = det; MON.egg = null; MON.sel = null;
   const saved = (MON.data.decisions || {})[MON.key] || {};
   const hasGrid = !det.mix && det.eggs.gshares && Object.keys(det.eggs.gshares).length > 0;
   if (MON.k == null && monOpen(r) && saved.line_k == null) {      // no default: start from the widest line
@@ -393,7 +393,7 @@ function paintMon() {
   const hasQ = !det.mix && E.q && E.rate, both = !det.mix && det.dist.lower != null && det.dist.upper != null;
   const curveBox = `<div class="mbox qb"><h4>Warning 곡선<small>주의 기준을 옮길 때의 득실 · 곡선을 누르면 그 기준으로</small></h4><div id="mroc"></div></div>`;
   const mapBox = det.map ? `<div class="mbox qd"><h4>egg 한 장에서 본 모습<span class="megg" id="megg"></span></h4><div id="mmap"></div></div>` : "";
-  const scBox = hasQ ? `<div class="mbox qc"><h4>egg별 값과 등급 비율<small>점 하나 = egg 하나${det.map ? " · 누르면 그 egg의 맵" : ""}</small>
+  const scBox = hasQ ? `<div class="mbox qc"><h4>egg별 값과 등급 비율<small>점 = egg${det.map ? " · 누르면 맵 · 끌거나 Shift+클릭으로 여러 개" : ""}</small>
       <span class="seg mini mxm" id="mxm"><button class="${MON_XMODE === "tail" ? "on" : ""}" data-m="tail"${tip(both ? "egg의 중앙값을 점으로, 양쪽 꼬리(p5 · p95)까지를 띠로 그리고<br>꼬리값으로 본 반응 곡선을 양쪽에 그립니다" : "egg 값의 한계 쪽 꼬리(상위 또는 하위 5%)를 점으로 그립니다.<br>일부 구역만 한계로 밀린 egg도 드러납니다")}>${both ? "양쪽 꼬리" : "꼬리값"}</button><button class="${MON_XMODE === "med" ? "on" : ""}" data-m="med"${tip("egg 값의 중앙값을 점으로 그립니다. egg 전체가 밀린 경우만 드러납니다")}>중앙값</button></span></h4>
       <div id="mscat"></div></div>` : "";
   el.innerHTML = monHead(r) + (monOpen(r) ? `<div class="mwhy">${monWhy(r)}</div>` : "") + ctl + (det.mix ? partsTbl + curveBox : `<div class="mquad ${mapBox ? "" : "nomap"} ${scBox ? "" : "nosc"}">
@@ -405,7 +405,7 @@ function paintMon() {
     <div class="mfoot">${hasVal ? "선과 주의 기준의 기본값은 앞 기간 egg로 정했고, '뒤 기간' 값은 나머지 egg에서 다시 잰 것입니다 · " : ""}egg ${x.length.toLocaleString()}개</div>` + monBar(r);
   bindMonHead(r, cur);
   $("#mpsum").innerHTML = pairSummary(r.theta, all.cap, all.bur, ((MON.data.decisions || {})[MON.key] || {}).status);
-  MON.line = line;
+  MON.line = line; MON.share = x;
   if (!det.mix) { if (det.map) drawMonMap(det, line); drawMonHist(det, line); if (det.grid) drawMonGrid(det); if (hasQ) drawMonScatter(det, line, x); }
   drawMonRoc(det, x, w, all);
   $$("#mxm button").forEach((b) => b.onclick = () => { if (b.dataset.m !== MON_XMODE) { MON_XMODE = b.dataset.m; paintMon(); } });
@@ -428,12 +428,13 @@ function paintMon() {
 }
 
 /* one egg: every element at its position, coloured by where its value sits */
-function drawMonMap(det, line) {
-  const m = (MON.egg && MON.egg.map) || det.map, n = m.x.length, up = det.side === "upper";
+/* one egg as map cells: {svg, nm (marginal), nv (measured)}. ``W`` is the drawn width; small maps skip the grid lines' weight */
+function monMapSvg(det, m, line, W) {
+  const n = m.x.length, up = det.side === "upper";
   const xs = [...new Set(m.x)].sort((a, b) => a - b), ys = [...new Set(m.y)].sort((a, b) => a - b);
   const step = (a) => { let s = Infinity; for (let i = 1; i < a.length; i++) s = Math.min(s, a[i] - a[i - 1]); return isFinite(s) && s > 0 ? s : 1; };
   const sx = step(xs), sy = step(ys), nx = Math.round((xs[xs.length - 1] - xs[0]) / sx) + 1, ny = Math.round((ys[ys.length - 1] - ys[0]) / sy) + 1;
-  const W = 300, c = Math.max(2, Math.min(W / nx, W / ny)), pad = c > 4 ? 1 : 0.4;
+  const c = Math.max(2, Math.min(300 / nx, 300 / ny)), pad = c > 4 ? 1 : 0.4;
   let cells = "", nm = 0, nv = 0, edges = "";
   if (m.grid) {     // a line wherever the neighbour to the right or below belongs to another grid
     const at = new Map(); const X = (i) => Math.round((m.x[i] - xs[0]) / sx), Y = (i) => Math.round((ys[ys.length - 1] - m.y[i]) / sy);
@@ -444,22 +445,82 @@ function drawMonMap(det, line) {
       if (dn != null && m.grid[dn] !== m.grid[i]) edges += `M${(cx * c - o).toFixed(1)},${((cy + 1) * c - o).toFixed(1)}h${c.toFixed(1)}`;
     }
   }
-  for (let i = 0; i < n; i++) {
-    const v = m.v[i], at = `x="${((m.x[i] - xs[0]) / sx * c).toFixed(1)}" y="${((ys[ys.length - 1] - m.y[i]) / sy * c).toFixed(1)}" width="${(c - pad).toFixed(1)}" height="${(c - pad).toFixed(1)}" rx="${c > 5 ? 1.5 : 0}"`;
-    if (v == null) { cells += `<rect class="${m.grade[i] ? "g" : "n"}" ${at}/>`; continue; } nv++;
+  const at = (i) => `x="${((m.x[i] - xs[0]) / sx * c).toFixed(1)}" y="${((ys[ys.length - 1] - m.y[i]) / sy * c).toFixed(1)}" width="${(c - pad).toFixed(1)}" height="${(c - pad).toFixed(1)}" rx="${c > 5 ? 1.5 : 0}"`;
+  if (m.marg) {     // several eggs laid over one another: how often each place was marginal, and where the grade keeps turning up
+    const mg = m.marg[String(MON.k)] || m.marg[(+MON.k).toFixed(1)] || [], gmin = Math.max(2, Math.ceil(m.n * 0.05)), gmax = Math.max(...m.grade, 1);
+    let dots = "";
+    for (let i = 0; i < n; i++) {
+      const ms = m.meas[i], sh = ms ? mg[i] / ms : 0;
+      const t = `<b>이 자리</b> · 선택한 egg ${m.n}개 중<br>마지널 ${mg[i] || 0}개 (${mpc(sh)})${m.grade[i] ? ` · ${esc(det.grade)} ${m.grade[i]}개` : ""}${m.beyond[i] ? ` · 기준 밖 ${m.beyond[i]}개` : ""}${m.cut[i] ? ` · 끊긴 값 ${m.cut[i]}개` : ""}${ms < m.n ? `<br>측정 ${ms}개` : ""}`;
+      cells += ms ? `<rect class="o0" ${at(i)}/><rect class="o1" ${at(i)} fill-opacity="${Math.pow(sh, 0.75).toFixed(3)}"${tip(t)}/>` : `<rect class="n" ${at(i)}/>`;
+      if (m.grade[i] >= gmin) dots += `<circle class="og" cx="${((m.x[i] - xs[0]) / sx * c + (c - pad) / 2).toFixed(1)}" cy="${((ys[ys.length - 1] - m.y[i]) / sy * c + (c - pad) / 2).toFixed(1)}" r="${(c * (0.16 + 0.26 * Math.sqrt(m.grade[i] / gmax))).toFixed(2)}"/>`;
+      nm += mg[i] || 0; nv += ms;
+    }
+    cells += dots;
+  } else for (let i = 0; i < n; i++) {
+    const v = m.v[i];
+    if (v == null) { cells += `<rect class="${m.grade[i] ? "g" : "n"}" ${at(i)}/>`; continue; } nv++;
     const beyond = up ? v >= det.limit : v <= det.limit, marg = !beyond && !m.cut[i] && (up ? v >= line : v <= line);
     if (marg) nm++;
-    const cls = m.grade[i] ? "g" : beyond ? "b" : m.cut[i] ? "x" : marg ? "m" : "s";
-    cells += `<rect class="${cls}" ${at}/>`;
+    cells += `<rect class="${m.grade[i] ? "g" : beyond ? "b" : m.cut[i] ? "x" : marg ? "m" : "s"}" ${at(i)}/>`;
   }
-  $("#mmap").innerHTML = `<svg class="mmap" viewBox="0 0 ${(nx * c).toFixed(0)} ${(ny * c).toFixed(0)}" style="max-width:${W}px">${cells}${edges ? `<path class="ge" d="${edges}"/>` : ""}</svg>
+  return { svg: `<svg class="mmap" viewBox="0 0 ${(nx * c).toFixed(0)} ${(ny * c).toFixed(0)}" style="max-width:${W}px">${cells}${edges ? `<path class="ge" d="${edges}"/>` : ""}</svg>`, nm, nv };
+}
+function drawMonMap(det, line) {
+  const S = MON.sel;
+  if (S && S.data) return drawMonMulti(det, line);
+  const m = (MON.egg && MON.egg.map) || det.map, r = monMapSvg(det, m, line, 300);
+  $("#mmap").innerHTML = `${r.svg}
     <div class="mleg"><span><i class="s"></i>안정범위</span><span><i class="m"></i>마지널</span><span><i class="g"></i>${esc(det.grade)} 원소</span><span><i class="b"></i>기준 밖</span><span><i class="x"></i>끊긴 값</span><span><i class="n"></i>측정 안 함</span>${m.grid ? `<span><i class="gb"></i>그리드 경계</span>` : ""}</div>
-    <div class="mcap2">이 egg의 마지널 비율 <b>${mpc1(nm / Math.max(nv, 1))}</b> · 위치가 모여 있든 흩어져 있든 모두 셉니다</div>`;
+    <div class="mcap2">이 egg의 마지널 비율 <b>${mpc1(r.nm / Math.max(r.nv, 1))}</b> · 위치가 모여 있든 흩어져 있든 모두 셉니다</div>`;
   drawMonEggNav(det);
 }
 
+/* ---- several eggs picked in the scatter: laid over one another on the big map, a few of them as small maps below.
+   A small map (or "겹침") puts that one on the big map; the selection stays until it is cleared. ---- */
+function drawMonMulti(det, line) {
+  const S = MON.sel, D = S.data, E = det.eggs, one = S.view !== "all" ? D.maps.find((m) => m.egg === E.id[S.view]) : null;
+  const big = monMapSvg(det, one || D, line, 300);
+  // how much of the marginal count sits in the tenth of the places that have most of it (10% = spread evenly)
+  const mg = (D.marg[String(MON.k)] || D.marg[(+MON.k).toFixed(1)] || []).slice().sort((a, b) => b - a), tot = mg.reduce((a, b) => a + b, 0);
+  const top = mg.slice(0, Math.max(1, Math.round(mg.length * 0.1))).reduce((a, b) => a + b, 0);
+  let ry = 0, nf = 0; S.ids.forEach((i) => { ry += E.rate[i]; if (MON.share && MON.share[i] != null && MON.share[i] >= MON.alert) nf++; });
+  const tiles = `<button class="mth all ${one ? "" : "on"}" data-v="all"${tip("선택한 egg를 모두 겹쳐 보기")}><span>겹침</span><em>${S.ids.length}개</em></button>`
+    + D.maps.map((m) => { const i = E.id.indexOf(m.egg); return `<button class="mth ${S.view === i ? "on" : ""}" data-v="${i}"${tip(`${m.tray ? esc(m.tray) + " · " : ""}egg ${m.no}<br>${esc(det.grade)} 비율 ${mpc1(E.rate[i])}`)}>${monMapSvg(det, m, line, 44).svg}</button>`; }).join("")
+    + (S.ids.length > D.maps.length ? `<span class="mthm">외 ${(S.ids.length - D.maps.length).toLocaleString()}개</span>` : "");
+  $("#mmap").innerHTML = `${big.svg}
+    ${one ? `<div class="mleg"><span><i class="s"></i>안정범위</span><span><i class="m"></i>마지널</span><span><i class="g"></i>${esc(det.grade)} 원소</span><span><i class="b"></i>기준 밖</span><span><i class="x"></i>끊긴 값</span></div>
+      <div class="mcap2">이 egg의 마지널 비율 <b>${mpc1(big.nm / Math.max(big.nv, 1))}</b></div>`
+    : `<div class="mleg"><span class="oramp"><i></i>마지널이었던 egg 비율 0 → 100%</span><span><i class="og"></i>${esc(det.grade)}가 여러 egg에서 나온 자리</span></div>
+      <div class="mcap2">선택 <b>${S.ids.length.toLocaleString()}개</b> · ${esc(det.grade)} 비율 평균 <b>${mpc1(ry / S.ids.length)}</b> · 주의 <b>${nf.toLocaleString()}개</b><br>마지널의 <b>${tot ? mpc(top / tot) : "–"}</b>가 상위 10% 자리에 있음 <small>(고르게 퍼지면 10%)</small></div>`}
+    <div class="mths">${tiles}</div>`;
+  $$("#mmap .mth").forEach((b) => b.onclick = () => { S.view = b.dataset.v === "all" ? "all" : +b.dataset.v; drawMonMap(det, MON.line); monScatterMark(det); });
+  const box = $("#megg");
+  if (box) {
+    box.innerHTML = `<small class="mono">${one ? `${one.tray ? esc(one.tray) + " · " : ""}egg ${one.no}` : `선택 ${S.ids.length.toLocaleString()}개 겹침`}</small><button class="mclr"${tip("선택을 풀고 egg 한 장 보기로")}>선택 해제</button>`;
+    box.querySelector(".mclr").onclick = () => monClearSel();
+  }
+}
+function monClearSel() { if (!MON.sel) return; MON.sel = null; const det = MON.det; drawMonMap(det, MON.line); monScatterMark(det); }
+/* a set of eggs (places in the card's egg lists): nearest to the limit first, the first few also as single maps */
+async function monPickEggs(list) {
+  const det = MON.det, key = MON.key, E = det.eggs; if (!det || !E.id) return;
+  const t = monTail(det), up = det.side === "upper";
+  const ids = [...new Set(list)].filter((i) => t[i] != null).sort((a, b) => (up ? t[b] - t[a] : t[a] - t[b]));
+  if (ids.length < 2) { MON.sel = null; if (ids.length) return monPickEgg(ids[0], true); drawMonMap(det, MON.line); return monScatterMark(det); }
+  const at = key.indexOf("|"), box = $("#mmap"); if (box) box.classList.add("wait");
+  MON.sel = { ids, data: MON.sel && MON.sel.data, view: "all" }; monScatterMark(det);
+  try {
+    const data = await api.post("/api/monitor_eggs", { grade: key.slice(0, at), check: key.slice(at + 1), eggs: ids.map((i) => E.id[i]), maps: ids.slice(0, 8).map((i) => E.id[i]) });
+    if (MON.key !== key || MON.det !== det || !MON.sel || MON.sel.ids !== ids) return;
+    MON.sel.data = data;
+    drawMonMap(det, MON.line); monScatterMark(det);
+  } catch (e) { MON.sel = null; notify(e.message); drawMonMap(det, MON.line); monScatterMark(det); }
+  finally { if (box) box.classList.remove("wait"); }
+}
+
 /* ---- which egg is on the map: its name, and a step to the next egg toward (or away from) the limit ---- */
-const monEggAt = (det) => (MON.egg ? MON.egg.i : det.map && det.map.i != null ? det.map.i : -1);
+const monEggAt = (det) => (MON.sel ? (MON.sel.view === "all" ? -1 : MON.sel.view) : MON.egg ? MON.egg.i : det.map && det.map.i != null ? det.map.i : -1);
 /* the limit-side tail of every egg: what the eggs are ordered by, and what "beyond the line" is read from */
 function monTail(det) { const q = det.eggs.q; return det.side === "upper" ? q.p95 : q.p5; }
 function monEggOrder(det) {
@@ -479,8 +540,10 @@ function drawMonEggNav(det) {
   $$("#megg button").forEach((b) => b.onclick = () => { const k = o[(at < 0 ? 0 : at) + +b.dataset.d]; if (k != null) monPickEgg(k); });
 }
 /* another egg on the map: asked for once, then the map and the ring in the scatter move together */
-async function monPickEgg(i) {
-  const det = MON.det, key = MON.key; if (!det || !det.eggs.id || i === monEggAt(det)) return;
+async function monPickEgg(i, redraw) {
+  const det = MON.det, key = MON.key; if (!det || !det.eggs.id) return;
+  const had = !!MON.sel; MON.sel = null;
+  if (i === monEggAt(det)) { if (had || redraw) { drawMonMap(det, MON.line); monScatterMark(det); } return; }
   if (det.map && det.map.i === i) { MON.egg = null; drawMonMap(det, MON.line); monScatterMark(det); return; }
   const at = key.indexOf("|"), box = $("#mmap"); if (box) box.classList.add("wait");
   try {
@@ -563,7 +626,7 @@ function drawMonScatter(det, line, share) {
       <rect class="pl" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/>${grid}${xt}
       <text class="at" x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">${xl}</text>
       <text class="at" x="12" y="${(T + H - B) / 2}" text-anchor="middle" transform="rotate(-90 12 ${(T + H - B) / 2})">egg의 ${esc(det.grade)} 비율</text>
-      <g id="mscurve">${curves}</g>${lims}${vl(line, "mon", "모니터링선", 15)}<g id="mscsel"></g>
+      <g id="mscurve">${curves}</g>${lims}${vl(line, "mon", "모니터링선", 15)}<g id="mscsel"></g><rect id="mscrub" class="rub" style="display:none"/>
       <rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></svg></div><div class="mcap2" id="msccap"></div>`;
   box.querySelector(".mscw").prepend(cv);
   // the two groups the definition makes: eggs that get a warning and the rest
@@ -578,26 +641,59 @@ function drawMonScatter(det, line, share) {
     const m = det.map_eggs ? pick(det.map_eggs) : -1;          // demo: an egg that has a map wins over its neighbours
     return m >= 0 ? m : pick(idx);
   };
+  const can = (i) => !det.map_eggs || det.map_eggs.includes(i);        // demo: only the eggs whose map the page carries
+  const base = () => (MON.sel ? MON.sel.ids.slice() : monEggAt(det) >= 0 ? [monEggAt(det)] : []);
+  let drag = null;
+  const pt = (ev) => { const r = svg.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * W, (ev.clientY - r.top) / r.height * H]; };
   hit.onmousemove = (ev) => {
-    const i = near(ev); hit.style.cursor = i >= 0 ? "pointer" : "default";
+    if (drag) return;
+    const i = near(ev); hit.style.cursor = i >= 0 ? "pointer" : "crosshair";
     if (i < 0) { if (T0) T0.style.display = "none"; return; }
     if (T0) {
-      T0.innerHTML = `<b>${esc(det.grade)} 비율 ${mpc1(y[i])}</b>${flag(i) ? ` · <b>주의</b>` : ""}${share && share[i] != null ? `<br>마지널 비율 ${mpc1(share[i])}` : ""}<br>중앙값 ${fmt(Q.p50[i], 4)} · p5 ${fmt(Q.p5[i], 4)} · p95 ${fmt(Q.p95[i], 4)}${det.map ? (det.map_eggs && !det.map_eggs.includes(i) ? "<br><small>데모에는 이 egg의 맵이 없습니다</small>" : "<br><small>누르면 이 egg의 맵</small>") : ""}`;
+      T0.innerHTML = `<b>${esc(det.grade)} 비율 ${mpc1(y[i])}</b>${flag(i) ? ` · <b>주의</b>` : ""}${share && share[i] != null ? `<br>마지널 비율 ${mpc1(share[i])}` : ""}<br>중앙값 ${fmt(Q.p50[i], 4)} · p5 ${fmt(Q.p5[i], 4)} · p95 ${fmt(Q.p95[i], 4)}${det.map ? (can(i) ? "<br><small>누르면 이 egg의 맵 · Shift+클릭으로 함께 선택</small>" : "<br><small>데모에는 이 egg의 맵이 없습니다</small>") : ""}`;
       T0.style.display = "block"; T0.style.left = Math.min(ev.clientX + 16, innerWidth - T0.offsetWidth - 10) + "px"; T0.style.top = Math.min(ev.clientY + 16, innerHeight - T0.offsetHeight - 10) + "px";
     }
   };
   hit.onmouseleave = () => { if (T0) T0.style.display = "none"; };
-  hit.onclick = (ev) => { const i = near(ev); if (i < 0 || !det.map) return; if (det.map_eggs && !det.map_eggs.includes(i)) return notify("데모에는 이 egg의 맵이 들어 있지 않습니다 (고리로 표시된 egg만)", false); monPickEgg(i); };
+  hit.onmousedown = (ev) => {
+    if (!det.map || ev.button !== 0) return;
+    const p0 = pt(ev), rb = $("#mscrub"); drag = { p0, moved: false }; ev.preventDefault();
+    const move = (e) => {
+      const p = pt(e); if (!drag.moved && Math.hypot(p[0] - p0[0], p[1] - p0[1]) < 5) return;
+      drag.moved = true; if (T0) T0.style.display = "none";
+      const x0 = Math.max(L, Math.min(p0[0], p[0])), x1 = Math.min(W - R, Math.max(p0[0], p[0])), y0 = Math.max(T, Math.min(p0[1], p[1])), y1 = Math.min(H - B, Math.max(p0[1], p[1]));
+      drag.box = [x0, y0, x1, y1]; rb.setAttribute("x", x0); rb.setAttribute("y", y0); rb.setAttribute("width", Math.max(x1 - x0, 0)); rb.setAttribute("height", Math.max(y1 - y0, 0)); rb.style.display = "block";
+    };
+    const up = (e) => {
+      window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); rb.style.display = "none";
+      const d = drag; drag = null;
+      if (d.moved && d.box) {                                           // everything inside the box
+        const [x0, y0, x1, y1] = d.box, inside = idx.filter((i) => { const cx = X(px[i]), cy = Y(y[i]); return cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1; });
+        const ok = inside.filter(can);
+        if (!ok.length) return inside.length ? notify("데모에는 이 egg들의 맵이 들어 있지 않습니다 (고리로 표시된 egg만)", false) : (e.shiftKey ? null : monClearSel());
+        return monPickEggs(e.shiftKey ? base().concat(ok) : ok);
+      }
+      const i = near(e);
+      if (i < 0) return e.shiftKey ? null : monClearSel();
+      if (!can(i)) return notify("데모에는 이 egg의 맵이 들어 있지 않습니다 (고리로 표시된 egg만)", false);
+      if (!e.shiftKey) return monPickEgg(i);
+      const cur = base(), at = cur.indexOf(i);                           // shift: in or out of the selection
+      if (at >= 0) cur.splice(at, 1); else cur.push(i);
+      return monPickEggs(cur);
+    };
+    window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+  };
   det._sc = { X, Y, px, b0, b1, y };
   monScatterMark(det);
 }
 /* the ring on the egg that is on the map (and, in the demo, a faint ring on the eggs that have a map) */
 function monScatterMark(det) {
   const g = $("#mscsel"), s = det._sc; if (!g || !s) return;
-  const i = monEggAt(det);
-  const have = det.map_eggs ? det.map_eggs.filter((k) => k !== i && s.px[k] != null).map((k) => `<circle class="has" cx="${s.X(s.px[k]).toFixed(1)}" cy="${s.Y(s.y[k]).toFixed(1)}" r="4.5"/>`).join("") : "";
-  g.innerHTML = have + (i < 0 || s.px[i] == null ? "" : `<line class="selb" x1="${s.X(s.b0[i]).toFixed(1)}" x2="${s.X(s.b1[i]).toFixed(1)}" y1="${s.Y(s.y[i]).toFixed(1)}" y2="${s.Y(s.y[i]).toFixed(1)}"/>
-    <circle class="sel" cx="${s.X(s.px[i]).toFixed(1)}" cy="${s.Y(s.y[i]).toFixed(1)}" r="6.5"/><circle class="seld" cx="${s.X(s.px[i]).toFixed(1)}" cy="${s.Y(s.y[i]).toFixed(1)}" r="2.6"/>`);
+  const i = monEggAt(det), at = (k) => `cx="${s.X(s.px[k]).toFixed(1)}" cy="${s.Y(s.y[k]).toFixed(1)}"`;
+  const picked = MON.sel ? MON.sel.ids.filter((k) => k !== i && s.px[k] != null) : [], inSel = new Set(picked);
+  const have = det.map_eggs ? det.map_eggs.filter((k) => k !== i && !inSel.has(k) && s.px[k] != null).map((k) => `<circle class="has" ${at(k)} r="4.5"/>`).join("") : "";
+  g.innerHTML = have + picked.map((k) => `<circle class="pk" ${at(k)} r="4.8"/>`).join("") + (i < 0 || s.px[i] == null ? "" : `<line class="selb" x1="${s.X(s.b0[i]).toFixed(1)}" x2="${s.X(s.b1[i]).toFixed(1)}" y1="${s.Y(s.y[i]).toFixed(1)}" y2="${s.Y(s.y[i]).toFixed(1)}"/>
+    <circle class="sel" ${at(i)} r="6.5"/><circle class="seld" ${at(i)} r="2.6"/>`);
 }
 
 /* ---- Warning curve: every alert level of the line in use, as (burden, Warning rate). The orange point is the level

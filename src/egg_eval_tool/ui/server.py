@@ -1004,6 +1004,17 @@ class App:
             raise ValueError("혼합 정의에는 맵이 없습니다")
         return egg_detail(sm, grade, check, theta, egg)
 
+    def monitor_eggs(self, grade: str, check: str, eggs: list, maps: list | None = None) -> dict:
+        """Several eggs picked in the card's egg scatter, laid over one another (and the single maps of a few)."""
+        from ..pipeline.monitor import eggs_overlay
+
+        if self._detail_tag() is None:
+            raise ValueError("표본 캐시가 없습니다. 실행(또는 다시 집계)을 먼저 하세요")
+        sm, parts, theta, _ = self._mon_pair(grade, check)
+        if parts is not None:
+            raise ValueError("혼합 정의에는 맵이 없습니다")
+        return eggs_overlay(sm, grade, check, theta, [int(e) for e in eggs or []], [int(e) for e in maps or []])
+
     def detail(self, grade: str, check: str) -> dict:
         cache, src = self.src.evidence_cache()
         it = cache.item(f"{grade}|{check}") if cache else None
@@ -1186,6 +1197,11 @@ def make_handler(app: App):
                     return self._json(app.criteria_clear())
                 if u.path == "/api/decision":
                     return self._json(app.save_decision(body))
+                if u.path == "/api/monitor_eggs":
+                    try:
+                        return self._json(app.monitor_eggs(body.get("grade", ""), body.get("check", ""), body.get("eggs"), body.get("maps")))
+                    except (ValueError, TypeError) as e:
+                        return self._json({"error": str(e)}, 400)
                 if u.path == "/api/evidence":
                     return self._json(export_evidence(app.src, body.get("findings"),
                                                       top_n=int(body.get("top_n", 10))))

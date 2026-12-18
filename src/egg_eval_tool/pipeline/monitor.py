@@ -633,6 +633,46 @@ def egg_detail(sm: Sample, grade: str, check: str, theta: float, e: int) -> dict
     return egg_map(sm, sm.shares(check, sl[0], sl[1], sd), grade, int(e))
 
 
+OVERLAY_MAPS = 8        # single-egg maps sent along with an overlay
+
+
+def eggs_overlay(sm: Sample, grade: str, check: str, theta: float, eggs: list[int], maps: list[int] | None = None) -> dict:
+    """Several sample eggs laid over one another: for every place, in how many of them the element there was
+    measured, marginal (for each line), beyond the limit, cut off, and had the grade. Plus the single maps of a few.
+
+    A place is a distinct (x, y); eggs that do not have an element at a place simply do not count there."""
+    sl, sd = sm.side(check, theta), sm.sd(check)
+    pos = sm.positions()
+    if sl is None or sd is None or pos is None:
+        raise ValueError("이 항목은 맵을 그릴 수 없습니다")
+    eggs = sorted({int(e) for e in eggs})
+    if not eggs or eggs[0] < 0 or eggs[-1] >= sm.n_eggs:
+        raise ValueError("표본에 없는 egg입니다")
+    side, limit = sl
+    S = sm.shares(check, side, limit, sd)
+    v, ok, cut = S["v"], S["ok"], S["out_el"]
+    sel = np.zeros(sm.n_eggs, bool)
+    sel[eggs] = True
+    el = np.flatnonzero(sel[sm.egg])
+    xy = np.round(np.stack([pos[0][el], pos[1][el]], axis=1), 3)
+    uniq, inv = np.unique(xy, axis=0, return_inverse=True)
+    inv, m = np.asarray(inv).ravel(), len(uniq)
+    count = lambda mask: np.bincount(inv[mask[el]], minlength=m).astype(int).tolist()   # noqa: E731
+    gi = sm.rc.grades.index(grade) if grade in sm.rc.grades else -1
+    beyond = ok & ((v >= limit) if side == "upper" else (v <= limit))
+    out = {"n": len(eggs), "x": uniq[:, 0].tolist(), "y": uniq[:, 1].tolist(),
+           "meas": count(ok), "grade": count(sm.rc.label == gi), "beyond": count(beyond), "cut": count(cut & ok & ~beyond),
+           "marg": {str(float(k)): count(sm.band(v, ok, cut, side, limit, sd, k)) for k in sm.P["lines"]}}
+    G = sm.grid()
+    if G is not None:
+        place = np.zeros(m, dtype=G.place.dtype)
+        place[inv] = G.place[el]
+        out["grid"] = place.tolist()
+    keep = [int(e) for e in (maps or []) if 0 <= int(e) < sm.n_eggs and sel[int(e)]][:OVERLAY_MAPS]
+    out["maps"] = [egg_map(sm, S, grade, e) for e in keep]
+    return out
+
+
 def detail(sm: Sample, grade: str, check: str, theta: float, k: float | None = None) -> dict:
     """Everything the definition card needs to recompute its figures in the browser: per egg the
     marginal share for every line, whether the grade occurs, which part of the period it is in;
