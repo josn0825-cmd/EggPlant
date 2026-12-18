@@ -174,7 +174,8 @@ class Job:
         return self.path(self.config["output"]["dir"])
 
     def config_hash(self) -> str:
-        blob = json.dumps(self.config, sort_keys=True, default=str).encode()
+        # "ui" only changes what the screen shows (a source credit), never a result
+        blob = json.dumps({k: v for k, v in self.config.items() if k != "ui"}, sort_keys=True, default=str).encode()
         return hashlib.sha256(blob).hexdigest()[:16]
 
     CHECKS_TTL = 600.0   # seconds; a catalog that lives in a database is not re-read on every screen

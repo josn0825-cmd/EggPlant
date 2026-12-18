@@ -171,6 +171,8 @@ def build(out: Path, profile: str) -> Path:
     for font in ("PretendardVariable.woff2", "GeistMono-Variable.woff2"):
         b64 = base64.b64encode((STATIC / "fonts" / font).read_bytes()).decode()
         css = css.replace(f'url("/static/fonts/{font}")', f'url("data:font/woff2;base64,{b64}")')
+    # the demo shows no source credit, so its three fonts are left out
+    css = "\n".join(ln for ln in css.split("\n") if not (ln.startswith("@font-face") and any(f in ln for f in ("Fraunces-600-Italic", "Caveat-500", "NanumPenScript"))))
     html = html.replace('<link rel="stylesheet" href="/static/style.css">', f"<style>\n{css}\n</style>")
     html = html.replace("<title>Egg Plant</title>", "<title>Egg Plant 데모</title>")
     scripts = (f"<script>window.DEMO_DATA = {blob};</script>\n"

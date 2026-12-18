@@ -284,6 +284,7 @@ class App:
                 "auto_resumes": len(self.restarts),
                 "results": info, "basis": self.basis(info, st, n_s2),
                 "log": self.store.tail_log(300), "version": __version__, "job_id": self.job.job_id,
+                "credit": self.credit(),
                 "fixture": self.src.fixture_info(), "s2_units": n_s2,
                 "post_running": self.post_running(),
                 "catalog_ready": self.job.checks_ready(),
@@ -323,6 +324,16 @@ class App:
 
     def config_text(self) -> str:
         return self.config_path.read_text(encoding="utf-8")
+
+    def credit(self) -> dict | None:
+        """The source credit shown at the foot of the sidebar: ui.credit in the job file ({name, by, label}).
+        It lives in the job file only, so the names appear on the machine that has that file and nowhere else."""
+        c = (self.job.config.get("ui") or {}).get("credit")
+        if not isinstance(c, dict) or not str(c.get("name") or "").strip():
+            return None
+        by = c.get("by") or ""
+        by = " · ".join(str(x).strip() for x in by if str(x).strip()) if isinstance(by, (list, tuple)) else str(by).strip()
+        return {"label": (str(c.get("label") or "").strip() or "DB from")[:24], "name": str(c["name"]).strip()[:32], "by": by[:60]}
 
     def save_config(self, text: str) -> dict:
         """Check the file's shape and save it. No data-source or catalog access: the run's S0
