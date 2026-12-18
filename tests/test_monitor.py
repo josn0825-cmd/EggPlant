@@ -446,3 +446,65 @@ def test_stored_cards_of_an_older_shape_are_not_served(mon_job, monkeypatch):
     tag = cards.card_tag(job)
     monkeypatch.setattr(cards, "CARD_FORMAT", cards.CARD_FORMAT + 1)
     assert cards.card_tag(job) != tag
+
+
+def test_several_eggs_laid_over_one_another(mon_job):
+    """The overlay of picked eggs counts, place by place, what the single maps of those eggs show."""
+    import urllib.error
+    import urllib.request
+
+    from egg_eval_tool.pipeline.monitor import OVERLAY_MAPS
+    from egg_eval_tool.ui.server import make_server
+
+    d, cfg, mp = mon_job
+    httpd, app = make_server(str(cfg), "127.0.0.1", 0)
+    import threading
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def post(body):
+        req = urllib.request.Request(f"{base}/api/monitor_eggs", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req) as resp:
+            return json.loads(resp.read())
+
+    try:
+        g, c = mp["regional_grade"], mp["halo"]
+        det = app.monitor_detail(g, c)
+        ids = det["eggs"]["id"]
+        rate = np.array(det["eggs"]["rate"])
+        pick = [ids[i] for i in np.argsort(-rate)[:12]]
+        ov = post({"grade": g, "check": c, "eggs": pick, "maps": pick})
+        assert ov["n"] == 12 and len(ov["maps"]) == OVERLAY_MAPS and [m["egg"] for m in ov["maps"]] == pick[:OVERLAY_MAPS]
+        m = len(ov["x"])
+        assert all(len(ov[f]) == m for f in ("y", "meas", "grade", "beyond", "cut")) and set(ov["marg"]) == {str(float(k)) for k in det["lines"]}
+        # rebuilt from the twelve single maps
+        up, limit, sd = det["side"] == "upper", det["limit"], det["sigma"]
+        want = {f: {} for f in ("meas", "grade", "beyond", "cut", "marg")}
+        k0 = det["lines"][len(det["lines"]) // 2]
+        line = limit - k0 * sd if up else limit + k0 * sd
+        for e in pick:
+            one = app.monitor_egg(g, c, e)
+            for x, y, v, gr, ct in zip(one["x"], one["y"], one["v"], one["grade"], one["cut"]):
+                p = (x, y)
+                want["grade"][p] = want["grade"].get(p, 0) + gr
+                if v is None:
+                    continue
+                want["meas"][p] = want["meas"].get(p, 0) + 1
+                beyond = v >= limit if up else v <= limit
+                want["beyond"][p] = want["beyond"].get(p, 0) + int(beyond)
+                want["cut"][p] = want["cut"].get(p, 0) + int(bool(ct) and not beyond)
+                want["marg"][p] = want["marg"].get(p, 0) + int(not beyond and not ct and (v >= line if up else v <= line))
+        got = {f: dict(zip(zip(ov["x"], ov["y"]), ov[f] if f != "marg" else ov["marg"][str(float(k0))])) for f in want}
+        for f in want:
+            # values within a rounding step of the line or the limit may fall on either side
+            diff = sum(abs(got[f].get(p, 0) - n) for p, n in want[f].items())
+            assert diff <= max(2, 0.002 * sum(want["meas"].values())), f
+        assert sum(ov["meas"]) == sum(want["meas"].values()) and sum(ov["grade"]) == sum(want["grade"].values())
+        assert max(ov["meas"]) <= 12 and ("grid" in ov) == ("grid" in det["map"])
+        assert len(post({"grade": g, "check": c, "eggs": pick[:3]})["maps"]) == 0          # no single maps unless asked for
+        for bad in ({"grade": g, "check": c, "eggs": []}, {"grade": g, "check": c, "eggs": [10 ** 9]}, {"grade": g, "check": c}):
+            with pytest.raises(urllib.error.HTTPError) as err:
+                post(bad)
+            assert err.value.code == 400
+    finally:
+        httpd.shutdown()

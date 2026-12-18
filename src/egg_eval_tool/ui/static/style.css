@@ -1106,3 +1106,15 @@ aside .credit.hide { display: none; } aside .credit:not(.hide) + .foot { margin-
 .mroc .tg { stroke: var(--ink-3); stroke-width: 1; opacity: .6; } .mroc .now { fill: var(--s4); stroke: var(--panel); stroke-width: 2; }
 .mleg.rocl i { width: 16px; height: 0; border-radius: 0; background: none; border-top: 2.4px solid var(--hi); } .mleg.rocl i.o { border-top: 1px solid var(--hi); opacity: .45; }
 .mleg.rocl i.d { border-top: 1.5px dotted var(--ink-2); } .mleg.rocl i.r { border-top: 1px dashed var(--ink-3); }
+
+/* ---- several eggs picked in the scatter: the overlay map, its small maps, the marks ---- */
+.mmap .o0 { fill: #efe7dd; } .mmap .o1 { fill: #d9730a; } .mmap .og { fill: var(--lo); stroke: var(--panel); stroke-width: .5; pointer-events: none; }
+.mleg .oramp i { width: 46px; border-radius: 3px; background: linear-gradient(90deg, #efe7dd, #d9730a); } .mleg i.og { background: var(--lo); border-radius: 50%; width: 9px; height: 9px; }
+.mths { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.mth { width: 50px; height: 50px; padding: 2px; border: 1.5px solid var(--line-2); border-radius: 8px; background: var(--panel); cursor: pointer; display: grid; place-items: center; }
+.mth:hover { border-color: var(--ink-3); } .mth.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); } .mth .mmap { width: 44px; pointer-events: none; }
+.mth.all { align-content: center; gap: 1px; } .mth.all span { font: 700 11.5px var(--sans); color: var(--ink); } .mth.all em { font: 500 10.5px var(--mono); font-style: normal; color: var(--ink-3); }
+.mthm { font: 500 11px var(--mono); color: var(--ink-3); margin-left: 4px; }
+.mclr { border: 1px solid var(--line-2); background: var(--panel); border-radius: 6px; font: 500 11.5px var(--sans); color: var(--ink-2); padding: 3px 8px; cursor: pointer; } .mclr:hover { background: var(--panel-2); color: var(--ink); }
+.mscat .pk { fill: none; stroke: var(--ink); stroke-width: 1.5; } .mscat .rub { fill: rgba(51,48,46,.07); stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 4 3; pointer-events: none; }
+.mscat .hit { cursor: crosshair; }
