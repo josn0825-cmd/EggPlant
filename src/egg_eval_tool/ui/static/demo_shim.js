@@ -3,6 +3,13 @@
 "use strict";
 (function () {
   const D = window.DEMO_DATA;
+  /* egg maps travel packed: the layout (positions, grids) once per shape, the grade and cut-off elements as index lists */
+  const unpackMap = (m) => {
+    if (!m.layout) return m;
+    const lay = (D.map_layouts || {})[m.layout] || {}, n = m.v.length, flags = (ix) => { const a = new Array(n).fill(0); (ix || []).forEach((i) => { a[i] = 1; }); return a; };
+    const { layout, grade_i, cut_i, ...rest } = m;
+    return { ...rest, ...lay, grade: flags(grade_i), cut: flags(cut_i) };
+  };
   const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json" } });
   const DEMO_MSG = "데모 페이지에서는 실행·저장 기능이 동작하지 않습니다. 로컬 서버(python -m egg_eval_tool ui)에서 사용하세요.";
 
@@ -83,8 +90,13 @@
       if (path === "/api/monitor") return json({ ...D.monitor, decisions: loadDec() });
       if (path === "/api/monitor_warm") return json({ queued: 0 });
       if (path === "/api/monitor_detail") {
-        const k = q.get("grade") + "|" + q.get("check");
-        return D.monitor_details[k] ? json(D.monitor_details[k]) : json({ error: "데모에 없는 항목입니다" }, 404);
+        const k = q.get("grade") + "|" + q.get("check"), det = D.monitor_details[k];
+        if (det && det.map) det.map = unpackMap(det.map);
+        return det ? json(det) : json({ error: "데모에 없는 항목입니다" }, 404);
+      }
+      if (path === "/api/monitor_egg") {
+        const m = (D.monitor_eggs || {})[q.get("grade") + "|" + q.get("check") + "|" + q.get("egg")];
+        return m ? json(unpackMap(m)) : json({ error: "데모에는 이 egg의 맵이 들어 있지 않습니다" }, 404);
       }
       if (path === "/api/detail") {
         const k = q.get("grade") + "|" + q.get("check");

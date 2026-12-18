@@ -964,17 +964,16 @@ class App:
         self._warm_q = [(tag, grade, c) for c in g["check_code"].to_numpy()[order] if (tag, grade, c) not in mem][:40]
         self._warm_start()
 
-    def monitor_detail(self, grade: str, check: str) -> dict:
+    def _mon_pair(self, grade: str, check: str):
+        """The sample and what a card of this pair is computed from: (sample, mix parts | None, effect, line)."""
         import json as _json
-
-        from ..pipeline.monitor import detail, detail_mix
 
         with self.mon_lock:
             sm = self._mon_sample()
             df = self.src._read(self.job.out_dir / "results" / "monitor_def.parquet")
             row = df[(df["group_grade"] == grade) & (df["check_code"] == check)]
             if len(row) and row.iloc[0]["type"] == "mix":
-                return detail_mix(sm, grade, _json.loads(row.iloc[0]["parts"]))
+                return sm, _json.loads(row.iloc[0]["parts"]), None, None
             meta, _ = self.src.table("meta_assoc")
             m = meta[(meta["group_grade"] == grade) & (meta["check_code"] == check)]
             if not len(m):
@@ -985,8 +984,25 @@ class App:
                 k = r0["g_line_k"] if r0.get("unit") == "grid" else r0["line_k"]
             m0 = m.iloc[0]
             theta = m0["grid_theta"] if m0.get("signal_via") == "grid" else m0["theta_shrunk"]
+        return sm, None, float(theta), None if k is None or pd.isna(k) else float(k)
+
+    def monitor_detail(self, grade: str, check: str) -> dict:
+        from ..pipeline.monitor import detail, detail_mix
+
+        sm, parts, theta, k = self._mon_pair(grade, check)
         # the card itself is computed outside the lock: one being warmed does not hold up one being waited for
-        return detail(sm, grade, check, float(theta), None if k is None or pd.isna(k) else float(k))
+        return detail_mix(sm, grade, parts) if parts is not None else detail(sm, grade, check, theta, k)
+
+    def monitor_egg(self, grade: str, check: str, egg: int) -> dict:
+        """Another egg of the sample on the map (picked in the card's egg scatter)."""
+        from ..pipeline.monitor import egg_detail
+
+        if self._detail_tag() is None:
+            raise ValueError("표본 캐시가 없습니다. 실행(또는 다시 집계)을 먼저 하세요")
+        sm, parts, theta, _ = self._mon_pair(grade, check)
+        if parts is not None:
+            raise ValueError("혼합 정의에는 맵이 없습니다")
+        return egg_detail(sm, grade, check, theta, egg)
 
     def detail(self, grade: str, check: str) -> dict:
         cache, src = self.src.evidence_cache()
@@ -1113,6 +1129,11 @@ def make_handler(app: App):
                     return self._json(app.grade_info(q["grade"]))
                 if u.path == "/api/grade_space":
                     return self._json(read_json(app.job.out_dir / "results" / "grade_space.json", {}) or {})
+                if u.path == "/api/monitor_egg":
+                    try:
+                        return self._json(app.monitor_egg(q["grade"], q["check"], int(q.get("egg", -1))))
+                    except ValueError as e:
+                        return self._json({"error": str(e)}, 400)
                 if u.path == "/api/monitor_warm":
                     return self._json(app.monitor_warm(q["grade"], [c for c in q.get("checks", "").split("\x1f") if c]))
                 if u.path == "/api/monitor_detail" and q.get("pre"):     # asked ahead: only what is ready

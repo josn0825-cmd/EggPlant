@@ -224,10 +224,12 @@ class Sample:
                 out[e] = np.quantile(a, q)
         return out
 
-    def cut_off(self, v: np.ndarray, side: str) -> np.ndarray:
-        """Elements that are abrupt outliers of their own egg on the limit's side."""
+    def cut_off(self, v: np.ndarray, side: str, q: np.ndarray | None = None) -> np.ndarray:
+        """Elements that are abrupt outliers of their own egg on the limit's side
+        (``q``: the eggs' 16 / 50 / 84 % points when the caller already has them)."""
         ok = np.isfinite(v)
-        q = self.egg_quantiles(v, (0.16, 0.5, 0.84))
+        if q is None:
+            q = self.egg_quantiles(v, (0.16, 0.5, 0.84))
         med, sr = q[:, 1], (q[:, 2] - q[:, 0]) / 2
         with np.errstate(divide="ignore", invalid="ignore"):
             t = (v - med[self.egg]) / sr[self.egg] * (1 if side == "upper" else -1)
@@ -257,7 +259,8 @@ class Sample:
                 return self._shares[key]
         v = self.rc.values(check).astype(np.float64)
         ok = np.isfinite(v)
-        out_el = self.cut_off(v, side)
+        eq = self.egg_quantiles(v, (0.05, 0.16, 0.5, 0.84, 0.95))     # one sort per egg for both uses below
+        out_el = self.cut_off(v, side, eq[:, 1:4])
         n = np.bincount(self.egg[ok], minlength=self.n_eggs).astype(float)
         res, gres, G = {}, {}, self.grid()
         gn = G.measured(ok) if G is not None else None
@@ -268,7 +271,8 @@ class Sample:
                 gres[float(k)] = G.worst(band, ok, gn)
         beyond = ok & ((v >= limit) if side == "upper" else (v <= limit))
         out = {"n": n, "shares": res, "gshares": gres, "ok": ok, "cut": float(out_el.sum() / max(ok.sum(), 1)),
-               "beyond": np.bincount(self.egg[beyond], minlength=self.n_eggs) / np.maximum(n, 1), "v": v, "out_el": out_el}
+               "beyond": np.bincount(self.egg[beyond], minlength=self.n_eggs) / np.maximum(n, 1), "v": v, "out_el": out_el,
+               "eq": eq[:, [0, 2, 4]]}                           # per egg: the 5 / 50 / 95 % points (the egg scatter)
         with self._slock:
             self._shares[key] = out
             while len(self._shares) > 3:
@@ -602,6 +606,33 @@ def detail_mix(sm: Sample, grade: str, parts: list[dict]) -> dict:
                      "grade_n": cnt[u].astype(int).tolist(), "index": np.round(x[u], 5).tolist()}}
 
 
+def egg_map(sm: Sample, S: dict, grade: str, e: int) -> dict:
+    """One egg drawn on the map: every element's position, value, whether it has the grade and whether it
+    is cut off from its egg; which tray it is from and its number within that tray."""
+    pos, v = sm.positions(), S["v"]
+    gi = sm.rc.grades.index(grade) if grade in sm.rc.grades else -1
+    el = np.flatnonzero(sm.egg == e)
+    t = int(sm.egg_tray[e])
+    out = {"egg": int(e), "tray": str(sm.rc.units[t]) if 0 <= t < len(sm.rc.units) else "", "no": int(e - np.flatnonzero(sm.egg_tray == t)[0]) + 1,
+           "x": np.round(pos[0][el], 3).tolist(), "y": np.round(pos[1][el], 3).tolist(),
+           "v": [None if not np.isfinite(x) else round(float(x), 5) for x in v[el]],
+           "grade": (sm.rc.label[el] == gi).astype(int).tolist(), "cut": S["out_el"][el].astype(int).tolist()}
+    G = sm.grid()
+    if G is not None:
+        out["grid"] = G.place[el].tolist()
+    return out
+
+
+def egg_detail(sm: Sample, grade: str, check: str, theta: float, e: int) -> dict:
+    """The map of any one sample egg (the card carries one; the others are asked for when picked)."""
+    sl, sd = sm.side(check, theta), sm.sd(check)
+    if sl is None or sd is None or sm.positions() is None:
+        raise ValueError("이 항목은 맵을 그릴 수 없습니다")
+    if not 0 <= int(e) < sm.n_eggs:
+        raise ValueError("표본에 없는 egg입니다")
+    return egg_map(sm, sm.shares(check, sl[0], sl[1], sd), grade, int(e))
+
+
 def detail(sm: Sample, grade: str, check: str, theta: float, k: float | None = None) -> dict:
     """Everything the definition card needs to recompute its figures in the browser: per egg the
     marginal share for every line, whether the grade occurs, which part of the period it is in;
@@ -635,10 +666,13 @@ def detail(sm: Sample, grade: str, check: str, theta: float, k: float | None = N
 
     c = sm.checks.get(check)
     good_i = sm.rc.good_i
+    eq = S["eq"]                           # per egg: the median and both tails of its values
     out = {"grade": grade, "check": check, "side": side, "limit": limit, "sigma": sd, "lines": [float(k) for k in sm.P["lines"]],
            "with_rule": rule, "cut_off": S["cut"], "burden_target": float(sm.P["burden_target"]),
            "eggs": {"with": w[use].astype(int).tolist(), "val": sm.egg_val[use].astype(int).tolist(),
-                    "grade_n": cnt[use].astype(int).tolist(),
+                    "grade_n": cnt[use].astype(int).tolist(), "id": use.tolist(),
+                    "rate": np.round(cnt[use] / np.maximum(S["n"][use], 1), 5).tolist(),
+                    "q": {n: [float(f"{x:.5g}") for x in col] for n, col in zip(("p5", "p50", "p95"), eq[use].T)},
                     "shares": {str(q): np.round(s[use], 5).tolist() for q, s in S["shares"].items()},
                     "gshares": {str(q): np.round(s[use], 5).tolist() for q, s in S["gshares"].items()}},
            "dist": {"edges": np.round(edges, 6).tolist(), "good": sm.rc.grades[good_i] if 0 <= good_i < len(sm.rc.grades) else "정상",
@@ -655,12 +689,8 @@ def detail(sm: Sample, grade: str, check: str, theta: float, k: float | None = N
         k0 = sorted(S["shares"])[len(S["shares"]) // 2]
         cand = use[w[use]] if w[use].any() else use
         e = int(cand[np.argsort(S["shares"][k0][cand])[int(len(cand) * 0.75) if len(cand) > 3 else -1]])   # a clear but typical affected egg
-        el = np.flatnonzero(sm.egg == e)
-        out["map"] = {"x": np.round(pos[0][el], 3).tolist(), "y": np.round(pos[1][el], 3).tolist(),
-                      "v": [None if not np.isfinite(x) else round(float(x), 5) for x in v[el]],
-                      "grade": (sm.rc.label[el] == gi).astype(int).tolist(), "cut": S["out_el"][el].astype(int).tolist()}
-        if G is not None:
-            out["map"]["grid"] = G.place[el].tolist()
+        out["map"] = egg_map(sm, S, grade, e)
+        out["map"]["i"] = int(np.searchsorted(use, e))          # its place among the eggs listed above
     return out
 
 

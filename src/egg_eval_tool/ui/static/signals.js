@@ -102,7 +102,7 @@ function sigRow(r, i, compact, gp, fold) {
     ${sparkSlot(r, 180, 36)}
     <span class="sds"${tip(`${sigSay(r)}${r.opposite_across_grades ? "<br>다른 등급에서는 반대 방향입니다" : ""}`)}><b class="${up ? "up" : "dn"}">${up ? "▲ 높음" : "▼ 낮음"}</b>${seg5(st)}<small>${STRENGTH[st]}${r.opposite_across_grades ? " · 등급 간 반대" : ""}</small></span>
     <span>${gname(r.group_grade)}</span>
-    ${cap != null ? `<span class="scb2"${tip(`모니터링 정의의 기본값으로 잰 값 (egg 단위${mr.unit === "grid" ? " · 가장 나쁜 그리드" : ""})<br>등급 나온 egg 중 <b>${mpc(cap)}</b> 주의 (포착) · 그 외 egg 중 <b>${mpc(bur)}</b> 주의 (부담)`)}><em>${mpc(cap)}</em><i class="w" style="width:${Math.max(1, cap * 100).toFixed(1)}%"></i><em>${mpc(bur)}</em><i class="o" style="width:${Math.max(1, bur * 100).toFixed(1)}%"></i></span>` : `<span class="dim"${tip(mr ? "이 쌍은 기본 정의가 나오지 않았습니다" : "등급별 상위 후보에만 계산됩니다")}>–</span>`}
+    ${cap != null ? `<span class="scb2"${tip(`모니터링 정의의 기본값으로 잰 값 (egg 단위${mr.unit === "grid" ? " · 가장 나쁜 그리드" : ""})<br>등급 나온 egg 중 <b>${mpc(cap)}</b> 주의 (Warning) · 그 외 egg 중 <b>${mpc(bur)}</b> 주의 (부담)`)}><em>${mpc(cap)}</em><i class="w" style="width:${Math.max(1, cap * 100).toFixed(1)}%"></i><em>${mpc(bur)}</em><i class="o" style="width:${Math.max(1, bur * 100).toFixed(1)}%"></i></span>` : `<span class="dim"${tip(mr ? "이 쌍은 기본 정의가 나오지 않았습니다" : "등급별 상위 후보에만 계산됩니다")}>–</span>`}
     <span class="mg" data-mg="${k}" data-th="${sth(r) || 0}">${r.cached ? "" : `<span class="dim">–</span>`}</span>${contCell(r)}<span>${piDots(r.pi_stability)}</span>
     <span>${dc ? statBadge(dc.status) : mr && mr.similar_to ? `<span class="tag tsim"${tip(`기존 판정항목 ${esc(mr.similar_to)}와 이름이 닮음`)}>유사</span>` : ""}</span></div>`;
 }
@@ -185,7 +185,7 @@ function drawSignals() {
       <button class="fchip${SIG.marg ? " on" : ""}" data-marg${tip("마지널 위험(score C)이 있는 쌍만 · 기준선 안쪽 마지널 구간에 등급 원소가 몰려 있는 항목")}>마지널 구간만</button>
       <span class="sp"></span><label class="ssort">정렬<select data-sort>${Object.entries(SORTS).map(([k, v]) => `<option value="${k}"${SIG.sort === k ? " selected" : ""}>${v[0]}</option>`).join("")}</select></label></div>`;
   const head = `<div class="sh" style="grid-template-columns:${SIG_COLS}"><span>#</span><span>평가항목</span><span>분포 (정상 vs 등급)</span><span>${term("방향 · 세기", "효과 δ")}</span><span>등급</span>
-    <span${tip("모니터링 정의의 기본값으로 잰 값입니다(egg 단위).<br><b>포착</b> 등급 나온 egg 중 주의 / <b>부담</b> 그 외 egg 중 주의<br>포착이 길고 부담이 짧을수록 좋습니다. 등급별 상위 후보에만 계산됩니다")} class="term">포착 / 부담</span>
+    <span${tip("모니터링 정의의 기본값으로 잰 값입니다(egg 단위).<br><b>Warning</b> 등급 나온 egg 중 주의 / <b>부담</b> 그 외 egg 중 주의<br>Warning이 길고 부담이 짧을수록 좋습니다. 등급별 상위 후보에만 계산됩니다")} class="term">Warning / 부담</span>
     <span${tip("등급 원소 중앙값이 기준선에서 얼마나 떨어져 있는지 (정상군 σ 단위)")} class="term">기준선과 거리</span><span${tip("값이 분포와 이어지면 위치와 상관없이 마지널입니다.<br><b>영역형</b> 맵에서 한 영역으로 모임 (더 명확)<br><b>산발형</b> 맵 전체에 무작위로 흩어짐<br>그림은 유형을 나타내는 기호입니다")} class="term">위치 유형</span><span>${term("기간 일관성", "안정성 π")}</span><span>판단</span></div>`;
   const key = `<div class="skey"><span><i class="ln" style="background:${C.teal}"></i>정상</span><span><i class="ln" style="background:${C.coral}"></i>해당 등급</span><span><i class="ln" style="background:${C.amberHi}"></i>기준선</span><span><i style="background:${C.margin}"></i>마지널 구간</span>
     <span class="gk">${mapGlyph("smooth", 16)}영역형 ${mapGlyph("scatter", 16)}산발형 ${mapGlyph("step", 16)}계단형 ${mapGlyph("binary", 16)}급격한 이상치 · 0/1형</span><span class="sp"></span><span class="dim">행을 누르면 근거 · <kbd>↑</kbd><kbd>↓</kbd> 이동</span></div>`;

@@ -381,3 +381,68 @@ def test_cards_are_stored_warmed_and_served_compressed(mon_job):
                 assert resp.status == 204 and resp.read() == b""
     finally:
         httpd.shutdown()
+
+
+def test_card_places_every_egg_and_any_egg_can_be_put_on_the_map(mon_job):
+    """The egg scatter: per egg the median and both tails of its values and its share of the grade;
+    the map of any of those eggs on request."""
+    import urllib.error
+    import urllib.request
+
+    from egg_eval_tool.pipeline.monitor import egg_detail
+    from egg_eval_tool.ui.server import make_server
+
+    d, cfg, mp = mon_job
+    httpd, app = make_server(str(cfg), "127.0.0.1", 0)
+    import threading
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        g, c = mp["regional_grade"], mp["halo"]
+        det = app.monitor_detail(g, c)
+        E = det["eggs"]
+        n = len(E["with"])
+        q = {k: np.array(v, float) for k, v in E["q"].items()}
+        assert set(q) == {"p5", "p50", "p95"} and all(len(v) == n for v in q.values()) and len(E["rate"]) == len(E["id"]) == n
+        assert (q["p5"] <= q["p50"] + 1e-9).all() and (q["p50"] <= q["p95"] + 1e-9).all()
+        rate, cnt = np.array(E["rate"]), np.array(E["grade_n"])
+        assert ((rate > 0) == (cnt > 0)).all() and rate.max() <= 1
+        # the quantiles are those of the egg's own values: checked against the map of the egg the card carries
+        m = det["map"]
+        i = m["i"]
+        assert E["id"][i] == m["egg"] and m["tray"] and m["no"] >= 1
+        v = np.array([x for x in m["v"] if x is not None])
+        assert np.allclose([q[k][i] for k in ("p5", "p50", "p95")], np.quantile(v, [0.05, 0.5, 0.95]), rtol=2e-4)
+        # another egg: the same shape, its own values; its share of the grade is the one listed for it
+        j = int(np.argmax(rate)) if int(np.argmax(rate)) != i else (i + 1) % n
+        with urllib.request.urlopen(f"{base}/api/monitor_egg?grade={g}&check={c}&egg={E['id'][j]}") as resp:
+            other = json.loads(resp.read())
+        assert other["egg"] == E["id"][j] and len(other["x"]) == len(other["v"]) == len(other["grade"]) == len(other["cut"])
+        ov = np.array([x for x in other["v"] if x is not None])
+        assert np.isclose(q["p50"][j], np.median(ov), rtol=2e-4) and sum(other["grade"]) == cnt[j]
+        assert ("grid" in other) == ("grid" in m)
+        for bad in (-1, 10 ** 9):
+            with pytest.raises(urllib.error.HTTPError) as err:
+                urllib.request.urlopen(f"{base}/api/monitor_egg?grade={g}&check={c}&egg={bad}")
+            assert err.value.code == 400
+        sm = app._mon_sample()
+        with pytest.raises(ValueError):
+            egg_detail(sm, g, c, 1.0, sm.n_eggs)
+        mixes = [r for r in app.monitor()["rows"] if r["type"] == "mix"]
+        for r in mixes[:1]:                                      # a mixed definition has no single item to draw
+            with pytest.raises(ValueError):
+                app.monitor_egg(r["group_grade"], r["check_code"], 0)
+    finally:
+        httpd.shutdown()
+
+
+def test_stored_cards_of_an_older_shape_are_not_served(mon_job, monkeypatch):
+    from egg_eval_tool.export import cards
+
+    from egg_eval_tool.config import load_job
+
+    d, cfg, _ = mon_job
+    job = load_job(cfg)
+    tag = cards.card_tag(job)
+    monkeypatch.setattr(cards, "CARD_FORMAT", cards.CARD_FORMAT + 1)
+    assert cards.card_tag(job) != tag

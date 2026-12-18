@@ -34,9 +34,9 @@ MON_STATUS = {"candidate": "후보", "confirmed": "확정", "hold": "보류", "e
 MON_COLS = {"group_grade": "등급", "check_code": "항목", "type": "유형", "side": "기준 쪽", "limit": "판정 기준",
             "line_k": "선 위치(σ 안쪽)", "line": "모니터링 선", "alert": "egg 주의 기준(마지널 비율)", "eggs": "egg 수",
             "eggs_with": "등급 나온 egg", "share_with": "마지널 비율(등급 나온 egg)", "share_without": "마지널 비율(그 외)",
-            "capture": "포착률", "burden": "부담률", "lift": "농축 배수", "val_capture": "검증 포착률",
+            "capture": "Warning률", "burden": "부담률", "lift": "농축 배수", "val_capture": "검증 Warning률",
             "val_burden": "검증 부담률", "cut_off": "분포와 끊긴 값 비율", "position": "위치 유형", "grid_type": "그리드 유형", "unit": "권장 단위",
-            "g_line_k": "그리드 단위 선 위치", "g_alert": "그리드 단위 주의 기준", "g_capture": "그리드 단위 포착률",
+            "g_line_k": "그리드 단위 선 위치", "g_alert": "그리드 단위 주의 기준", "g_capture": "그리드 단위 Warning률",
             "g_burden": "그리드 단위 부담률", "mate_with": "등급 그리드의 나머지 원소 마지널 비율",
             "mate_expected": "같은 egg의 다른 그리드", "note": "비고"}
 
@@ -62,8 +62,8 @@ def monitor_sheets(job: Job) -> dict[str, pd.DataFrame]:
             rows.append({"등급": g, "항목": c, "판단": MON_STATUS.get(v.get("status"), ""), "유형": MON_TYPE.get(v.get("type"), ""),
                          "기준 쪽": {"upper": "상한", "lower": "하한"}.get(v.get("side"), ""),
                          "단위": {"egg": "egg 전체", "grid": "가장 나쁜 그리드"}.get(v.get("unit"), ""), "선 위치(σ 안쪽)": v.get("line_k"),
-                         "모니터링 선": v.get("line"), "egg 주의 기준": v.get("alert"), "포착률": v.get("capture"),
-                         "부담률": v.get("burden"), "검증 포착률": v.get("val_capture"), "검증 부담률": v.get("val_burden"),
+                         "모니터링 선": v.get("line"), "egg 주의 기준": v.get("alert"), "Warning률": v.get("capture"),
+                         "부담률": v.get("burden"), "검증 Warning률": v.get("val_capture"), "검증 부담률": v.get("val_burden"),
                          "메모": v.get("memo", ""),
                          "판단 시각": time.strftime("%Y-%m-%d %H:%M", time.localtime(v.get("updated", 0)))})
         out["확정 목록"] = pd.DataFrame(rows)
