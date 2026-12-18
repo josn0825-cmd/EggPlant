@@ -393,7 +393,7 @@ function paintMon() {
   const hasQ = !det.mix && E.q && E.rate, both = !det.mix && det.dist.lower != null && det.dist.upper != null;
   const curveBox = `<div class="mbox qb"><h4>Warning 곡선<small>주의 기준을 옮길 때의 득실 · 곡선을 누르면 그 기준으로</small></h4><div id="mroc"></div></div>`;
   const mapBox = det.map ? `<div class="mbox qd"><h4>egg 한 장에서 본 모습<span class="megg" id="megg"></span></h4><div id="mmap"></div></div>` : "";
-  const scBox = hasQ ? `<div class="mbox qc"><h4>egg별 값과 등급 비율<small>점 = egg${det.map ? " · 누르면 맵 · 끌거나 Shift+클릭으로 여러 개" : ""}</small>
+  const scBox = hasQ ? `<div class="mbox qc"><h4>egg별 값 · 등급[%]<small>점 = egg${det.map ? " · 누르면 맵 · 끌거나 Shift+클릭으로 여러 개" : ""}</small>
       <span class="seg mini mxm" id="mxm"><button class="${MON_XMODE === "tail" ? "on" : ""}" data-m="tail"${tip(both ? "egg의 중앙값을 점으로, 양쪽 꼬리(p5 · p95)까지를 띠로 그리고<br>꼬리값으로 본 반응 곡선을 양쪽에 그립니다" : "egg 값의 한계 쪽 꼬리(상위 또는 하위 5%)를 점으로 그립니다.<br>일부 구역만 한계로 밀린 egg도 드러납니다")}>${both ? "양쪽 꼬리" : "꼬리값"}</button><button class="${MON_XMODE === "med" ? "on" : ""}" data-m="med"${tip("egg 값의 중앙값을 점으로 그립니다. egg 전체가 밀린 경우만 드러납니다")}>중앙값</button></span></h4>
       <div id="mscat"></div></div>` : "";
   el.innerHTML = monHead(r) + (monOpen(r) ? `<div class="mwhy">${monWhy(r)}</div>` : "") + ctl + (det.mix ? partsTbl + curveBox : `<div class="mquad ${mapBox ? "" : "nomap"} ${scBox ? "" : "nosc"}">
@@ -618,23 +618,23 @@ function drawMonScatter(det, line, share) {
       : curve(tail, "", "구간 평균", up);
   const yt = [0, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.4, 0.7, 1].filter((p) => p <= ymax), keep = [];
   yt.forEach((p) => { if (!keep.length || Y(keep[keep.length - 1]) - Y(p) >= 22) keep.push(p); });
-  const grid = keep.map((p) => `<line class="gr" x1="${L}" x2="${W - R}" y1="${Y(p).toFixed(1)}" y2="${Y(p).toFixed(1)}"/><text class="ax" x="${L - 6}" y="${(Y(p) + 3.5).toFixed(1)}" text-anchor="end">${(p * 100).toFixed(p && p < 0.01 ? 1 : 0)}%</text>`).join("");
+  const grid = keep.map((p) => `<line class="gr" x1="${L}" x2="${W - R}" y1="${Y(p).toFixed(1)}" y2="${Y(p).toFixed(1)}"/><text class="ax" x="${L - 6}" y="${(Y(p) + 3.5).toFixed(1)}" text-anchor="end">${(p * 100).toFixed(p && p < 0.01 ? 1 : 0)}</text>`).join("");
   const xt = niceTicks(lo, hi, 6).filter((t) => t >= lo && t <= hi).map((t) => `<text class="ax" x="${X(t).toFixed(1)}" y="${H - B + 14}" text-anchor="middle">${fmt(t, 3)}</text>`).join("");
   const vl = (v, cls, label, dy) => (v == null || v < lo || v > hi ? "" : `<line class="${cls}" x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="${T}" y2="${H - B}"/><text class="vl ${cls}" x="${(X(v) + (X(v) > W * 0.7 ? -5 : 5)).toFixed(1)}" y="${T + 12 + dy}" text-anchor="${X(v) > W * 0.7 ? "end" : "start"}">${label}</text>`);
   const edge = both && !farIn ? `<text class="vl lim" x="${up ? L + 5 : W - R - 5}" y="${T + 12}" text-anchor="${up ? "start" : "end"}">${up ? `← 판정 하한 ${fmt(far, 4)}` : `판정 상한 ${fmt(far, 4)} →`}</text>` : "";
   const lims = (up || both ? vl(D.upper, "lim", "판정 상한", 0) : "") + (!up || both ? vl(D.lower, "lim", "판정 하한", 0) : "") + edge;
-  const xl = tailMode ? (both ? "egg의 값 · 점 = 중앙값, 옅은 점 = 양쪽 꼬리 (p5 · p95)" : `egg의 값 · 점 = ${up ? "상위 5% 꼬리 (p95)" : "하위 5% 꼬리 (p5)"}`) : "egg의 값 · 점 = 중앙값";
+  const xl = tailMode ? (both ? "egg별 값 (점 = 중앙값 · 옅은 점 = p5, p95)" : `egg별 값 (점 = ${up ? "p95 · 상위 5% 꼬리" : "p5 · 하위 5% 꼬리"})`) : "egg별 값 (점 = 중앙값)";
   box.innerHTML = `<div class="mscw"><svg class="mscat" viewBox="0 0 ${W} ${H}">
       <rect class="pl" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/>${grid}${xt}
       <text class="at" x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">${xl}</text>
-      <text class="at" x="12" y="${(T + H - B) / 2}" text-anchor="middle" transform="rotate(-90 12 ${(T + H - B) / 2})">egg의 ${esc(det.grade)} 비율</text>
+      <text class="at" x="12" y="${(T + H - B) / 2}" text-anchor="middle" transform="rotate(-90 12 ${(T + H - B) / 2})">egg별 ${esc(det.grade)}[%]</text>
       <g id="mscurve">${curves}</g>${lims}${vl(line, "mon", "모니터링선", 15)}<g id="mschov"></g><g id="mscsel"></g><rect id="mscrub" class="rub" style="display:none"/>
       <rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></svg></div><div class="mcap2" id="msccap"></div>`;
   box.querySelector(".mscw").prepend(cv);
   // the two groups the definition makes: eggs that get a warning and the rest
   let no = 0, so = 0, ni = 0, si = 0;
   idx.forEach((i) => { if (flag(i)) { no++; so += y[i]; } else { ni++; si += y[i]; } });
-  $("#msccap").innerHTML = `<span class="mleg scl"><span><i class="f"></i>주의 egg <b>${no.toLocaleString()}개</b>${no ? ` · ${esc(det.grade)} 비율 평균 <b>${mpc1(so / no)}</b>` : ""}</span><span><i class="u"></i>그 외 <b>${ni.toLocaleString()}개</b>${ni ? ` · 평균 <b>${mpc1(si / ni)}</b>` : ""}</span></span>`;
+  $("#msccap").innerHTML = `<span class="mleg scl"><span><i class="f"></i>주의 egg <b>${no.toLocaleString()}개</b>${no ? ` · ${esc(det.grade)} 평균 <b>${mpc1(so / no)}</b>` : ""}</span><span><i class="u"></i>그 외 <b>${ni.toLocaleString()}개</b>${ni ? ` · 평균 <b>${mpc1(si / ni)}</b>` : ""}</span></span>`;
   // nearest egg under the pointer: named on hover, put on the map on a press
   const svg = box.querySelector("svg"), hit = box.querySelector(".hit"), T0 = $("#tooltip");
   const near = (ev) => {
@@ -653,7 +653,7 @@ function drawMonScatter(det, line, share) {
     $("#mschov").innerHTML = i < 0 ? "" : `<line class="hovb" x1="${X(b0[i]).toFixed(1)}" x2="${X(b1[i]).toFixed(1)}" y1="${Y(y[i]).toFixed(1)}" y2="${Y(y[i]).toFixed(1)}"/><circle class="hovc" cx="${X(px[i]).toFixed(1)}" cy="${Y(y[i]).toFixed(1)}" r="5"/>`;
     if (i < 0) { if (T0) T0.style.display = "none"; return; }
     if (T0) {
-      T0.innerHTML = `<b>${esc(det.grade)} 비율 ${mpc1(y[i])}</b>${flag(i) ? ` · <b>주의</b>` : ""}${share && share[i] != null ? `<br>마지널 비율 ${mpc1(share[i])}` : ""}<br>중앙값 ${fmt(Q.p50[i], 4)} · p5 ${fmt(Q.p5[i], 4)} · p95 ${fmt(Q.p95[i], 4)}<br><small>띠 = 이 egg의 값이 퍼진 범위 (${tailMode && !both ? "중앙값 – 꼬리" : "p5 – p95"})</small>${det.map ? (can(i) ? "<br><small>누르면 이 egg의 맵 · Shift+클릭으로 함께 선택</small>" : "<br><small>데모에는 이 egg의 맵이 없습니다</small>") : ""}`;
+      T0.innerHTML = `<b>${esc(det.grade)} ${mpc1(y[i])}</b>${flag(i) ? ` · <b>주의</b>` : ""}${share && share[i] != null ? `<br>마지널 ${mpc1(share[i])}` : ""}<br>중앙값 ${fmt(Q.p50[i], 4)} · p5 ${fmt(Q.p5[i], 4)} · p95 ${fmt(Q.p95[i], 4)}<br><small>띠 = 이 egg의 값이 퍼진 범위 (${tailMode && !both ? "중앙값 – 꼬리" : "p5 – p95"})</small>${det.map ? (can(i) ? "<br><small>누르면 이 egg의 맵 · Shift+클릭으로 함께 선택</small>" : "<br><small>데모에는 이 egg의 맵이 없습니다</small>") : ""}`;
       T0.style.display = "block"; T0.style.left = Math.min(ev.clientX + 16, innerWidth - T0.offsetWidth - 10) + "px"; T0.style.top = Math.min(ev.clientY + 16, innerHeight - T0.offsetHeight - 10) + "px";
     }
   };
@@ -729,16 +729,16 @@ function drawMonRoc(det, x, w, cur) {
     if (E.q) { const m = monRoc(E.q.p50.map((v) => (v == null ? null : det.side === "upper" ? v : -v)), w); if (m) med = `<path class="med" d="${path(m)}"/>`; }
   }
   const tx = niceTicks(0, xmax, 4).filter((t) => t >= 0 && t <= xmax + 1e-9);
-  const gx = tx.map((t) => `<text class="ax" x="${X(t).toFixed(1)}" y="${H - B + 14}" text-anchor="middle">${(t * 100).toFixed(0)}%</text>`).join("");
-  const gy = [0, 0.25, 0.5, 0.75, 1].map((t) => `<line class="gr" x1="${L}" x2="${W - R}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}"/><text class="ax" x="${L - 6}" y="${(Y(t) + 3.5).toFixed(1)}" text-anchor="end">${t * 100}%</text>`).join("");
+  const gx = tx.map((t) => `<text class="ax" x="${X(t).toFixed(1)}" y="${H - B + 14}" text-anchor="middle">${(t * 100).toFixed(0)}</text>`).join("");
+  const gy = [0, 0.25, 0.5, 0.75, 1].map((t) => `<line class="gr" x1="${L}" x2="${W - R}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}"/><text class="ax" x="${L - 6}" y="${(Y(t) + 3.5).toFixed(1)}" text-anchor="end">${t * 100}</text>`).join("");
   const ok = isFinite(cur.bur) && isFinite(cur.cap), cx = ok ? X(Math.min(cur.bur, xmax)) : 0, cy = ok ? Y(cur.cap) : 0;
   const tg = det.burden_target, tgl = tg != null && tg <= xmax ? `<line class="tg" x1="${X(tg).toFixed(1)}" x2="${X(tg).toFixed(1)}" y1="${T}" y2="${H - B}"/><text class="ax" x="${(X(tg) + 4).toFixed(1)}" y="${H - B - 5}">부담 목표</text>` : "";
   box.innerHTML = `<svg class="mroc" viewBox="0 0 ${W} ${H}"><rect class="pl" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/>${gy}${gx}${tgl}
       <line class="rnd" x1="${X(0)}" y1="${Y(0)}" x2="${X(xmax)}" y2="${Y(xmax)}"/>
       ${others}${med}<path class="cur" d="${path(main)}"/>
       ${ok ? `<circle class="now" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5.5"/>` : ""}
-      <text class="at" x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">부담률 (그 외 egg 중 주의)</text>
-      <text class="at" x="11" y="${(T + H - B) / 2}" text-anchor="middle" transform="rotate(-90 11 ${(T + H - B) / 2})">Warning률</text>
+      <text class="at" x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">부담률[%]</text>
+      <text class="at" x="11" y="${(T + H - B) / 2}" text-anchor="middle" transform="rotate(-90 11 ${(T + H - B) / 2})">Warning률[%]</text>
       <rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></svg>
     <div class="mcap2">${ok ? `지금 기준 · 부담 <b>${mpc(cur.bur, cur.bur < 0.1 ? 1 : 0)}</b> → Warning <b>${mpc(cur.cap)}</b>` : ""}</div>
     <div class="mleg rocl"><span><i class="c"></i>${det.mix ? "혼합 지수" : `${MON.k}σ 선`}</span>${others ? `<span><i class="o"></i>다른 선</span>` : ""}${med ? `<span><i class="d"></i>중앙값만으로</span>` : ""}<span><i class="r"></i>무작위</span></div>`;
