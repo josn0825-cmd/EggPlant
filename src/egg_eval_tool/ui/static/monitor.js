@@ -592,10 +592,12 @@ function drawMonScatter(det, line, share) {
   // marks on a canvas (there may be thousands), everything that is read or pressed on the layer above
   const cv = document.createElement("canvas"), sc = 2; cv.width = W * sc; cv.height = H * sc;
   const g = cv.getContext("2d"); g.scale(sc, sc); g.save(); g.beginPath(); g.rect(L, T, W - L - R, H - T - B); g.clip();
-  const faint = Math.max(0.03, Math.min(0.16, 14 / idx.length));
-  g.fillStyle = `rgba(102,96,92,${faint.toFixed(3)})`;
-  idx.forEach((i) => { const a = X(b0[i]), b = X(b1[i]); g.fillRect(a, Y(y[i]) - 2.5, Math.max(b - a, 1), 5); });
-  if (both && tailMode) { g.fillStyle = "rgba(102,96,92,.32)"; idx.forEach((i) => { [Q.p5[i], Q.p95[i]].forEach((v) => { g.beginPath(); g.arc(X(v), Y(y[i]), 1.3, 0, 6.3); g.fill(); }); }); }
+  // Only the points. The spread of values inside an egg (its band) is drawn for one egg at a time: the one under
+  // the pointer and the one on the map. Drawn for every egg at once the bands pile up and say nothing.
+  if (both && tailMode) {      // both limits: the two tails as faint points of their own, under their curves
+    g.fillStyle = `rgba(0,145,156,${Math.max(0.14, Math.min(0.34, 90 / idx.length)).toFixed(2)})`;
+    idx.forEach((i) => { [Q.p5[i], Q.p95[i]].forEach((v) => { g.beginPath(); g.arc(X(v), Y(y[i]), 1.5, 0, 6.3); g.fill(); }); });
+  }
   // eggs at or over the alert level (the ones that get a warning) in the line's colour, the rest grey
   const flag = (i) => share && share[i] != null && share[i] >= MON.alert, al = Math.max(0.4, Math.min(0.75, 260 / idx.length));
   g.fillStyle = `rgba(102,96,92,${al.toFixed(2)})`;
@@ -621,12 +623,12 @@ function drawMonScatter(det, line, share) {
   const vl = (v, cls, label, dy) => (v == null || v < lo || v > hi ? "" : `<line class="${cls}" x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="${T}" y2="${H - B}"/><text class="vl ${cls}" x="${(X(v) + (X(v) > W * 0.7 ? -5 : 5)).toFixed(1)}" y="${T + 12 + dy}" text-anchor="${X(v) > W * 0.7 ? "end" : "start"}">${label}</text>`);
   const edge = both && !farIn ? `<text class="vl lim" x="${up ? L + 5 : W - R - 5}" y="${T + 12}" text-anchor="${up ? "start" : "end"}">${up ? `← 판정 하한 ${fmt(far, 4)}` : `판정 상한 ${fmt(far, 4)} →`}</text>` : "";
   const lims = (up || both ? vl(D.upper, "lim", "판정 상한", 0) : "") + (!up || both ? vl(D.lower, "lim", "판정 하한", 0) : "") + edge;
-  const xl = tailMode ? (both ? "egg의 값 · 점 = 중앙값, 띠 = 양쪽 꼬리 (p5 – p95)" : `egg의 값 · 점 = ${up ? "상위 5% 꼬리 (p95)" : "하위 5% 꼬리 (p5)"}, 띠 = 중앙값까지`) : "egg의 값 · 점 = 중앙값, 띠 = p5 – p95";
+  const xl = tailMode ? (both ? "egg의 값 · 점 = 중앙값, 옅은 점 = 양쪽 꼬리 (p5 · p95)" : `egg의 값 · 점 = ${up ? "상위 5% 꼬리 (p95)" : "하위 5% 꼬리 (p5)"}`) : "egg의 값 · 점 = 중앙값";
   box.innerHTML = `<div class="mscw"><svg class="mscat" viewBox="0 0 ${W} ${H}">
       <rect class="pl" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/>${grid}${xt}
       <text class="at" x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle">${xl}</text>
       <text class="at" x="12" y="${(T + H - B) / 2}" text-anchor="middle" transform="rotate(-90 12 ${(T + H - B) / 2})">egg의 ${esc(det.grade)} 비율</text>
-      <g id="mscurve">${curves}</g>${lims}${vl(line, "mon", "모니터링선", 15)}<g id="mscsel"></g><rect id="mscrub" class="rub" style="display:none"/>
+      <g id="mscurve">${curves}</g>${lims}${vl(line, "mon", "모니터링선", 15)}<g id="mschov"></g><g id="mscsel"></g><rect id="mscrub" class="rub" style="display:none"/>
       <rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></svg></div><div class="mcap2" id="msccap"></div>`;
   box.querySelector(".mscw").prepend(cv);
   // the two groups the definition makes: eggs that get a warning and the rest
@@ -648,19 +650,20 @@ function drawMonScatter(det, line, share) {
   hit.onmousemove = (ev) => {
     if (drag) return;
     const i = near(ev); hit.style.cursor = i >= 0 ? "pointer" : "crosshair";
+    $("#mschov").innerHTML = i < 0 ? "" : `<line class="hovb" x1="${X(b0[i]).toFixed(1)}" x2="${X(b1[i]).toFixed(1)}" y1="${Y(y[i]).toFixed(1)}" y2="${Y(y[i]).toFixed(1)}"/><circle class="hovc" cx="${X(px[i]).toFixed(1)}" cy="${Y(y[i]).toFixed(1)}" r="5"/>`;
     if (i < 0) { if (T0) T0.style.display = "none"; return; }
     if (T0) {
-      T0.innerHTML = `<b>${esc(det.grade)} 비율 ${mpc1(y[i])}</b>${flag(i) ? ` · <b>주의</b>` : ""}${share && share[i] != null ? `<br>마지널 비율 ${mpc1(share[i])}` : ""}<br>중앙값 ${fmt(Q.p50[i], 4)} · p5 ${fmt(Q.p5[i], 4)} · p95 ${fmt(Q.p95[i], 4)}${det.map ? (can(i) ? "<br><small>누르면 이 egg의 맵 · Shift+클릭으로 함께 선택</small>" : "<br><small>데모에는 이 egg의 맵이 없습니다</small>") : ""}`;
+      T0.innerHTML = `<b>${esc(det.grade)} 비율 ${mpc1(y[i])}</b>${flag(i) ? ` · <b>주의</b>` : ""}${share && share[i] != null ? `<br>마지널 비율 ${mpc1(share[i])}` : ""}<br>중앙값 ${fmt(Q.p50[i], 4)} · p5 ${fmt(Q.p5[i], 4)} · p95 ${fmt(Q.p95[i], 4)}<br><small>띠 = 이 egg의 값이 퍼진 범위 (${tailMode && !both ? "중앙값 – 꼬리" : "p5 – p95"})</small>${det.map ? (can(i) ? "<br><small>누르면 이 egg의 맵 · Shift+클릭으로 함께 선택</small>" : "<br><small>데모에는 이 egg의 맵이 없습니다</small>") : ""}`;
       T0.style.display = "block"; T0.style.left = Math.min(ev.clientX + 16, innerWidth - T0.offsetWidth - 10) + "px"; T0.style.top = Math.min(ev.clientY + 16, innerHeight - T0.offsetHeight - 10) + "px";
     }
   };
-  hit.onmouseleave = () => { if (T0) T0.style.display = "none"; };
+  hit.onmouseleave = () => { if (T0) T0.style.display = "none"; $("#mschov").innerHTML = ""; };
   hit.onmousedown = (ev) => {
     if (!det.map || ev.button !== 0) return;
     const p0 = pt(ev), rb = $("#mscrub"); drag = { p0, moved: false }; ev.preventDefault();
     const move = (e) => {
       const p = pt(e); if (!drag.moved && Math.hypot(p[0] - p0[0], p[1] - p0[1]) < 5) return;
-      drag.moved = true; if (T0) T0.style.display = "none";
+      drag.moved = true; if (T0) T0.style.display = "none"; $("#mschov").innerHTML = "";
       const x0 = Math.max(L, Math.min(p0[0], p[0])), x1 = Math.min(W - R, Math.max(p0[0], p[0])), y0 = Math.max(T, Math.min(p0[1], p[1])), y1 = Math.min(H - B, Math.max(p0[1], p[1]));
       drag.box = [x0, y0, x1, y1]; rb.setAttribute("x", x0); rb.setAttribute("y", y0); rb.setAttribute("width", Math.max(x1 - x0, 0)); rb.setAttribute("height", Math.max(y1 - y0, 0)); rb.style.display = "block";
     };
