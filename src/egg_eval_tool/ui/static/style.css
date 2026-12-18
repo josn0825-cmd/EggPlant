@@ -1118,6 +1118,3 @@ aside .credit.hide { display: none; } aside .credit:not(.hide) + .foot { margin-
 .mclr { border: 1px solid var(--line-2); background: var(--panel); border-radius: 6px; font: 500 11.5px var(--sans); color: var(--ink-2); padding: 3px 8px; cursor: pointer; } .mclr:hover { background: var(--panel-2); color: var(--ink); }
 .mscat .pk { fill: none; stroke: var(--ink); stroke-width: 1.5; } .mscat .rub { fill: rgba(51,48,46,.07); stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 4 3; pointer-events: none; }
 .mscat .hit { cursor: crosshair; }
-
-/* ---- scatter: the egg under the pointer shows the spread of its values ---- */
-.mscat .hovb { stroke: var(--ink); stroke-width: 3; opacity: .32; stroke-linecap: round; pointer-events: none; } .mscat .hovc { fill: none; stroke: var(--ink); stroke-width: 1.4; opacity: .7; pointer-events: none; }
