@@ -195,6 +195,21 @@ function impactTable(rows) {
 }
 
 /* ------------------------------------------------------------ header */
+/* the source credit at the foot of the sidebar (ui.credit in the job file): a reference line, quieter than the app's own name.
+   One line; when the names are long the type steps down until it fits. */
+let CREDIT_KEY = null;
+function paintCredit(c) {
+  const el = $("#credit"); if (!el) return;
+  const key = JSON.stringify(c || null); if (key === CREDIT_KEY) return; CREDIT_KEY = key;
+  if (!c || !c.name) { el.className = "credit hide"; el.innerHTML = ""; el.removeAttribute("data-tip"); return; }
+  el.className = "credit";
+  el.setAttribute("data-tip", `<b>${esc(c.label)} ${esc(c.name)}</b><br>DB 조회에 ${esc(c.name)} 패키지를 사용합니다${c.by ? `<br>by ${esc(c.by)}` : ""}`);
+  el.setAttribute("data-tip-up", "");
+  el.innerHTML = `<span class="sck">${esc(c.label)}</span><span class="scw"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C9 6.5 4 9.5 4 14a4 4 0 0 0 7 2.6c-.2 1.9-.9 3.4-2 4.4h6c-1.1-1-1.8-2.5-2-4.4A4 4 0 0 0 20 14c0-4.500-5-7.500-8-12z"/></svg>${esc(c.name)}</span>${c.by ? `<span class="scn"><i>by</i>${esc(c.by)}</span>` : ""}`;
+  const fit = () => { let z = 1; el.style.setProperty("--cz", z); while (el.scrollWidth > el.clientWidth + 0.5 && z > 0.72) { z -= 0.04; el.style.setProperty("--cz", z.toFixed(2)); } };
+  fit(); if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+}
+
 async function refreshHeader(have) {
   try {
     STATUS = have && have.status ? have : await api.get("/api/status");
@@ -213,6 +228,7 @@ async function refreshHeader(have) {
     if (live) $("#nest").innerHTML = `${eggGauge(frac, 34, gcol)}<div class="nt"><b>${fmt(frac * 100, 0)}%</b><small>${STATE[s] || s}${s === "running" && left != null ? ` · ${hm(left)} 남음` : ""}</small></div>`;
     document.title = (live ? `${fmt(frac * 100, 0)}% · ` : "") + "Egg Plant";
     $("#foot").textContent = `job ${STATUS.job_id}`;
+    paintCredit(STATUS.credit);
     $("#ver").textContent = `v${STATUS.version} · M4`;
   } catch (e) { /* server restarting */ }
 }
