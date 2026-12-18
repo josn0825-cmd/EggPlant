@@ -146,3 +146,34 @@ def test_first_status_is_quick_and_a_reload_keeps_what_was_read(job_dir):
     orig2 = app.job.criteria.list_checks
     app.job.criteria.list_checks = lambda: (calls.append(1), orig2())[1]
     assert app.status()["catalog_ready"] and app.job.checks() and calls == []
+
+
+def test_evidence_views_load_together(tmp_path, monkeypatch):
+    """Two callers at once (the start-up warm-up and the first screen): neither sees an index without its curves."""
+    import pandas as pd
+
+    from egg_eval_tool.export import evidence_cache as ec
+
+    keys = [f"g{i:04d}|c" for i in range(40)]
+    pd.DataFrame({"key": keys}).to_parquet(tmp_path / "evidence_index.parquet")
+    pd.DataFrame([{"key": k, "group": g, "bin": b, "lo": 0.0, "hi": 1.0, "share": 0.5, "count": 1}
+                  for k in keys for g in ("good", "grade") for b in (0, 1)]).to_parquet(tmp_path / "evidence_dist.parquet")
+    pd.DataFrame({"key": keys, "week": 1, "effect": 0.0, "se": 0.0, "n": 1}).to_parquet(tmp_path / "evidence_trend.parquet")
+    for t in ec.TABLES:
+        assert (tmp_path / f"{t}.parquet").exists()
+    cache = ec.EvidenceCache(tmp_path)
+    orig, gate = pd.read_parquet, threading.Event()
+
+    def slow(p, *a, **k):
+        if "dist" in str(p):
+            gate.set()
+            time.sleep(0.15)
+        return orig(p, *a, **k)
+
+    monkeypatch.setattr(ec.pd, "read_parquet", slow)
+    t = threading.Thread(target=cache.keys)
+    t.start()
+    gate.wait(5)
+    ks = cache.keys()                                      # arrives while the first load is under way
+    assert ks and all(k in cache.dist and k in cache.trend for k in ks)
+    t.join()

@@ -195,8 +195,8 @@ function impactTable(rows) {
 }
 
 /* ------------------------------------------------------------ header */
-/* the source credit at the foot of the sidebar (ui.credit in the job file): a reference line, quieter than the app's own name.
-   One line; when the names are long the type steps down until it fits. */
+/* the source credit at the foot of the sidebar (ui.credit in the job file): a reference line, quieter than the app's own name,
+   set in the app's own type. One line; when the names are long the type steps down until it fits. */
 let CREDIT_KEY = null;
 function paintCredit(c) {
   const el = $("#credit"); if (!el) return;
@@ -205,8 +205,12 @@ function paintCredit(c) {
   el.className = "credit";
   el.setAttribute("data-tip", `<b>${esc(c.label)} ${esc(c.name)}</b><br>DB 조회에 ${esc(c.name)} 패키지를 사용합니다${c.by ? `<br>by ${esc(c.by)}` : ""}`);
   el.setAttribute("data-tip-up", "");
-  el.innerHTML = `<span class="sck">${esc(c.label)}</span><span class="scw"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C9 6.5 4 9.5 4 14a4 4 0 0 0 7 2.6c-.2 1.9-.9 3.4-2 4.4h6c-1.1-1-1.8-2.5-2-4.4A4 4 0 0 0 20 14c0-4.500-5-7.500-8-12z"/></svg>${esc(c.name)}</span>${c.by ? `<span class="scn"><i>by</i>${esc(c.by)}</span>` : ""}`;
-  const fit = () => { let z = 1; el.style.setProperty("--cz", z); while (el.scrollWidth > el.clientWidth + 0.5 && z > 0.72) { z -= 0.04; el.style.setProperty("--cz", z.toFixed(2)); } };
+  el.innerHTML = `<span class="sck">${esc(c.label)}</span><span class="scw">${esc(c.name)}</span><span class="scm" aria-hidden="true">${esc(c.name.slice(0, 1).toUpperCase())}</span>${c.by ? `<span class="scn">${esc(c.by)}</span>` : ""}`;
+  const fit = () => {
+    let z = 1; el.classList.remove("clip"); el.style.setProperty("--cz", z);
+    while (el.scrollWidth > el.clientWidth + 0.5 && z > 0.72) { z -= 0.04; el.style.setProperty("--cz", z.toFixed(2)); }
+    el.classList.toggle("clip", el.scrollWidth > el.clientWidth + 0.5);          // still too long: the names end in an ellipsis (the tip has them in full)
+  };
   fit(); if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
 }
 

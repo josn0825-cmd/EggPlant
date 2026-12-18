@@ -15,6 +15,7 @@ Size: ~ findings x (2 x bins + weeks) rows, e.g. 500 x (2 x 28 + 52) = 54k rows,
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -126,6 +127,7 @@ class EvidenceCache:
 
     def __init__(self, directory: Path):
         self.dir = directory
+        self._lock = threading.Lock()
         self._mtime = None
         self.index: dict[str, dict] = {}
         self.dist: dict[str, dict] = {}
@@ -138,20 +140,26 @@ class EvidenceCache:
         mt = max((self.dir / f"{t}.parquet").stat().st_mtime for t in TABLES)
         if mt == self._mtime:
             return
-        idx = pd.read_parquet(self.dir / "evidence_index.parquet")
-        dist = pd.read_parquet(self.dir / "evidence_dist.parquet")
-        trend = pd.read_parquet(self.dir / "evidence_trend.parquet")
-        self.index = {r["key"]: r for r in idx.to_dict("records")}
-        self.dist = {}
-        for key, d in dist.groupby("key"):
-            g = d[d["group"] == "good"].sort_values("bin")
-            x = d[d["group"] == "grade"].sort_values("bin")
-            self.dist[key] = {"lo": g["lo"].tolist() or x["lo"].tolist(), "hi": g["hi"].tolist() or x["hi"].tolist(),
-                              "good": g["share"].round(6).tolist(), "grade": x["share"].round(6).tolist(),
-                              "n_good": g["count"].tolist(), "n_grade": x["count"].tolist()}
-        self.trend = {k: t.sort_values("week")[["week", "effect", "se", "n"]].to_dict("records")
+        # one reader at a time, and the three views change together: a second caller (the start-up
+        # warm-up and the first screen ask at the same moment) never sees an index without its curves
+        with self._lock:
+            if mt == self._mtime:
+                return
+            idx = pd.read_parquet(self.dir / "evidence_index.parquet")
+            dist = pd.read_parquet(self.dir / "evidence_dist.parquet")
+            trend = pd.read_parquet(self.dir / "evidence_trend.parquet")
+            index = {r["key"]: r for r in idx.to_dict("records")}
+            curves = {}
+            for key, d in dist.groupby("key"):
+                g = d[d["group"] == "good"].sort_values("bin")
+                x = d[d["group"] == "grade"].sort_values("bin")
+                curves[key] = {"lo": g["lo"].tolist() or x["lo"].tolist(), "hi": g["hi"].tolist() or x["hi"].tolist(),
+                               "good": g["share"].round(6).tolist(), "grade": x["share"].round(6).tolist(),
+                               "n_good": g["count"].tolist(), "n_grade": x["count"].tolist()}
+            trends = {k: t.sort_values("week")[["week", "effect", "se", "n"]].to_dict("records")
                       for k, t in trend.groupby("key")}
-        self._mtime = mt
+            self.index, self.dist, self.trend = index, curves, trends
+            self._mtime = mt
 
     def keys(self) -> list[str]:
         self._load()
