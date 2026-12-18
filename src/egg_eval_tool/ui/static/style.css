@@ -2,10 +2,6 @@
   src: url("/static/fonts/PretendardVariable.woff2") format("woff2-variations"); }
 @font-face { font-family: "Geist Mono"; font-weight: 100 900; font-style: normal; font-display: swap;
   src: url("/static/fonts/GeistMono-Variable.woff2") format("woff2-variations"); }
-/* the source credit only: fetched when a credit is set */
-@font-face { font-family: "Fraunces"; font-weight: 600; font-style: italic; font-display: swap; src: url("/static/fonts/Fraunces-600-Italic.woff2") format("woff2"); }
-@font-face { font-family: "Caveat"; font-weight: 500; font-style: normal; font-display: swap; src: url("/static/fonts/Caveat-500.woff2") format("woff2"); }
-@font-face { font-family: "Nanum Pen Script"; font-weight: 400; font-style: normal; font-display: swap; src: url("/static/fonts/NanumPenScript.woff2") format("woff2"); }
 
 :root {
   --good: #1f9d55; --bad: #d64545;
@@ -1058,15 +1054,16 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .rcline.wait > i { background: var(--s4, #e8a13a); animation: rcPulse .7s ease-in-out infinite; } .rcline.wait { color: var(--ink); font-weight: 600; }
 .rcline.hold > i { background: var(--s4, #e8a13a); } .rcline.warn > i { background: var(--lo); } .rcline.warn { color: var(--lo-ink); }
 
-/* ---- source credit: a seed-packet label at the foot of the sidebar, one quiet line ---- */
-aside .credit { --cz: 1; flex: none; margin: auto 2px 2px; padding: 7px 9px 6px; border: 1px dashed rgba(70,50,40,.22); border-radius: 11px;
-  display: flex; align-items: baseline; gap: calc(5px * var(--cz)); white-space: nowrap; overflow: hidden; cursor: default; }
+/* ---- source credit: a small nameplate at the foot of the sidebar, one quiet line in the app's own type ---- */
+aside .credit { --cz: 1; flex: none; margin: auto 2px 2px; padding: 7px 10px; border: 1px solid rgba(70,50,40,.16); border-radius: 6px;
+  display: flex; align-items: center; gap: calc(6px * var(--cz)); white-space: nowrap; overflow: hidden; cursor: default; line-height: 1; }
 aside .credit.hide { display: none; } aside .credit:not(.hide) + .foot { margin-top: 0; padding-top: 4px; }
 .credit > * { flex: none; }
-.credit .sck { font: 600 calc(7px * var(--cz)) var(--mono); letter-spacing: .1em; text-transform: uppercase; color: #a59a91; }
-.credit .scw { display: inline-flex; align-items: baseline; gap: calc(3px * var(--cz)); font: italic 600 calc(15px * var(--cz)) "Fraunces", Georgia, serif; color: #7a685c; letter-spacing: -.01em; }
-.credit .scw svg { width: calc(9px * var(--cz)); height: calc(9px * var(--cz)); opacity: .5; align-self: center; flex: none; }
-.credit .scn { font: calc(12.5px * var(--cz))/1.1 "Nanum Pen Script", "Caveat", cursive; color: #8f837a; }
-.credit .scn i { font: 500 calc(11px * var(--cz)) "Caveat", cursive; margin-right: calc(3px * var(--cz)); }
-.folded aside .credit { width: 34px; height: 34px; padding: 0; margin: auto auto 6px; border-radius: 50%; justify-content: center; align-items: center; }
-.folded .credit .sck, .folded .credit .scn { display: none; } .folded .credit .scw { font-size: 0; gap: 0; } .folded .credit .scw svg { width: 14px; height: 14px; }
+.credit .sck { font: 500 calc(7.5px * var(--cz)) var(--mono); letter-spacing: .12em; text-transform: uppercase; color: #a59a91; }
+.credit .scw { font: 700 calc(11.5px * var(--cz)) var(--sans); letter-spacing: .14em; text-transform: uppercase; color: #5f554e; margin-right: calc(-1px * var(--cz)); }
+.credit .scm { display: none; }
+.credit .scn { font: 500 calc(10.5px * var(--cz)) var(--sans); letter-spacing: .01em; color: #8f837a; padding-left: calc(6px * var(--cz)); border-left: 1px solid rgba(70,50,40,.18); }
+.credit.clip .scn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.folded aside .credit { width: 32px; height: 32px; padding: 0; margin: auto auto 6px; justify-content: center; }
+.folded .credit .sck, .folded .credit .scn, .folded .credit .scw { display: none; }
+.folded .credit .scm { display: block; font: 700 13px var(--sans); color: #6f655e; }
