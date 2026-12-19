@@ -99,6 +99,14 @@ async def _pick_many(pg):
     await pg.wait_for_timeout(900)
 
 
+async def _period_dialog(pg):
+    await pg.wait_for_selector("#periodbtn", timeout=20000)
+    await pg.locator("#periodbtn").click()
+    await pg.wait_for_selector(".pmodal", timeout=20000)
+    await pg.locator("#pmpre button").nth(1).click()
+    await pg.wait_for_timeout(300)
+
+
 async def _decisions(pg):
     """a few decisions, so the list of settled definitions has something to show"""
     for i, st in enumerate(["confirmed", "candidate", "confirmed", "hold"]):
@@ -121,9 +129,12 @@ async def _decisions(pg):
 # name, window, sheet, run state, preparation, marks, what to keep in the picture, padding.
 # A mark is (number, elements, where the number sits, ring growth); a fifth value False draws the number alone.
 SHOTS = [
-    dict(name="01_run_start", size=(1280, 760), hash="run", state="idle", marks=[
-        (1, f"{Q}('#crit').querySelectorAll('.btn')", "tl", 5), (2, f"{Q}('#run-top .rcw button')", "tl", 5)],
-        clip=f"[{Q}('#run-top'), {Q}('#crit')]", pad=14),
+    dict(name="01_run_start", size=(1280, 820), hash="run", state="idle", marks=[
+        (1, f"{Q}('#periodbtn')", "tl", 5), (2, f"{Q}('#crit').querySelectorAll('.btn')", "tl", 5), (3, f"{Q}('#run-top .rcw button')", "tl", 5)],
+        clip=f"[{Q}('#run-top'), {Q}('#period'), {Q}('#crit')]", pad=14),
+    dict(name="01b_run_period", size=(1280, 820), hash="run", state="idle", pre=_period_dialog, marks=[
+        (1, f"[{Q}('#pmpre'), {Q}('.pmday')]", "tl", 5), (2, f"[{Q}('#pma').closest('.fld'), {Q}('#pmb').closest('.fld')]", "tl", 5), (3, f"{Q}('#pmsave')", "tr", 5)],
+        clip=f"[{Q}('.pmodal')]", pad=22),
     dict(name="02_run_progress", size=(1440, 900), hash="run", marks=[
         (1, f"[...{QA}('#run-top .rcw button')].slice(1)", "tr", 5), (2, f"{Q}('#run-top .rsay, #run-top .runsay, #run-top .say')", "tl", 4),
         (3, f"{Q}('#run-rest .rail')", "tl", 6), (4, f"[{Q}('#reagg'), {Q}('#reagg').nextElementSibling]", "tl", 5)],

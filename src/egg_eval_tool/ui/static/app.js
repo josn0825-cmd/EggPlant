@@ -294,6 +294,73 @@ async function criteriaCard(el) {
   };
 }
 
+/* analysis period on the run sheet: which trays a run takes, shown before the start and changed in place.
+   Two limits work together: a date range, and a window counted back from the newest tray (0 = no window). */
+const IC_CAL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>`;
+const PERIOD_PRESETS = [[30, "1개월"], [90, "3개월"], [180, "6개월"], [365, "1년"], [0, "전체"]];
+const PERIOD_TIP = "어느 tray를 분석할지 정합니다. 날짜 범위와, 가장 최근 tray에서 거꾸로 센 최근 기간을 함께 쓸 수 있습니다. 둘 다 정하면 둘 다에 드는 tray만 처리합니다";
+function periodParts(a, b, w) {
+  const range = a || b ? `${a || "처음"} ~ ${b || "끝"}` : "", win = w > 0 ? `가장 최근 tray 기준 최근 ${w.toLocaleString()}일` : "";
+  return { range, win, plain: !a && !b && w === 365 };
+}
+async function periodCard(el) {
+  let c;
+  try { c = await api.get("/api/config"); } catch (e) { el.innerHTML = `<h3>분석 기간</h3><div class="bad-t">${esc(e.message)}</div>`; return; }
+  const f = c.form || {}, a = f["data.date_from"] || "", b = f["data.date_to"] || "", w = f["work.window_days"] == null ? 365 : +f["work.window_days"] || 0;
+  const P = periodParts(String(a).slice(0, 10), String(b).slice(0, 10), w);
+  const state = P.range && P.win ? `<b class="mono">${esc(P.range)}</b><span class="dim">그중</span><b>${P.win}</b>`
+    : P.range ? `<b class="mono">${esc(P.range)}</b>` : P.win ? `<b>${P.win}</b>${P.plain ? `<span class="ptag">기본값</span>` : ""}` : `<b>전체 기간</b>`;
+  el.innerHTML = `<div class="critrow"><h3><span class="term"${tip(`<b>분석 기간</b><br>${PERIOD_TIP}`)}>분석 기간</span></h3><div class="cstate">${state}</div><span class="sp"></span>
+      <button class="btn" id="periodbtn">${IC_CAL}기간 설정</button></div>`;
+  $("#periodbtn", el).onclick = () => periodModal(el, { a: String(a).slice(0, 10), b: String(b).slice(0, 10), w });
+}
+function periodModal(card, cur) {
+  const bg = document.createElement("div"); bg.className = "cmodal-bg";
+  const s = (STATUS && STATUS.status) || {}, running = !!(STATUS && STATUS.worker_alive);
+  const note = running ? "실행 중인 작업에는 다음 실행 때 적용됩니다" : s.units_done ? "이미 처리한 tray가 있습니다 · 저장한 뒤 다시 실행해야 결과에 반영됩니다" : "저장한 뒤 ‘시작’을 누르면 이 기간으로 분석합니다";
+  bg.innerHTML = `<div class="pmodal" role="dialog" aria-label="분석 기간 설정">
+    <div class="cmh"><b>분석 기간 설정</b><span class="sp"></span><button class="btn ghost sm" id="pmx" aria-label="닫기">✕</button></div>
+    <div class="pmb">
+      <section><h4>최근 기간</h4><p>가장 최근 tray에서 거꾸로 센 기간입니다(오늘 기준이 아님). 새 tray가 들어오면 함께 움직입니다.</p>
+        <div class="pmrow"><span class="seg" id="pmpre">${PERIOD_PRESETS.map(([d, l]) => `<button data-d="${d}">${l}</button>`).join("")}</span>
+          <label class="pmday"><input type="number" id="pmw" min="0" step="1" inputmode="numeric"><span>일</span></label></div></section>
+      <section><h4>날짜 범위<small>선택</small></h4><p>비우면 처음부터 · 끝까지입니다. 최근 기간과 함께 쓰면 둘 다에 드는 tray만 처리합니다.</p>
+        <div class="pmrow"><label class="fld"><span>시작일</span><input type="date" id="pma"></label><label class="fld"><span>종료일</span><input type="date" id="pmb"></label>
+          <button class="btn ghost sm" id="pmclr">날짜 비우기</button></div></section>
+      <div class="pmsum" id="pmsum"></div>
+    </div>
+    <div class="cmf"><span class="dim pmnote">${note}</span><span class="sp"></span><button class="btn" id="pmcancel">취소</button><button class="btn pri" id="pmsave">저장</button></div></div>`;
+  document.body.appendChild(bg);
+  const W = $("#pmw", bg), A = $("#pma", bg), B = $("#pmb", bg);
+  W.value = cur.w; A.value = cur.a; B.value = cur.b;
+  const read = () => ({ a: A.value, b: B.value, w: W.value === "" ? null : +W.value });
+  const paint = () => {
+    const v = read(), bad = v.w == null || v.w < 0 || !Number.isInteger(v.w) ? "최근 기간은 0 이상의 정수로 적어 주세요 (0 = 전체)" : v.a && v.b && v.a > v.b ? "시작일이 종료일보다 늦습니다" : "";
+    $$("#pmpre button", bg).forEach((x) => x.classList.toggle("on", +x.dataset.d === v.w));
+    const P = periodParts(v.a, v.b, v.w || 0);
+    $("#pmsum", bg).innerHTML = bad ? `<span class="bad-t">${bad}</span>`
+      : `<span class="dim">분석 대상</span><b>${P.range ? `<span class="mono">${esc(P.range)}</span>${P.win ? " 가운데 " : ""}` : ""}${P.win || (P.range ? "" : "전체 기간")}</b>`;
+    $("#pmsave", bg).disabled = !!bad;
+  };
+  const close = () => { bg.remove(); document.removeEventListener("keydown", onKey, true); };
+  const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", onKey, true);
+  bg.onclick = (e) => { if (e.target === bg) close(); };
+  $("#pmx", bg).onclick = $("#pmcancel", bg).onclick = close;
+  $$("#pmpre button", bg).forEach((x) => x.onclick = () => { W.value = x.dataset.d; paint(); });
+  [W, A, B].forEach((i) => i.oninput = paint);
+  $("#pmclr", bg).onclick = () => { A.value = ""; B.value = ""; paint(); };
+  $("#pmsave", bg).onclick = async () => {
+    const v = read(), btn = $("#pmsave", bg);
+    const r = await pressed(btn, "저장 중…", () => api.post("/api/config_form", { values: { "data.date_from": v.a || null, "data.date_to": v.b || null, "work.window_days": v.w } }).catch((e) => ({ ok: false, message: e.message })));
+    if (!r) return;
+    if (!r.ok) { $("#pmsum", bg).innerHTML = `<span class="bad-t">✕ 저장하지 않았습니다 · ${esc(r.message || "")}</span>`; return; }
+    close(); notify(`분석 기간을 저장했습니다${r.running ? " · 다음 실행부터 적용됩니다" : ""}`, false);
+    if (card.isConnected) periodCard(card);
+  };
+  paint();
+}
+
 /* paste popup: one sheet per environment, spreadsheet grid, Ctrl+V anywhere */
 function critModal(card) {
   const MAXR = 1000, COLS = (g) => Math.max(5, ...g.map((r) => r.length));
@@ -678,8 +745,8 @@ const V = {
 
   async run() {
     setSource("");
-    view(`<div id="run-top"></div><div class="grid"><div class="card s12 crit" id="crit"></div></div><div id="run-rest"></div>`);
-    criteriaCard($("#crit"));
+    view(`<div id="run-top"></div><div class="grid"><div class="card s12 crit" id="period"></div><div class="card s12 crit" id="crit"></div></div><div id="run-rest"></div>`);
+    periodCard($("#period")); criteriaCard($("#crit"));
     const draw = async () => {
       const st = await api.get("/api/status"); STATUS = st;
       refreshHeader(st);                                   // the header says the same as this sheet, at the same moment
@@ -818,7 +885,7 @@ const V = {
     view(`<div class="grid"><div class="card s7 cfgform"><h3>자주 바꾸는 설정<span class="sp"></span><span class="dim mono" style="font-weight:500">${esc(c.path)}</span></h3>
         <div class="fgrid">
           ${fld("data.date_from", "분석 시작일", "date", "")}${fld("data.date_to", "분석 종료일", "date", "비우면 끝까지")}
-          ${fld("work.max_workers", "최대 워커", "number", "CPU 수 이하", 'min="1" max="64"')}${fld("work.memory_budget_gb", "메모리 한도 (GB)", "number", "", 'min="1" step="0.5"')}
+          ${fld("work.window_days", "최근 기간 (일)", "number", "가장 최근 tray 기준 · 0 = 전체 기간", 'min="0" step="1"')}          ${fld("work.max_workers", "최대 워커", "number", "CPU 수 이하", 'min="1" max="64"')}${fld("work.memory_budget_gb", "메모리 한도 (GB)", "number", "", 'min="1" step="0.5"')}
           ${fld("work.supervisor.db_max_concurrent", "DB 동시 조회 상한", "number", "0 = 제한 없음", 'min="0"')}
         </div>
         <div class="tgth"><b>${term("가비지 판정 기준", "가비지 후보")}</b><a class="lnk" href="#signals?c=screened">걸러진 아이템 보기 ›</a></div>
@@ -854,7 +921,7 @@ const V = {
       <details class="card adv"><summary><b>고급 · YAML 직접 편집</b><span class="dim">모든 설정</span></summary>
         <textarea class="cfg" id="cfg" spellcheck="false">${esc(c.text)}</textarea>
         <div class="bar" style="margin:14px 0 0"><button class="btn pri" id="save">설정 저장</button></div><div id="ymsg" class="savemsg"></div></details>`);
-    const NAMES = { "data.date_from": "분석 시작일", "data.date_to": "분석 종료일", "work.max_workers": "최대 워커",
+    const NAMES = { "data.date_from": "분석 시작일", "data.date_to": "분석 종료일", "work.window_days": "최근 기간", "work.max_workers": "최대 워커",
       "work.memory_budget_gb": "메모리 한도", "work.supervisor.db_max_concurrent": "DB 동시 조회 상한",
       "analysis.screen.min_effect": "최소 효과", "analysis.screen.tail_share_max": "꼬리 기여율 상한", "analysis.screen.valley_min": "중간값 비율 하한",
       "analysis.screen.retention_min": "영역형 기준 (평활 유지율)", "analysis.screen.mode_mass_max": "한 값 쏠림 상한", "analysis.screen.backfill": "기존 tray 다시 처리", "analysis.grid.backfill": "기존 tray에 그리드 통계 채우기",
@@ -899,6 +966,7 @@ let ROUTE_SEQ = 0, ROUTE_DONE = 0, ROUTE_KEY = null;
 async function route() {
   if (TIMER) { clearInterval(TIMER); TIMER = null; }
   closeDrawer();
+  $$(".cmodal-bg").forEach((x) => x.remove());
   const tipEl = $("#tooltip"); if (tipEl) tipEl.style.display = "none";      // what it pointed at is about to go
   const [name, ...rest] = (location.hash || "#overview").slice(1).split("?")[0].split("/"), param = rest.join("/");
   if (MOVED[name]) { location.replace(MOVED[name](param ? decodeURIComponent(param) : "")); return; }

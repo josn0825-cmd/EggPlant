@@ -3,7 +3,7 @@
    by tools/build_manual_shots.py, which also rewrites the size table below. */
 const MAN_BASE = "/static/manual/";
 /* sizes:begin */
-const MAN_SIZE = { "01_run_start": [1012, 434], "02_run_progress": [1172, 759], "03_overview": [1016, 723], "04_signals_list": [1176, 574], "05_signal_detail": [938, 920], "05b_signal_open": [900, 117], "06_grade_dock": [772, 900], "07_monitor_pick": [678, 660], "08_monitor_line": [660, 772], "09_monitor_charts": [618, 844], "09b_monitor_multi": [618, 973], "10_monitor_decide": [650, 104], "11_decided": [1172, 623], "12_export": [1176, 560], "12b_storage": [1176, 768], "13_config": [711, 1184] };
+const MAN_SIZE = { "01_run_start": [1012, 524], "01b_run_period": [604, 444], "02_run_progress": [1172, 849], "03_overview": [1016, 723], "04_signals_list": [1176, 574], "05_signal_detail": [938, 920], "05b_signal_open": [900, 117], "06_grade_dock": [772, 900], "07_monitor_pick": [678, 660], "08_monitor_line": [660, 772], "09_monitor_charts": [618, 844], "09b_monitor_multi": [618, 973], "10_monitor_decide": [650, 104], "11_decided": [1172, 623], "12_export": [1176, 560], "12b_storage": [1176, 768], "13_config": [711, 1184] };
 /* sizes:end */
 const manSrc = (n) => (window.MANUAL_IMG && window.MANUAL_IMG[n]) || MAN_BASE + n + ".webp";
 
@@ -11,12 +11,18 @@ const manSrc = (n) => (window.MANUAL_IMG && window.MANUAL_IMG[n]) || MAN_BASE + 
    - shot: a picture and the numbered list that explains its marks
    - table: a small lookup, - note: one thing not to miss, - text: a plain sentence */
 const MANUAL = [
-  { part: "실행", sheet: "run", sheetName: "실행", title: "분석 시작하기", goal: "스크린 디스크립션을 넣고 분석을 시작합니다.", blocks: [
+  { part: "실행", sheet: "run", sheetName: "실행", title: "분석 시작하기", goal: "분석 기간과 스크린 디스크립션을 정하고 분석을 시작합니다.", blocks: [
     { shot: "01_run_start", alt: "실행 시트 · 시작 전", items: [
+      "<b>분석 기간</b> — 지금 정해진 기간이 보입니다. <kbd>기간 설정</kbd>을 누르면 이 화면에서 바로 바꿉니다.",
       "<b>스크린 디스크립션</b> — <kbd>엑셀 불러오기</kbd> 또는 <kbd>붙여넣기</kbd>로 지금 쓰는 판정 기준을 넣습니다. 표는 <code>등급 · 아이템 · 하한 · 상한 · (단위)</code> 순서입니다. 넣지 않으면 카탈로그 기준을 씁니다.",
       "<kbd>시작</kbd> — tray 목록을 확인한 뒤 분석을 시작합니다."] },
-    { note: "판정 기준은 시작하기 전에 넣으세요. 실행한 뒤에 스크린 디스크립션을 바꾸면 이미 처리한 tray를 다시 처리해야 합니다." },
-    { text: "엑셀 파일은 첫 번째 시트를 환경1, 두 번째 시트를 환경2로 읽습니다. 숫자가 아닌 값이나 하한 > 상한 같은 오류가 있으면 행별로 알려 주고 저장하지 않습니다." }] },
+    { note: "분석 기간과 스크린 디스크립션은 시작하기 전에 정하세요. 실행한 뒤에 바꾸면 다시 실행해야 결과에 반영됩니다." },
+    { shot: "01b_run_period", alt: "실행 시트 · 분석 기간 설정", items: [
+      "<b>최근 기간</b> — 가장 최근 tray에서 거꾸로 센 기간입니다(오늘 기준이 아님). <kbd>1개월</kbd> – <kbd>전체</kbd>에서 고르거나 일수를 직접 적습니다.",
+      "<b>날짜 범위</b> — 필요할 때만 넣습니다. 비우면 처음부터 · 끝까지이고, 최근 기간과 함께 쓰면 둘 다에 드는 tray만 처리합니다.",
+      "아래에 분석 대상이 한 줄로 정리됩니다. 확인하고 <kbd>저장</kbd>을 누릅니다."] },
+    { text: "처음에는 날짜가 비어 있고 최근 기간이 365일입니다. 처음 써 볼 때는 1개월처럼 짧게 잡으면 빨리 끝나서 흐름을 익히기 좋습니다." },
+    { text: "스크린 디스크립션의 엑셀 파일은 첫 번째 시트를 환경1, 두 번째 시트를 환경2로 읽습니다. 숫자가 아닌 값이나 하한 > 상한 같은 오류가 있으면 행별로 알려 주고 저장하지 않습니다." }] },
 
   { part: "실행", sheet: "run", sheetName: "실행", title: "진행 확인하고 기다리기", goal: "끝날 때까지 기다립니다. 다른 시트를 보고 있어도 실행은 계속됩니다.", blocks: [
     { shot: "02_run_progress", alt: "실행 시트 · 실행 중", items: [
@@ -136,7 +142,7 @@ const MANUAL = [
 
   { part: "공유 · 관리", sheet: "config", sheetName: "설정", title: "설정을 바꿨을 때", goal: "무엇을 바꿨는지에 따라 다시 눌러야 하는 것이 다릅니다.", blocks: [
     { shot: "13_config", alt: "설정 시트", items: [
-      "<b>자주 바꾸는 설정</b> — 분석 기간, 최대 워커, 메모리 한도, DB 동시 조회 상한.",
+      "<b>자주 바꾸는 설정</b> — 분석 기간(실행 시트의 <kbd>기간 설정</kbd>과 같은 값), 최대 워커, 메모리 한도, DB 동시 조회 상한.",
       "<b>가비지 판정 기준</b> — 무엇을 가비지 후보로 걸러 낼지.",
       "<b>모니터링 정의</b> — 등급별 후보 수, 계열로 묶는 이름 토큰 수, 부담률 목표, 표본 tray 수.",
       "<b>선택 컬럼 이름</b> — 조회 결과의 좌표 · 그리드 컬럼명이 기본과 다를 때만 적습니다.",

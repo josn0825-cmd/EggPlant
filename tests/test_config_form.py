@@ -38,3 +38,25 @@ def test_save_is_offline_and_probe_is_on_request(job_dir):
     p = app.config_probe()                       # the reloaded job has a real source again
     assert p["ok"] and p["units"] > 0 and p["checks"] > 0
     _ = orig_build
+
+
+def test_rolling_window_is_part_of_the_form(job_dir):
+    """the period card on the run sheet saves the dates and the window through the form"""
+    from egg_eval_tool.config import load_job
+
+    d, _ = job_dir
+    cfg = write_config(d)
+    app = App(str(cfg))
+    default = load_job(cfg).config["work"]["window_days"]
+    assert app.config_form()["work.window_days"] == default
+    r = app.save_config_form({"data.date_from": "2025-01-06", "data.date_to": None, "work.window_days": 90})
+    assert r["ok"] and "work.window_days" in r["changed"], r
+    assert app.config_form()["work.window_days"] == 90 and str(app.config_form()["data.date_from"])[:10] == "2025-01-06"
+    assert app.save_config_form({"work.window_days": 0})["ok"] and app.config_form()["work.window_days"] == 0     # 0 = the whole period, kept as written
+    for bad in (-1, 1.5, "abc", True):
+        r = app.save_config_form({"work.window_days": bad})
+        assert not r["ok"] and "window_days" in r["message"], (bad, r)
+    assert app.config_form()["work.window_days"] == 0                                                            # a refused save changes nothing
+    assert app.save_config_form({"work.window_days": None})["ok"] and app.config_form()["work.window_days"] == default
+    r = app.save_config_form({"data.date_from": "2025-03-01", "data.date_to": "2025-02-01"})
+    assert not r["ok"] and "늦습니다" in r["message"]
