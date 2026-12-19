@@ -148,6 +148,7 @@ class App:
         self.det_lock = threading.Lock()    # which cards are being computed
         self.proc: subprocess.Popen | None = None
         self.restarts: list[float] = []
+        self._reset_note: dict | None = None   # fill-in switches a finished run turned off (shown for a while)
         self.reload()
         threading.Thread(target=self._watchdog, daemon=True, name="job-watchdog").start()
 
@@ -250,7 +251,67 @@ class App:
                                          cwd=str(self.config_path.parent))
             return {"ok": True, "pid": self.proc.pid}
 
-    def control(self, cmd: str) -> dict:
+    # ---- trays a start would process again: asked about before the run, switched off after it ----
+    BACKFILL = {"screen": "analysis.screen.backfill", "grid": "analysis.grid.backfill"}
+
+    def rework_plan(self) -> dict:
+        from ..pipeline import rework
+
+        return rework.plan(self.job, self.store)
+
+    def _rework_gate(self, confirm: bool, skip_backfill: bool) -> dict | None:
+        """None: go ahead. Otherwise the answer that asks first. A confirmed fill-in is not asked about
+        again while the same switches are on (a stopped run goes on without another question)."""
+        if skip_backfill:
+            on = [k for k, v in self.BACKFILL.items() if self._flag(k)]
+            if on:
+                res = self.save_config_form({self.BACKFILL[k]: False for k in on})
+                if not res.get("ok"):
+                    return {"ok": False, "message": res.get("message")}
+                self.store.log("backfill_off", by="user", switches=on)
+        plan = self.rework_plan()
+        if not plan["redo"]:
+            return None
+        keys = sorted(r["key"] for r in plan["reasons"])
+        memo = self.store.read_global("rework_ok") or {}
+        fill_only = set(keys) <= {"screen", "grid"}
+        if confirm or (fill_only and memo.get("flags") == plan["flags"]):
+            if fill_only:
+                self.store.write_global("rework_ok", {"flags": plan["flags"], "at": time.time()})
+            self.store.log("rework_confirmed", trays=plan["redo"], reasons=keys)
+            return None
+        return {"ok": False, "need_confirm": True, "rework": plan}
+
+    def _flag(self, key: str) -> bool:
+        from ..pipeline import rework
+
+        return rework.flags(self.job.config)[key]
+
+    def backfill_reset(self, st: dict) -> dict | None:
+        """A run that started after the settings were last saved and finished every tray has done what the
+        fill-in switches ask for: turn them off, so the next start does not carry them along. Returns what
+        was switched off (shown once), else None."""
+        rw = st.get("rework") or {}
+        if not (rw.get("done") and (rw.get("screen") or rw.get("grid"))) or self.running():
+            return self._reset_note if time.time() - (self._reset_note or {}).get("at", 0) < 180 else None
+        on = [k for k in self.BACKFILL if rw.get(k) and self._flag(k)]
+        try:
+            fresh = self.config_path.stat().st_mtime <= float(st.get("started") or 0)
+        except OSError:
+            fresh = False
+        if on and fresh:
+            res = self.save_config_form({self.BACKFILL[k]: False for k in on})
+            if res.get("ok"):
+                self.store.write_global("rework_ok", {})
+                self.store.log("backfill_off", by="run", switches=on, trays=rw.get("trays"))
+                self._reset_note = {"at": time.time(), "switches": on, "trays": rw.get("trays")}
+        return self._reset_note if time.time() - (self._reset_note or {}).get("at", 0) < 180 else None
+
+    def control(self, cmd: str, confirm_rework: bool = False, skip_backfill: bool = False) -> dict:
+        if cmd in ("start", "resume") and not self.running():
+            ask = self._rework_gate(confirm_rework, skip_backfill)
+            if ask is not None:
+                return ask
         if cmd == "start":
             return self.start()
         if cmd == "resume":
@@ -288,7 +349,7 @@ class App:
                 "auto_resumes": len(self.restarts),
                 "results": info, "basis": self.basis(info, st, n_s2),
                 "log": self.store.tail_log(300), "version": __version__, "job_id": self.job.job_id,
-                "credit": self.credit(),
+                "credit": self.credit(), "backfill_reset": self.backfill_reset(st),
                 "fixture": self.src.fixture_info(), "s2_units": n_s2,
                 "post_running": self.post_running(),
                 "catalog_ready": self.job.checks_ready(),
@@ -1178,7 +1239,7 @@ def make_handler(app: App):
             try:
                 body = self._body()  # read once: the request stream cannot be read again
                 if u.path == "/api/control":
-                    return self._json(app.control(body.get("command", "")))
+                    return self._json(app.control(body.get("command", ""), bool(body.get("confirm_rework")), bool(body.get("skip_backfill"))))
                 if u.path == "/api/config_form":
                     return self._json(app.save_config_form(body.get("values") or {}))
                 if u.path == "/api/config":

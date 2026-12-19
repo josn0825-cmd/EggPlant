@@ -107,6 +107,22 @@ async def _period_dialog(pg):
     await pg.wait_for_timeout(300)
 
 
+async def _rework_dialog(pg):
+    """turn the fill-in switch on (kept in the page only), then press the run button"""
+    await pg.evaluate("location.hash = '#config'")
+    await pg.wait_for_selector("[data-k='analysis.screen.backfill']", timeout=20000)
+    await pg.locator("[data-k='analysis.screen.backfill']").check()
+    await pg.locator("[data-k='analysis.grid.backfill']").check()
+    await pg.locator("#fsave").click()
+    await pg.wait_for_timeout(500)
+    await pg.evaluate("location.hash = '#run'")
+    await pg.wait_for_selector("#run-top .rcw button", timeout=20000)
+    await pg.wait_for_timeout(600)
+    await pg.locator("#run-top .rcw button").first.click()
+    await pg.wait_for_selector(".rwmodal", timeout=20000)
+    await pg.wait_for_timeout(400)
+
+
 async def _decisions(pg):
     """a few decisions, so the list of settled definitions has something to show"""
     for i, st in enumerate(["confirmed", "candidate", "confirmed", "hold"]):
@@ -184,6 +200,9 @@ SHOTS = [
     dict(name="12b_storage", size=(1440, 820), hash="storage", marks=[
         (1, f"{Q}('#view .card.kpi')", "tl", 0), (2, f"T('#view .card h3', '정리').parentElement", "tl", 0)],
         clip=f"[{Q}('#view > .grid')]", pad=16),
+    dict(name="13b_rework_confirm", size=(1280, 820), hash="run", state="done", pre=_rework_dialog, marks=[
+        (1, f"{Q}('.rwlead')", "tl", 4), (2, f"{Q}('.rwwhy')", "tl", 4), (3, f"[{Q}('#rwskip'), {Q}('#rwyes')]", "bl", 5)],
+        clip=f"[{Q}('.rwmodal')]", pad=22),
     dict(name="13_config", size=(1440, 1320), hash="config", marks=[
         (1, f"T('.cfgform h3', '자주 바꾸는 설정')", "out", 0, False), (2, f"T('.cfgform *', '가비지 판정 기준')", "out", 0, False), (3, f"T('.cfgform *', '모니터링 정의')", "out", 0, False),
         (4, f"T('.cfgform *', '선택 컬럼 이름')", "out", 0, False), (5, f"{Q}('#fsave')", "tr", 4)],

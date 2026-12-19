@@ -108,6 +108,9 @@ def _run_job(config_path: str | Path, max_units: int | None = None, workers: int
         store.write_status(status)
         store.log("job_failed", error=msg)
         raise RuntimeError(msg)
+    # committed trays this run processes again (filled-in statistics, other edges): the UI turns the
+    # fill-in switches off once such a run has finished them
+    status["rework"] = {"trays": len(stale), "screen": need_scr, "grid": need_grid, "done": False}
     for u in pending:  # stale results with another bin-edge version
         if store.unit_dir(u.unit_id, S2).exists():
             store.mark_incomplete(u.unit_id, S2)
@@ -203,6 +206,7 @@ def _run_job(config_path: str | Path, max_units: int | None = None, workers: int
     store.write_manifest({"job_id": job.job_id, "bin_edges_version": version})
     all_done = all(s2_unit_status(store, u.unit_id, version, need_scr, need_grid) is Status.DONE for u in units)
     status["current"] = []
+    status["rework"]["done"] = bool(all_done)
     status["state"] = "completed" if all_done else ("stopped" if store.get_control() == "stop" else "partial")
     status["phase"] = "S2_done" if all_done else S2
     # trays that failed every attempt: aggregate without them when they are few, so a handful of
