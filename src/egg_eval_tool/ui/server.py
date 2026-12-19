@@ -114,6 +114,9 @@ def check_config_shape(cfg: dict) -> None:
     if len(days) == 2 and days["date_from"] > days["date_to"]:
         raise ValueError("분석 시작일이 종료일보다 늦습니다")
     w = cfg.get("work") or {}
+    wd = w.get("window_days")
+    if wd not in (None, "") and (isinstance(wd, bool) or not isinstance(wd, (int, float)) or wd < 0 or wd != int(wd)):
+        raise ValueError("work.window_days: 최근 기간은 0 이상의 정수(일)여야 합니다 · 0은 전체 기간")
     for k, lo in (("max_workers", 1), ("memory_budget_gb", 0.1)):
         try:
             if float(w.get(k)) < lo:
@@ -512,7 +515,7 @@ class App:
         return {"ok": bool(res.get("ok")), "message": res.get("message"), **self.criteria_status()}
 
     # ---- form view of the most-changed settings (YAML stays the source of truth) ----
-    FORM_KEYS = [("data", "date_from"), ("data", "date_to"), ("work", "max_workers"), ("work", "memory_budget_gb"),
+    FORM_KEYS = [("data", "date_from"), ("data", "date_to"), ("work", "window_days"), ("work", "max_workers"), ("work", "memory_budget_gb"),
                  ("work", "supervisor", "db_max_concurrent"),
                  ("analysis", "screen", "min_effect"), ("analysis", "screen", "tail_share_max"),
                  ("analysis", "screen", "valley_min"), ("analysis", "screen", "retention_min"),

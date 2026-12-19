@@ -1175,3 +1175,17 @@ aside .credit.hide { display: none; } aside .credit:not(.hide) + .foot { margin-
   .hbi { padding: 4px 9px 4px 5px; border: 1px solid var(--line); background: var(--panel); font-size: 12px; } .hbi.on { box-shadow: none; border-color: var(--hi); }
   .hbsh { flex-wrap: wrap; } .hbterms { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* analysis period: the card on the run sheet and its small dialog */
+#period .btn svg { width: 15px; height: 15px; } #period .cstate b { font-weight: 650; } #period .cstate .mono { font-size: 12.5px; }
+.ptag { padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line-2); font-size: 11px; font-weight: 600; color: var(--ink-3); }
+.pmodal { width: min(560px, 100%); max-height: 100%; display: flex; flex-direction: column; background: var(--drawer-bg); border-radius: 12px; box-shadow: 0 24px 70px rgba(0,0,0,.3); overflow: hidden; }
+.pmb { padding: 4px 18px 6px; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+.pmb h4 { margin: 0; font-size: 13.5px; font-weight: 700; } .pmb h4 small { margin-left: 7px; font-size: 11px; font-weight: 600; color: var(--ink-3); }
+.pmb p { margin: 3px 0 9px; font-size: 12.5px; line-height: 1.55; color: var(--ink-2); }
+.pmrow { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; } .pmrow .fld { flex: 1; min-width: 150px; } .pmrow .btn.ghost { margin-bottom: 1px; }
+.pmday { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); }
+.pmday input { width: 84px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); font: 13px var(--mono); color: var(--ink); text-align: right; }
+.pmday input:focus { outline: none; border-color: var(--hi); }
+.pmsum { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: 9px; background: var(--hi-bg); font-size: 13px; line-height: 1.5; min-height: 40px; }
+.pmsum .mono { font-size: 12.5px; } .pmnote { font-size: 12px; line-height: 1.45; max-width: 300px; }
