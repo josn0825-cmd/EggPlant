@@ -28,7 +28,7 @@ ENV_SEP = "@"
 COLUMNS = ["grade", "item", "lower", "upper", "unit"]
 ALIASES = {
     "grade": ["grade", "grade_code", "등급", "그레이드", "판정등급"],
-    "item": ["item", "check", "check_code", "아이템", "항목", "평가항목", "테스트", "test"],
+    "item": ["item", "check", "check_code", "아이템", "아이템", "평가 아이템", "테스트", "test"],
     "lower": ["lower", "lsl", "low", "min", "하한", "하한값", "최소"],
     "upper": ["upper", "usl", "high", "max", "상한", "상한값", "최대"],
     "unit": ["unit", "단위"],

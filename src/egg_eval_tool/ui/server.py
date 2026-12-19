@@ -752,7 +752,7 @@ class App:
                 self._mon = Sample(self.job, ReplayCache(replay_dir(self.job)))
                 self._mon_sig = sig
             if check not in set(self._mon.rc.manifest.get("columns") or []):
-                raise ValueError("이 항목의 원본 값이 표본 캐시에 없습니다")
+                raise ValueError("이 아이템의 원본 값이 표본 캐시에 없습니다")
             return ladder(self._mon, check, side if side in ("upper", "lower") else "upper", [g for g in grades if g][:12])
 
     def _mon_sample(self):
@@ -778,7 +778,7 @@ class App:
         with self.mon_lock:
             sm = self._mon_sample()
             if check not in set(sm.rc.manifest.get("columns") or []):
-                raise ValueError("이 항목의 원본 값이 표본 캐시에 없습니다")
+                raise ValueError("이 아이템의 원본 값이 표본 캐시에 없습니다")
             if grade not in sm.rc.grades:
                 raise ValueError("표본 tray에 이 등급이 없습니다")
             keep = dict(sm.kept)

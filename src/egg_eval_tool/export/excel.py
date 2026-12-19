@@ -31,8 +31,8 @@ def _limits(lo, hi) -> str:
 
 MON_TYPE = {"new": "신규 아이템", "tighten": "기존 기준 강화", "other": "타 아이템", "mix": "혼합"}
 MON_STATUS = {"candidate": "후보", "confirmed": "확정", "hold": "보류", "excluded": "제외"}
-MON_COLS = {"group_grade": "등급", "check_code": "항목", "type": "유형", "side": "기준 쪽", "limit": "판정 기준",
-            "line_k": "선 위치(σ 안쪽)", "line": "모니터링 선", "alert": "egg 주의 기준(마지널 비율)", "eggs": "egg 수",
+MON_COLS = {"group_grade": "등급", "check_code": "아이템", "type": "유형", "side": "기준 쪽", "limit": "판정 기준",
+            "line_k": "선 위치(σ 안쪽)", "line": "모니터링선", "alert": "egg 주의 기준(마지널 비율)", "eggs": "egg 수",
             "eggs_with": "등급 나온 egg", "share_with": "마지널 비율(등급 나온 egg)", "share_without": "마지널 비율(그 외)",
             "capture": "Warning률", "burden": "부담률", "lift": "농축 배수", "val_capture": "검증 Warning률",
             "val_burden": "검증 부담률", "cut_off": "분포와 끊긴 값 비율", "position": "위치 유형", "grid_type": "그리드 유형", "unit": "권장 단위",
@@ -59,10 +59,10 @@ def monitor_sheets(job: Job) -> dict[str, pd.DataFrame]:
         rows = []
         for key, v in sorted(dec.items(), key=lambda kv: (list(MON_STATUS).index(kv[1].get("status", "hold")), kv[0])):
             g, c = key.split("|", 1)
-            rows.append({"등급": g, "항목": c, "판단": MON_STATUS.get(v.get("status"), ""), "유형": MON_TYPE.get(v.get("type"), ""),
+            rows.append({"등급": g, "아이템": c, "판단": MON_STATUS.get(v.get("status"), ""), "유형": MON_TYPE.get(v.get("type"), ""),
                          "기준 쪽": {"upper": "상한", "lower": "하한"}.get(v.get("side"), ""),
                          "단위": {"egg": "egg 전체", "grid": "가장 나쁜 그리드"}.get(v.get("unit"), ""), "선 위치(σ 안쪽)": v.get("line_k"),
-                         "모니터링 선": v.get("line"), "egg 주의 기준": v.get("alert"), "Warning률": v.get("capture"),
+                         "모니터링선": v.get("line"), "egg 주의 기준": v.get("alert"), "Warning률": v.get("capture"),
                          "부담률": v.get("burden"), "검증 Warning률": v.get("val_capture"), "검증 부담률": v.get("val_burden"),
                          "메모": v.get("memo", ""),
                          "판단 시각": time.strftime("%Y-%m-%d %H:%M", time.localtime(v.get("updated", 0)))})
@@ -93,34 +93,34 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
     suffix = "_이전설정" if stale else ""
     path = Path(path) if path else job.out_dir / f"report_{time.strftime('%Y%m%d_%H%M%S')}{suffix}.xlsx"
     path.parent.mkdir(parents=True, exist_ok=True)
-    pair_cols = {"group_grade": "등급", "check_code": "평가항목", "stage_code": "단계", "path": "경로",
-                 "theta_shrunk": "효과 δ(축소)", "ci_lo": "CI 하한", "ci_hi": "CI 상한", "lfsr": "lfsr",
-                 "pi_stability": "안정성 π", "score": "score A", "score_C": "score C", "n_total": "표본",
-                 "n_units_present": "tray 수", "tau2": "τ²", "i2": "I²", "margin_sigma": "마지널 σ",
+    pair_cols = {"group_grade": "등급", "check_code": "평가 아이템", "stage_code": "단계", "path": "경로",
+                 "theta_shrunk": "효과 δ(축소)", "ci_lo": "CI 하한", "ci_hi": "CI 상한", "lfsr": "방향 오류 확률",
+                 "pi_stability": "안정성 π", "score": "설명력 점수", "score_C": "마지널 점수", "n_total": "표본",
+                 "n_units_present": "tray 수", "tau2": "tray 간 차이", "i2": "I²", "margin_sigma": "마지널 σ",
                  "coverage": "도달률", "known_grades": "판정 등급"}
-    readme = pd.DataFrame({"항목": [
-        "설정 상태", "분석 기간", "기준표 지문", "생성", "집계 tray", "등급 × 평가항목 쌍", "경로", "안정성 블록", "방법", "점수", "모니터링 정의(S7)",
+    readme = pd.DataFrame({"아이템": [
+        "설정 상태", "분석 기간", "기준표 지문", "생성", "집계 tray", "등급 × 평가 아이템 쌍", "경로", "안정성 블록", "방법", "점수", "모니터링 정의(S7)",
         "순위 일치도(S8)"],
         "내용": [
         ("이전 설정 결과 · 바뀐 설정: " + ", ".join(f"{d['label']} {d['old']} → {d['new']}" for d in cmp["diff"])) if stale
         else ("현재 설정과 같음" if cmp.get("recorded") else "기록 없음 (이전 버전에서 만든 결과)"),
         rb._range(s3b.get("scope") or {}) if s3b else "–",
-        f"{s3b.get('criteria') or '–'} ({s3b.get('n_checks') or '–'}개 항목)" if s3b else "–",
+        f"{s3b.get('criteria') or '–'} ({s3b.get('n_checks') or '–'}개 아이템)" if s3b else "–",
         time.strftime("%Y-%m-%d %H:%M", time.localtime(info.get("generated", time.time()))),
         info.get("units"), info.get("pairs"), json.dumps(info.get("paths", {}), ensure_ascii=False),
         info.get("stability_blocks"), info.get("method", ""),
-        "score A = |δ축소| × π (lfsr < 기준, π ≥ 기준) · score C = 마지널 비율 상승(로그, 축소) × π · A와 C는 별도 랭킹",
+        "설명력 점수 = |δ축소| × π (방향 오류 확률 < 기준, π ≥ 기준) · 마지널 점수 = 마지널 비율 상승(로그, 축소) × π · A와 C는 별도 랭킹",
         _s7_note(info), _rank_note(info)]})
     by_grade = meta[meta["group_grade"] != good].groupby("group_grade").agg(
         평가쌍=("check_code", "count"), 유의=("score", lambda s: int((s > 0).sum())),
         최고점수=("score", "max")).reset_index().rename(columns={"group_grade": "등급"})
     top = meta[meta["score"] > 0].sort_values("score", ascending=False).groupby("group_grade").head(1)
-    by_grade = by_grade.merge(top[["group_grade", "check_code"]].rename(columns={"group_grade": "등급", "check_code": "최상위 항목"}),
+    by_grade = by_grade.merge(top[["group_grade", "check_code"]].rename(columns={"group_grade": "등급", "check_code": "최상위 아이템"}),
                               on="등급", how="left")
     if len(ffs):
         lead = ffs.sort_values("share", ascending=False).groupby("group_grade").head(1)
         by_grade = by_grade.merge(lead[["group_grade", "gate_check_code", "share"]].rename(
-            columns={"group_grade": "등급", "gate_check_code": "주 판정항목", "share": "판정 기여율"}), on="등급", how="left")
+            columns={"group_grade": "등급", "gate_check_code": "주 판정 아이템", "share": "판정 기여율"}), on="등급", how="left")
     full = meta.set_index(["group_grade", "check_code"])
 
     def case_sheet(kind):
@@ -135,7 +135,7 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
         c = cases[cases["case_type"] == "screened"][["group_grade", "check_code"]]
         c = c.join(full, on=["group_grade", "check_code"], rsuffix="_m").sort_values("score_raw", ascending=False)
         c["screen"] = c["screen"].map(names).fillna(c["screen"])
-        cols = {"group_grade": "등급", "check_code": "평가항목", "screen": "걸러진 이유", "score_raw": "이전 score A",
+        cols = {"group_grade": "등급", "check_code": "평가 아이템", "screen": "걸러진 이유", "score_raw": "이전 설명력 점수",
                 "theta_shrunk": "효과 δ", "core_theta": "몸통 효과", "tail_share": "꼬리 기여율",
                 "valley_ratio": "중간값 비율", "retention": "평활 유지율", "moran": "Moran's I", "halo": "전이 띠",
                 "screen_basis": "근거", "screen_trays": "정밀 통계 tray"}
@@ -152,7 +152,7 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
                           {**pair_cols, "two_sided_dir": "방향"}),
         "CASE1_약함": case_sheet("case1_weak"),
         **({"가비지 후보": screened_sheet()} if (cases["case_type"] == "screened").any() else {}),
-        "판정기여율": ffs.rename(columns={"group_grade": "등급", "gate_check_code": "판정항목", "n_first_fail": "최초 불합격 수",
+        "판정기여율": ffs.rename(columns={"group_grade": "등급", "gate_check_code": "판정 아이템", "n_first_fail": "최초 불합격 수",
                                      "share": "기여율", "trend_slope": "주별 추세", "trend_z": "추세 z", "trend_weeks": "추세 주 수"}),
         "전체 점수": _fmt(meta.sort_values("score", ascending=False), pair_cols),
     }
