@@ -75,7 +75,7 @@ function gcTrays(info, w, h) {
   const mx = Math.max(1e-12, ...t), bw = w / t.length, sorted = t.slice().sort((a, b) => b - a), hot = sorted[Math.max(0, Math.floor(t.length / 10) - 1)];
   return `<svg class="gctrays" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${t.map((v, i) => `<rect x="${(i * bw + 0.5).toFixed(1)}" y="${(h - 1 - v / mx * (h - 3)).toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${Math.max(0.5, v / mx * (h - 3)).toFixed(1)}" rx="1" fill="${v >= hot && v > 0 ? "var(--lo)" : "var(--gc-bar)"}"/>`).join("")}</svg>`;
 }
-const gcSpreadText = (s) => (!s ? null : s.top10 >= 0.5 ? ["몰림", `상위 10% tray에 이 등급 원소의 ${gcPc(s.top10, 0)}`] : s.top10 >= 0.3 ? ["약간 몰림", `상위 10% tray에 ${gcPc(s.top10, 0)}`] : ["고름", `상위 10% tray에 ${gcPc(s.top10, 0)}`]);
+const gcSpreadText = (s) => (!s ? null : s.top10 >= 0.5 ? ["몰림", `상위 10% tray에 이 fail 원소의 ${gcPc(s.top10, 0)}`] : s.top10 >= 0.3 ? ["약간 몰림", `상위 10% tray에 ${gcPc(s.top10, 0)}`] : ["고름", `상위 10% tray에 ${gcPc(s.top10, 0)}`]);
 const gcLim = (x) => [x.lower != null ? `하한 ${fmt(x.lower, 3)}` : "", x.upper != null ? `상한 ${fmt(x.upper, 3)}` : ""].filter(Boolean).join(" · ") || "기준 없음";
 
 /* ---- sections ---- */
@@ -96,18 +96,18 @@ function gcHead(info, mode) {
         <button class="gcbtn" data-act="sheet"${tip("등급 카드 시트에서 크게 봅니다")}>크게</button><button class="gcbtn" data-act="win"${tip("새 창으로 띄웁니다. 본 창에서 보는 등급을 따라갑니다")}>새 창</button><button class="gcbtn" data-act="close"${tip("접기")}>›</button>`
       : mode === "sheet" ? `<button class="gcbtn" data-act="win"${tip("새 창으로 띄웁니다. 본 창에서 보는 등급을 따라갑니다")}>새 창</button>` : `<button class="gcbtn on" data-act="pinpeek">도크에 고정</button><button class="gcbtn" data-act="sheetpeek">크게</button>`}</div>
     <div class="gckp"><div><small>egg 발생률</small><b>${info.egg_rate != null ? gcPc(info.egg_rate, 0) : "–"}</b></div>
-      <div><small>원소 비율 (3개월)</small><b>${gcPc(avg)}</b>${ch != null ? `<i class="${ch > 0 ? "up" : "dn"}">${ch > 0 ? "▲" : "▼"}${Math.abs(ch * 100).toFixed(0)}%</i>` : ""}</div>
+      <div><small>fail 원소 · 3개월</small><b>${gcPc(avg)}</b>${ch != null ? `<i class="${ch > 0 ? "up" : "dn"}">${ch > 0 ? "▲" : "▼"}${Math.abs(ch * 100).toFixed(0)}%</i>` : ""}</div>
       <div${sp ? tip(sp[1]) : ""}><small>tray 편중</small><b>${sp ? sp[0] : "–"}</b></div></div></div>`;
 }
 function gcGateRows(info, big) {
   const gs = gcGates(info);
-  if (!gs.length) return `<div class="gcnone">기준표에 이 등급의 판정항목이 없습니다</div>`;
+  if (!gs.length) return `<div class="gcnone">기준표에 이 등급의 판정 아이템이 없습니다</div>`;
   return gs.map((x) => {
     const rep = (x.reps || [])[0];
-    return `<div class="gcgi">${rep ? `<div${tip(`이 항목에서 판정된 원소가 가장 많은 표본 egg<br>tray ${esc(rep.tray)} · 원소 ${rep.n}개`)}>${gcEgg(info, rep.cells, big ? 64 : 52, "var(--lo)")}</div>` : `<div class="gcnoegg"${tip("표본 tray에서 이 항목으로 판정된 원소가 없거나 좌표가 없습니다")}></div>`}
+    return `<div class="gcgi">${rep ? `<div${tip(`이 아이템에서 판정된 원소가 가장 많은 표본 egg<br>tray ${esc(rep.tray)} · 원소 ${rep.n}개`)}>${gcEgg(info, rep.cells, big ? 64 : 52, "var(--lo)")}</div>` : `<div class="gcnoegg"${tip("표본 tray에서 이 아이템으로 판정된 원소가 없거나 좌표가 없습니다")}></div>`}
       <div><div class="gcnm mono">${wrapName(x.check)}</div><div class="gcsp">${gcLim(x)}${x.share != null ? ` · 이 등급 판정의 <b>${gcPc(x.share, 0)}</b>` : ""}</div>
         ${x.share != null ? `<div class="gcbar"><i style="width:${Math.max(1, x.share * 100).toFixed(1)}%"></i></div>` : ""}
-        <div class="gcrow">${gcShape(x.shape, big ? 220 : 160, 38)}${gcRoom(x) ? `<span class="gcsp sm"${tip("정상 원소 중 판정 기준에서 정상 1σ 안쪽에 있는 비율입니다. 클수록 기준 안쪽에 선을 더했을 때 걸리는 정상 원소가 많습니다")}>정상 중<br>${gcRoom(x)}</span>` : ""}</div></div></div>`;
+        <div class="gcrow">${gcShape(x.shape, big ? 220 : 160, 38)}${gcRoom(x) ? `<span class="gcsp sm"${tip("good 원소 중 판정 기준에서 1σ(good 원소 기준) 안쪽에 있는 원소의 비율입니다. 클수록 기준 안쪽에 선을 더했을 때 걸리는 good 원소가 많습니다")}>good 중<br>${gcRoom(x)}</span>` : ""}</div></div></div>`;
   }).join("");
 }
 function gcPlace(info, size) {
@@ -119,7 +119,7 @@ function gcOrder(info) {
   const c = info.card || {}, gs = (c.gates || []).filter((x) => x.order != null);
   if (!gs.length || !c.checks) return "";
   const first = Math.min(...gs.map((x) => x.order)) + 1;
-  return `<div class="gcsp">판정 순서 <b>${first} / ${c.checks}</b>번째${gs.length > 1 ? "부터" : ""} · 이 등급 원소의 <b>${gcPc(c.stopped, 0)}</b>는 판정에서 멈춰 뒤 항목이 측정되지 않음</div>
+  return `<div class="gcsp">판정 순서 <b>${first} / ${c.checks}</b>번째${gs.length > 1 ? "부터" : ""} · 이 fail 원소의 <b>${gcPc(c.stopped, 0)}</b>는 판정에서 멈춰 뒤 아이템이 측정되지 않음</div>
     <div class="gcbar hi"><i style="width:${(first / c.checks * 100).toFixed(1)}%"></i></div>`;
 }
 function gcDecided(info, mon, limit) {
@@ -144,8 +144,8 @@ const gcH = (t, s) => `<h5>${t}${s ? `<small>${s}</small>` : ""}</h5>`;
 
 function gcBody(info, mon, W) {                                    // the dock: one column
   const c = info.card || {}, n = (info.gates || []).length;
-  return `${gcH(`현행 판정항목 ${n}개`, "기준 · 실제 검출 비율 · 대표 egg · 분포")}${gcGateRows(info)}
-    ${gcH("최근 3개월 추이", "주별 등급 원소 비율 · 띠는 표본 egg의 가운데 절반")}${gcTrend(info, W, 112, 13)}
+  return `${gcH(`현행 판정 아이템 ${n}개`, "기준 · 실제 검출[%] · 대표 egg · 분포")}${gcGateRows(info)}
+    ${gcH("최근 3개월 추이", "주별 fail 원소[%] · 띠는 표본 egg의 가운데 절반")}${gcTrend(info, W, 112, 13)}
     <div class="gctwo"><div>${gcH("나오는 자리", "표본 egg 겹침")}${gcPlace(info, 84) || `<div class="gcnone">좌표 없음</div>`}</div>
       <div>${gcH("같이 나오는 등급", "같은 egg · 평소보다 뚜렷이 많은 것")}<div class="gcchips">${gcCo(info)}</div></div></div>
     ${gcH("판단 기록", "확정 · 후보 · 보류 · 제외와 메모")}${gcDecided(info, mon, 5)}
@@ -229,7 +229,7 @@ async function gcPeekShow(el, g) {
   const dec = mon.decisions || {}, ks = Object.keys(dec).filter((k) => k.startsWith(g + "|"));
   const cnt = (s) => ks.filter((k) => dec[k].status === s).length;
   const gs = gcGates(info);
-  p.innerHTML = gcHead(info, "peek") + `<div class="gcpb">${gcH(`판정항목 ${gs.length}개`)}
+  p.innerHTML = gcHead(info, "peek") + `<div class="gcpb">${gcH(`판정 아이템 ${gs.length}개`)}
       ${gs.slice(0, 4).map((x) => `<div class="gcpl"><span class="mono">${midName(x.check, 30)}</span><em>${gcLim(x)}${x.share != null ? ` · ${gcPc(x.share, 0)}` : ""}</em></div>`).join("") || `<div class="gcnone">없음</div>`}${gs.length > 4 ? `<div class="gcnone">외 ${gs.length - 4}개</div>` : ""}
       ${gcH("최근 3개월")}${gcTrend(info, 276, 84, 13)}
       <div class="gcsp" style="margin-top:6px">확정 ${cnt("confirmed")} · 후보 ${cnt("candidate")} · 보류 ${cnt("hold")} · 제외 ${cnt("excluded")}</div></div>`;
@@ -275,16 +275,16 @@ async function viewGradeCard(param) {
     <div class="gcpick"><select id="gcsel">${all.map((o) => `<option value="${esc(o)}" ${o === g ? "selected" : ""}>${esc(o)}${(space.rank || {})[o] ? ` · 발생 ${space.rank[o]}위` : ""}</option>`).join("")}</select>
       ${follow ? `<span class="gcb">본 창에서 보는 등급을 따라갑니다</span>` : `<span class="gcsp">등급을 고르거나, 다른 시트에서 등급 이름에 올려 '크게'를 누르세요</span>`}</div>
     <div class="gc3">
-      <div class="card gccard">${gcHead(info, "sheet")}<div class="gcb2">${gcH(`현행 판정항목 ${(info.gates || []).length}개`, "기준 · 실제 검출 비율 · 대표 egg · 분포")}${gcGateRows(info, true)}
-        ${reps.length ? gcH("판정항목별 대표 egg", "그 항목에서 판정된 원소가 많은 표본 egg") + reps.map((x) => `<div class="gcgalh mono">${wrapName(x.check)}</div><div class="gcgal">${x.reps.map((r) => `<div>${gcEgg(info, r.cells, 132, "var(--lo)")}<span>tray ${esc(r.tray)} · ${r.n}개</span></div>`).join("")}</div>`).join("") : ""}</div></div>
-      <div class="card gccard"><div class="gcb2">${gcH("발생 추이", "주별 등급 원소 비율(전체 tray) · 띠는 표본 egg의 가운데 절반")}${gcTrend(info, 470, 210)}
+      <div class="card gccard">${gcHead(info, "sheet")}<div class="gcb2">${gcH(`현행 판정 아이템 ${(info.gates || []).length}개`, "기준 · 실제 검출[%] · 대표 egg · 분포")}${gcGateRows(info, true)}
+        ${reps.length ? gcH("판정 아이템별 대표 egg", "그 아이템에서 판정된 원소가 많은 표본 egg") + reps.map((x) => `<div class="gcgalh mono">${wrapName(x.check)}</div><div class="gcgal">${x.reps.map((r) => `<div>${gcEgg(info, r.cells, 132, "var(--lo)")}<span>tray ${esc(r.tray)} · ${r.n}개</span></div>`).join("")}</div>`).join("") : ""}</div></div>
+      <div class="card gccard"><div class="gcb2">${gcH("발생 추이", "주별 fail 원소[%] (전체 tray) · 띠는 표본 egg의 가운데 절반")}${gcTrend(info, 470, 210)}
         ${(info.trays || []).length > 2 ? gcH("tray별 발생", (gcSpreadText(info.spread) || ["", ""])[1] + (info.tray_span ? ` · ${info.tray_span[0]} ~ ${info.tray_span[1]}` : "")) + gcTrays(info, 470, 90) : ""}
-        ${gcOrder(info) ? gcH("판정 순서에서의 자리", "이 등급 뒤로 측정되지 않는 항목") + gcOrder(info) : ""}
+        ${gcOrder(info) ? gcH("판정 순서에서의 자리", "이 등급 뒤로 측정되지 않는 아이템") + gcOrder(info) : ""}
         ${gcH("나오는 자리 · 같이 나오는 등급", "표본 egg 기준")}<div class="gcrow2">${gcPlace(info, 132) || ""}<div><div class="gcsp" style="margin-bottom:6px">${c.eggs ? `표본 egg ${c.eggs.toLocaleString()}개 중 ${c.eggs_with.toLocaleString()}개에서 발생` : ""}</div><div class="gcchips">${gcCo(info)}</div></div></div>
-        ${gcH("항목 연관이 닮은 등급", "전 항목에 대한 반응 방향이 닮은 정도")}<div class="gcchips">${(info.alike || []).slice(0, 8).map(([o, s]) => `<a class="gcchip" data-gp="${esc(o)}" data-gcgo="${esc(o)}">${gdot(o)}<span class="mono">${esc(o)}</span><em>${(+s).toFixed(2)}</em></a>`).join("") || `<span class="gcnone">없음</span>`}</div></div></div>
+        ${gcH("아이템 연관이 닮은 등급", "전 아이템에 대한 반응 방향이 닮은 정도")}<div class="gcchips">${(info.alike || []).slice(0, 8).map(([o, s]) => `<a class="gcchip" data-gp="${esc(o)}" data-gcgo="${esc(o)}">${gdot(o)}<span class="mono">${esc(o)}</span><em>${(+s).toFixed(2)}</em></a>`).join("") || `<span class="gcnone">없음</span>`}</div></div></div>
       <div class="card gccard"><div class="gcb2">${gcH("판단 기록", "확정 · 후보 · 보류 · 제외와 메모")}${gcDecided(info, mon)}
         ${gcH("지금 정의가 가장 잘 가르는 후보", "계열 대표만 · 누르면 정의 보기")}${gcSignals(info, mon, 6)}
-        ${gcH("기준 여유", "정상 원소가 판정 기준에 얼마나 붙어 있는지")}${gcGates(info).map((x) => (gcRoom(x) ? `<div class="gcpl"><span class="mono">${midName(x.check, 34)}</span><em>${gcRoom(x)}</em></div>` : "")).join("") || `<div class="gcnone">계산할 수 없습니다</div>`}
+        ${gcH("기준 여유", "good 원소가 판정 기준에 얼마나 붙어 있는지")}${gcGates(info).map((x) => (gcRoom(x) ? `<div class="gcpl"><span class="mono">${midName(x.check, 34)}</span><em>${gcRoom(x)}</em></div>` : "")).join("") || `<div class="gcnone">계산할 수 없습니다</div>`}
         ${follow ? "" : `<div style="margin-top:14px"><a class="lnk" href="#monitor/${encodeURIComponent(g)}">이 등급의 모니터링 정의로 →</a></div>`}</div></div>
     </div></div>`);
   $("#gcsel").onchange = (e) => { location.hash = "#gradecard/" + encodeURIComponent(e.target.value) + (follow ? "?follow=1" : ""); };

@@ -75,7 +75,7 @@
       }
       if (path === "/api/item_ladder") {
         const L = (D.ladders || {})[q.get("check")];
-        if (!L) return json({ error: "데모에 없는 항목입니다" }, 404);
+        if (!L) return json({ error: "데모에 없는 아이템입니다" }, 404);
         const want = (q.get("grades") || "").split(","), grades = {};
         want.forEach((g) => { if (L.grades[g]) grades[g] = L.grades[g]; });
         return json({ ...L, grades });
@@ -92,7 +92,7 @@
       if (path === "/api/monitor_detail") {
         const k = q.get("grade") + "|" + q.get("check"), det = D.monitor_details[k];
         if (det && det.map) det.map = unpackMap(det.map);
-        return det ? json(det) : json({ error: "데모에 없는 항목입니다" }, 404);
+        return det ? json(det) : json({ error: "데모에 없는 아이템입니다" }, 404);
       }
       if (path === "/api/monitor_egg") {
         const m = (D.monitor_eggs || {})[q.get("grade") + "|" + q.get("check") + "|" + q.get("egg")];
@@ -107,7 +107,7 @@
     } else {
       if (path === "/api/monitor_eggs") {   // demo: laid over one another here, from the egg maps the page carries
         const key = body.grade + "|" + body.check, det = D.monitor_details[key];
-        if (!det || !det.map) return json({ error: "데모에 없는 항목입니다" }, 404);
+        if (!det || !det.map) return json({ error: "데모에 없는 아이템입니다" }, 404);
         det.map = unpackMap(det.map);
         const one = (id) => (det.map.egg === id ? det.map : (D.monitor_eggs || {})[key + "|" + id] ? unpackMap(D.monitor_eggs[key + "|" + id]) : null);
         const ms = (body.eggs || []).map(one);
@@ -169,7 +169,7 @@
   const CR = { envs: [] };
   let DEC = null;
   const loadDec = () => DEC || (DEC = {});
-  const ALI = { grade: ["grade", "gradecode", "등급", "그레이드", "판정등급"], item: ["item", "check", "checkcode", "아이템", "항목", "평가항목", "테스트", "test"],
+  const ALI = { grade: ["grade", "gradecode", "등급", "그레이드", "판정등급"], item: ["item", "check", "checkcode", "아이템", "아이템", "평가 아이템", "테스트", "test"],
     lower: ["lower", "lsl", "low", "min", "하한", "하한값", "최소"], upper: ["upper", "usl", "high", "max", "상한", "상한값", "최대"], unit: ["unit", "단위"] };
   const aliasOf = (c) => { const k = String(c || "").trim().replace(/[\s_]/g, "").toLowerCase(); return Object.keys(ALI).find((a) => ALI[a].includes(k)); };
   const num = (v) => { const t = String(v ?? "").trim().replace(/,/g, ""); if (["", "-", "–", "nan", "None"].includes(t)) return null; const x = Number(t); if (Number.isNaN(x)) throw new Error("nan"); return x; };

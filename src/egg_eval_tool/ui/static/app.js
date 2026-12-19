@@ -53,13 +53,13 @@ const TITLES = { overview: "요약", run: "실행", signals: "신호 탐색", gr
 const MOVED = { proposals: () => "#monitor", sweetspot: () => "#monitor", ranking: () => "#signals", grade: (p) => "#signals/grade" + (p ? "/" + encodeURIComponent(p) : ""), firstfail: (p) => "#signals/fail" + (p ? "/" + encodeURIComponent(p) : ""),
   cases: (p) => "#signals" + (p && p !== "opposite" ? "?c=" + p : "") };
 const STATE = { cut: "끊김 · 이어서 실행 필요", running: "실행 중", paused: "일시정지", stopping: "정지 중", stopped: "정지됨", completed: "완료", partial: "부분 완료", failed: "실패", idle: "대기" };
-const CASE = { case1: ["판정항목", "c1"], case2: ["타 아이템", "c2"], case3: ["신규 아이템", "c3"], case1_weak: ["재검토", "cw"], screened: ["가비지 후보", "cg"] };
+const CASE = { case1: ["판정 아이템", "c1"], case2: ["타 아이템", "c2"], case3: ["신규 아이템", "c3"], case1_weak: ["재검토", "cw"], screened: ["가비지 후보", "cg"] };
 /* why a pair was set aside by the signal screening */
 const SCREEN = {
   discrete: ["이산형", "값이 사실상 0/1처럼 한 값에 몰려 있습니다"],
   tail: ["급격한 이상치", "효과가 분포와 끊긴 극단값에서만 나옵니다 (몸통과 극단 사이에 중간값이 거의 없음)"],
   step: ["계단형", "극단값이 맵에서 뭉쳐 있고 경계 주변에 중간값(전이 띠)이 없습니다"],
-  scatter: ["맵 비연속 (이전 규칙)", "이전 규칙으로 걸러진 항목입니다 · ‘다시 집계’하면 걸러지지 않고 위치 유형(산발형)으로 표시됩니다"],
+  scatter: ["맵 비연속 (이전 규칙)", "이전 규칙으로 걸러진 아이템입니다 · ‘다시 집계’하면 걸러지지 않고 위치 유형(산발형)으로 표시됩니다"],
   small: ["효과 작음", "효과 크기가 최소 효과 기준을 넘지 못합니다"],
 };
 const screenTag = (x) => x && SCREEN[x] ? `<span class="tag sg term"${tip(SCREEN[x][1])}>${SCREEN[x][0]}</span>` : "";
@@ -82,7 +82,7 @@ function staleInfo() {
   return B && B.stale ? B : null;
 }
 function staleDiffTable(B) {
-  return `<div class="stdet"><span class="h">항목</span><span class="h">이 결과</span><span class="h">현재</span>
+  return `<div class="stdet"><span class="h">아이템</span><span class="h">이 결과</span><span class="h">현재</span>
     ${B.diff.map((d) => `<span>${esc(d.label)}</span><span>${esc(d.old)}</span><span class="chg">${esc(d.new)}</span>`).join("")}</div>`;
 }
 const staleAction = (B) => B.needs_run ? "실행에서 ‘재개’를 누르면 tray 목록을 다시 확인하고, 이미 처리한 tray는 다시 쓴 뒤 자동으로 다시 집계합니다"
@@ -185,7 +185,7 @@ const pct = (v) => fmt(v * 100, 1) + "%";
 
 function impactTable(rows) {
   return table([
-    { h: "등급", html: (x) => `<span class="nm">${x.grade_code === "good_loss" ? "정상 손실" : esc(x.grade_code)}</span>` },
+    { h: "등급", html: (x) => `<span class="nm">${x.grade_code === "good_loss" ? "good 손실" : esc(x.grade_code)}</span>` },
     { h: "지표", html: (x) => `<span class="dim">${x.metric === "ratio" ? "비율" : "egg당 개수"}</span>` },
     { h: "현행", n: 1, html: (x) => fmt(x.cur_value, 4) }, { h: "변경 후", n: 1, html: (x) => fmt(x.new_value, 4) },
     { h: "증감", n: 1, html: (x) => `<span class="${x.delta > 0 ? "bad-t" : "ok-t"}">${x.delta > 0 ? "▲" : "▼"} ${fmt(Math.abs(x.delta), 4)}</span>` },
@@ -250,7 +250,7 @@ function trendTag(r) {
 function gatePill(gate) {
   return (code) => {
     const gs = [...new Set([gate[code], gate[code + "@E1"], gate[code + "@E2"]].filter(Boolean))];
-    return gs.length ? gs.map((g) => `<span class="gpill term"${tip(`판정항목 · 불합격하면 <b>${esc(g)}</b> 등급`)}>${gdot(g)}${esc(g)}</span>`).join("") : "";
+    return gs.length ? gs.map((g) => `<span class="gpill term"${tip(`판정 아이템 · 불합격하면 <b>${esc(g)}</b> 등급`)}>${gdot(g)}${esc(g)}</span>`).join("") : "";
   };
 }
 /* run view: current criteria tables per evaluation environment.
@@ -266,7 +266,7 @@ async function criteriaCard(el) {
   const chip = (e, i) => `<span class="cchip${e.error ? " bad" : ""}"><span class="badge">E${i + 1}</span>${esc(e.name)} <b>${e.error ? "오류" : e.rows}</b>${e.error ? "" : "행"}</span>`;
   const state = E.length
     ? `${E.map(chip).join(`<span class="carr term"${gtip("환경 덮어쓰기")}>→</span>`)}<span class="dim cwhen">${E[0].source === "excel" ? "엑셀" : "붙여넣기"} · ${when(E[0].saved_at)}</span>`
-    : `<span class="dim">미입력 · 카탈로그 기준 사용${m.checks ? ` (항목 ${m.checks}개)` : ""}</span>`;
+    : `<span class="dim">미입력 · 카탈로그 기준 사용${m.checks ? ` (아이템 ${m.checks}개)` : ""}</span>`;
   const msg = CRIT.msg;
   el.innerHTML = `<div class="critrow"><h3>${term("현행 기준표")}</h3><div class="cstate">${state}${m.ok === false ? ` <span class="bad-t">${esc(m.error || "")}</span>` : ""}</div><span class="sp"></span>
       <label class="btn" for="xlin">${IC_XL}엑셀 불러오기</label><input type="file" id="xlin" accept=".xlsx,.xlsm,.xls" hidden>
@@ -605,9 +605,9 @@ function postLine(s, st) {
   const NAME = { S3_aggregate: "집계", S7_monitor: "모니터링 정의", S8_validation: "순위 확인", exports: "내보내기", snapshot: "스냅샷", retention: "보존 정리", storage: "용량 점검" };
   const B = st.basis && st.basis.stale ? st.basis : null;
   const stale = B ? `<div class="stline">${IC_CLOCK}<b>이전 설정 결과</b> · ${esc(B.result_scope)} · tray ${B.result_units ?? "–"} 기준 · ${staleAction(B)}</div>` : "";
-  return `<div class="aggline">${stale}${R ? `집계 ${when} · tray ${R.units} · 등급×항목 ${(R.pairs || 0).toLocaleString()}쌍 · 유의 ${R.scored}` : ""}
+  return `<div class="aggline">${stale}${R ? `집계 ${when} · tray ${R.units} · 등급×아이템 ${(R.pairs || 0).toLocaleString()}쌍 · 유의 ${R.scored}` : ""}
     ${s7 ? ` · <a class="lnk" href="#monitor"${tip(`표본 tray ${s7.replay_trays || 0}개 · 원소 ${(s7.replay_elements || 0).toLocaleString()}개의 원본 값으로 계산`)}>모니터링 정의 ${s7.defined || 0}건</a>` : ""}
-    ${screenLine(R)}${R && R.grid && R.grid.trays ? ` · <span class="term"${tip(`그리드 통계가 있는 tray ${R.grid.trays}개 기준<br>그리드의 정상 원소에서 유의한 쌍 ${R.grid.signals}개 · 그중 그리드로만 보이는 쌍 ${R.grid.promoted}개`)}>그리드 신호 ${R.grid.signals}쌍</span>` : R && R.grid ? ` · <span class="term dim"${tip("그리드 통계가 있는 tray가 없습니다<br>· 조회 결과에 그리드 컬럼이 없거나 이름이 다른 경우: 설정의 '선택 컬럼 이름'을 확인하세요<br>· 이전에 처리한 tray만 있는 경우: 설정의 '기존 tray에 그리드 통계 채우기'를 켜고 실행하세요")}>그리드 통계 없음</span>` : ""}${R && R.excluded_failed ? ` · <span class="bad-t" style="display:inline">${eggIcon("cracked", 13)}실패 tray ${R.excluded_failed}개 제외</span>` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
+    ${screenLine(R)}${R && R.grid && R.grid.trays ? ` · <span class="term"${tip(`그리드 통계가 있는 tray ${R.grid.trays}개 기준<br>그리드의 good 원소에서 유의한 쌍 ${R.grid.signals}개 · 그중 그리드로만 보이는 쌍 ${R.grid.promoted}개`)}>그리드 신호 ${R.grid.signals}쌍</span>` : R && R.grid ? ` · <span class="term dim"${tip("그리드 통계가 있는 tray가 없습니다<br>· 조회 결과에 그리드 컬럼이 없거나 이름이 다른 경우: 설정의 '선택 컬럼 이름'을 확인하세요<br>· 이전에 처리한 tray만 있는 경우: 설정의 '기존 tray에 그리드 통계 채우기'를 켜고 실행하세요")}>그리드 통계 없음</span>` : ""}${R && R.excluded_failed ? ` · <span class="bad-t" style="display:inline">${eggIcon("cracked", 13)}실패 tray ${R.excluded_failed}개 제외</span>` : ""}${ra && !ra.skipped ? ` · <span class="term"${tip(`발견 ${ra.discovery_weeks}주 / 검증 ${ra.validation_weeks}주의 상위 ${ra.top} 겹침과 순위 상관`)}>순위 일치 ${fmt(ra.overlap * 100, 0)}%</span>` : ""}
     ${errs.map(([k, v]) => `<div class="bad-t">${eggIcon("cracked", 14)} ${NAME[k] || k} 실패 · ${esc(v.error)}</div>`).join("")}</div>`;
 }
 
@@ -820,7 +820,7 @@ const V = {
           ${fld("work.max_workers", "최대 워커", "number", "CPU 수 이하", 'min="1" max="64"')}${fld("work.memory_budget_gb", "메모리 한도 (GB)", "number", "", 'min="1" step="0.5"')}
           ${fld("work.supervisor.db_max_concurrent", "DB 동시 조회 상한", "number", "0 = 제한 없음", 'min="0"')}
         </div>
-        <div class="tgth"><b>${term("가비지 판정 기준", "가비지 후보")}</b><a class="lnk" href="#signals?c=screened">걸러진 항목 보기 ›</a></div>
+        <div class="tgth"><b>${term("가비지 판정 기준", "가비지 후보")}</b><a class="lnk" href="#signals?c=screened">걸러진 아이템 보기 ›</a></div>
         <div class="fgrid">
           ${fld("analysis.screen.min_effect", "최소 효과", "number", "이보다 작은 효과는 제외", 'min="0" max="1" step="0.01"')}
           ${fld("analysis.screen.tail_share_max", "꼬리 기여율 상한", "number", "넘으면 극단값 주도", 'min="0" max="1" step="0.05"')}
@@ -845,7 +845,7 @@ const V = {
         </div>
         <div class="dim note" style="margin-top:6px">컬럼 이름이 맞지 않으면 오류 없이 맵 · 그리드 기능만 꺼집니다. 컬럼 이름과 표본 tray 수는 다음 실행부터, 나머지는 ‘다시 집계’ 때 반영됩니다.</div>
         <div class="bar" style="margin:16px 0 0"><button class="btn pri" id="fsave">설정 저장</button>
-          <button class="btn" id="probe" title="저장된 설정으로 평가항목 목록과 해당 기간의 tray 목록을 지금 조회해 봅니다 (데이터 소스 접속)">데이터 소스 확인</button></div>
+          <button class="btn" id="probe" title="저장된 설정으로 평가 아이템 목록과 해당 기간의 tray 목록을 지금 조회해 봅니다 (데이터 소스 접속)">데이터 소스 확인</button></div>
         <div id="fmsg" class="savemsg"></div>
         <div class="dim note">저장은 형식만 확인하고 바로 끝납니다(데이터 조회 없음). 실제 조회는 실행 화면의 ‘시작’ · ‘재개’ 때 합니다. 폼으로 저장하면 YAML이 다시 쓰여 주석은 남지 않고, 이전 파일은 .bak 으로 보관됩니다.</div></div>
       <div class="card s5"><h3>${real ? "" : `<span class="sp"></span>`}${real ? "" : `<button class="btn" id="fx" title="실제 결과가 나오기 전 화면 확인용 샘플 결과를 현재 설정으로 다시 만듭니다">샘플 결과 다시 만들기</button>`}</h3>
@@ -864,7 +864,7 @@ const V = {
       const t = new Date(r.saved_at * 1000).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       const ch = r.changed || [], names = ch.map((k) => NAMES[k] || k);
       $(el).innerHTML = `<div class="ok-t"><b>✓ 설정을 저장했습니다</b> · ${t}</div>
-        <div class="dim">${ch.length ? `바뀐 항목: ${names.slice(0, 6).map(esc).join(", ")}${ch.length > 6 ? ` 외 ${ch.length - 6}개` : ""}` : "바뀐 항목 없음"} ·
+        <div class="dim">${ch.length ? `바뀐 설정: ${names.slice(0, 6).map(esc).join(", ")}${ch.length > 6 ? ` 외 ${ch.length - 6}개` : ""}` : "바뀐 설정 없음"} ·
         ${r.running ? "실행 중인 작업에는 다음 ‘시작’ 또는 ‘재개’ 때 적용됩니다" : "실행 화면에서 ‘시작’ 또는 ‘재개’를 누르면 이 설정으로 조회합니다"}</div>`;
       notify("설정을 저장했습니다", false);
     };
@@ -882,7 +882,7 @@ const V = {
       const b = $("#probe"); b.disabled = true; b.textContent = "조회 중…";
       $("#fmsg").innerHTML = `<span class="dim">저장된 설정으로 데이터 소스를 조회하는 중입니다…</span>`;
       const r = await api.post("/api/config_probe").catch((e) => ({ ok: false, message: e.message }));
-      $("#fmsg").innerHTML = r.ok ? `<div class="ok-t"><b>✓ 데이터 소스 확인</b> · 평가항목 ${r.checks.toLocaleString()}개 · 해당 기간 tray ${r.units.toLocaleString()}개</div><div class="dim">${r.seconds}초 걸림 · 저장된 설정 기준</div>`
+      $("#fmsg").innerHTML = r.ok ? `<div class="ok-t"><b>✓ 데이터 소스 확인</b> · 평가 아이템 ${r.checks.toLocaleString()}개 · 해당 기간 tray ${r.units.toLocaleString()}개</div><div class="dim">${r.seconds}초 걸림 · 저장된 설정 기준</div>`
         : `<span class="bad-t">✕ 데이터 소스 확인 실패 · ${esc(r.message)}</span>`;
       b.disabled = false; b.textContent = "데이터 소스 확인";
     };

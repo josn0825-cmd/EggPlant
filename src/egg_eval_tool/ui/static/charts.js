@@ -36,43 +36,43 @@ function niceTicks(lo, hi, n = 5) {
 function scale(d0, d1, r0, r1) { const k = (r1 - r0) / ((d1 - d0) || 1); return (v) => r0 + (v - d0) * k; }
 /* glossary: short explanations shown on hover (cursor: help) — only for terms that need it */
 const GLOSS = {
-  "효과 δ": "등급군과 정상군의 값 분포 차이 (2·AUC − 1). −1 ~ 1, 부호는 방향, 크기는 강도. 기간별 값을 합친 뒤 축소한 추정치",
-  "δ": "효과 δ: 등급군과 정상군의 값 분포 차이 (−1 ~ 1). 부호는 방향, 크기는 강도",
-  "score A": "설명력 점수 = |δ| × 안정성 π. lfsr ≥ 0.05 이거나 π < 0.6 이면 0",
-  "가비지 후보": "유의하게 나왔지만 찾으려는 신호가 아니라고 판정한 등급 × 평가항목. 0/1처럼 한 값에 몰린 항목, 효과가 분포와 끊긴 극단값에서만 나오는 항목(급격한 이상치 · 계단형), 효과가 너무 작은 항목. 값이 분포와 이어져 있으면 맵에서 무작위 위치에 흩어져 있어도 빼지 않습니다. 순위에서 빼고 따로 보여 줍니다. 해당 등급의 판정항목은 빼지 않고 표시만 합니다",
-  "몸통 효과": "정상 분포의 몸통(중앙값 ± 4 강건 σ) 안에 있는 부품끼리만 비교한 효과 크기. 극단값을 빼고도 차이가 남는지 봅니다",
+  "효과 δ": "fail 원소와 good 원소의 값 분포 차이 (2·AUC − 1). −1 ~ 1, 부호는 방향, 크기는 강도. 기간별 값을 합친 뒤 축소한 추정치",
+  "δ": "효과 δ: fail 원소와 good 원소의 값 분포 차이 (−1 ~ 1). 부호는 방향, 크기는 강도",
+  "설명력 점수": "score A = |δ| × 안정성 π. 방향 오류 확률(lfsr) ≥ 0.05 이거나 π < 0.6 이면 0",
+  "가비지 후보": "유의하게 나왔지만 찾으려는 신호가 아니라고 판정한 등급 × 평가 아이템. 0/1처럼 한 값에 몰린 아이템, 효과가 분포와 끊긴 극단값에서만 나오는 아이템(급격한 이상치 · 계단형), 효과가 너무 작은 아이템. 값이 분포와 이어져 있으면 맵에서 무작위 위치에 흩어져 있어도 빼지 않습니다. 순위에서 빼고 따로 보여 줍니다. 해당 등급의 판정 아이템은 빼지 않고 표시만 합니다",
+  "몸통 효과": "good 원소 분포의 몸통(중앙값 ± 4 강건 σ) 안에 있는 원소끼리만 비교한 효과 크기. 극단값을 빼고도 차이가 남는지 봅니다",
   "꼬리 기여율": "전체 효과 중 몸통 밖 값이 만든 비율. 1에 가까우면 효과가 극단값에서만 나옵니다",
-  "중간값 비율": "몸통과 극단 사이(4~6 강건 σ)에 있는 부품 수 ÷ 극단(6 σ 밖) 부품 수. 0에 가까우면 몸통과 극단 사이가 비어 있는 0/1형입니다",
-  "평활 유지율": "각 부품 값을 맵에서 이웃 8개와의 중앙값으로 바꾼 뒤 다시 계산한 효과 ÷ 원래 효과. 무작위 위치에 흩어진 신호(산발형)는 0에 가깝고, 한 영역으로 모인 신호(영역형)는 1 안팎입니다. 유형 표시에만 쓰고 걸러내는 데는 쓰지 않습니다",
-  "Moran's I": "맵에서 이웃한 부품끼리 값이 얼마나 비슷한지. 0이면 위치와 무관, 1에 가까울수록 연속적입니다 (참고용)",
-  "전이 띠": "극단값 부품에 맞닿은 일반 부품들의 값이 극단 쪽으로 얼마나 치우쳐 있는지 (강건 σ 단위). 0이면 경계가 칼로 자른 듯하고, 클수록 주변에 연속적인 흐름이 있습니다",
+  "중간값 비율": "몸통과 극단 사이(4~6 강건 σ)에 있는 원소 수 ÷ 극단(6 σ 밖) 원소 수. 0에 가까우면 몸통과 극단 사이가 비어 있는 0/1형입니다",
+  "평활 유지율": "각 원소 값을 맵에서 이웃 8개와의 중앙값으로 바꾼 뒤 다시 계산한 효과 ÷ 원래 효과. 무작위 위치에 흩어진 신호(산발형)는 0에 가깝고, 한 영역으로 모인 신호(영역형)는 1 안팎입니다. 유형 표시에만 쓰고 걸러내는 데는 쓰지 않습니다",
+  "Moran's I": "맵에서 이웃한 원소끼리 값이 얼마나 비슷한지. 0이면 위치와 무관, 1에 가까울수록 연속적입니다 (참고용)",
+  "전이 띠": "극단값 원소에 맞닿은 일반 원소들의 값이 극단 쪽으로 얼마나 치우쳐 있는지 (강건 σ 단위). 0이면 경계가 칼로 자른 듯하고, 클수록 주변에 연속적인 흐름이 있습니다",
   "최소 효과": "효과 크기가 이 값보다 확실히 커야 유의로 봅니다 (효과 − 1.645 × 표준오차 > 최소 효과). 데이터가 아주 많으면 의미 없이 작은 효과도 0과는 구별되기 때문에 둡니다",
-  "score C": "마지널 점수: 등급 원소가 기준선 바로 안쪽(마지널 구간)에 정상보다 몇 배 더 몰려 있는지. 기준선에 가까울수록 크게 반영. 구간 안 등급 원소가 10개 미만이면 0",
-  "설명력 A": "이 등급을 얼마나 잘 설명하는지 (score A) 순으로 정렬",
-  "마지널 위험 C": "등급 원소가 기준선 바로 안쪽에 정상보다 더 몰려 있는 정도(score C) 순으로 정렬",
-  "lfsr": "효과 방향이 틀렸을 확률. 작을수록 확실하며 0.05 미만이면 유의",
+  "마지널 점수": "score C: fail 원소가 판정 기준 바로 안쪽(마지널 구간)에 good 원소보다 몇 배 더 몰려 있는지. 판정 기준에 가까울수록 크게 반영. 구간 안 fail 원소가 10개 미만이면 0",
+  "설명력 A": "이 등급을 얼마나 잘 설명하는지 (설명력 점수) 순으로 정렬",
+  "마지널 위험 C": "fail 원소가 판정 기준 바로 안쪽에 good 원소보다 더 몰려 있는 정도(마지널 점수) 순으로 정렬",
+  "방향 오류 확률": "효과 방향이 틀렸을 확률 (lfsr). 작을수록 확실하며 0.05 미만이면 유의",
   "안정성 π": "기간 블록 중 같은 방향의 효과가 나온 비율. 0.6 이상이면 안정",
   "π": "안정성 π: 기간 블록 중 같은 방향의 효과가 나온 비율 (0.6 이상 안정)",
-  "n_eff": "달걀 단위로 묶인 상관을 감안한 유효 표본 수",
-  "τ²": "tray 간 효과 차이(이질성). 클수록 tray마다 효과가 다름",
-  "마지널 σ": "정상군 평균에서 현재 기준선까지의 거리 (정상군 표준편차 단위). 평균 기준이라 꼬리는 더 가까울 수 있음",
-  "마지널": "현재 기준선 안쪽으로 정상군 표준편차의 2배 이내 구간. 기준을 조금만 바꿔도 판정이 뒤집히는 영역",
+  "유효 표본 수": "egg 단위로 묶인 상관을 감안한 표본 수 (n_eff)",
+  "tray 간 차이": "tray 간 효과 차이 (이질성 τ²). 클수록 tray마다 효과가 다름",
+  "마지널 σ": "good 원소 평균에서 현재 판정 기준까지의 거리 (good 원소 표준편차 단위). 평균 기준이라 꼬리는 더 가까울 수 있음",
+  "마지널": "현재 판정 기준 안쪽으로 good 원소 표준편차의 2배 이내 구간. 기준을 조금만 바꿔도 판정이 뒤집히는 영역",
   "기간별 효과": "기간(주) 단위로 계산한 효과 δ 추이. 한 방향으로 꾸준하면 안정적인 신호",
-  "유의 항목": "이 등급에서 score A > 0 인 평가항목 수",
-  "판정항목": "이 등급을 실제로 판정하는 항목이며 신호도 강함",
-  "타 아이템": "다른 등급의 판정항목이지만 이 등급과도 강하게 연관됨",
-  "신규 아이템": "판정항목이 아닌데 신호가 강함 → 새 기준 후보",
-  "재검토": "판정항목인데 신호가 약함 → 기준 유지 여부 검토",
-  "등급 간 반대": "같은 항목이 등급에 따라 반대 방향으로 작용",
-  "높음 ▲": "등급군의 값이 정상군보다 높음",
-  "낮음 ▼": "등급군의 값이 정상군보다 낮음",
-  "유의 신호": "score A > 0 인 (등급 × 평가항목) 쌍의 수",
-  "물량 기준": "신호 강도 × 해당 등급 발생량을 합친 순위. 실제 영향이 큰 항목",
-  "강한 신호": "가장 강한 단일 신호 기준 순위. 발생량이 적어도 뚜렷한 항목",
-  "기여율": "이 등급 불합격 중 해당 판정항목에서 처음 걸린 비율",
-  "AUC": "기준값 하나로 등급군과 정상군을 가르는 능력. 0.5 = 무작위, 1 = 완전 분리",
-  "검출": "등급 원소 중 제안 기준에 걸리는 비율",
-  "과검": "정상 원소 중 제안 기준에 잘못 걸리는 비율",
+  "유의 아이템": "이 등급에서 설명력 점수 > 0 인 평가 아이템 수",
+  "판정 아이템": "이 등급을 실제로 판정하는 아이템이며 신호도 강함",
+  "타 아이템": "다른 등급의 판정 아이템이지만 이 등급과도 강하게 연관됨",
+  "신규 아이템": "판정 아이템이 아닌데 신호가 강함 → 새 기준 후보",
+  "재검토": "판정 아이템인데 신호가 약함 → 기준 유지 여부 검토",
+  "등급 간 반대": "같은 아이템이 등급에 따라 반대 방향으로 작용",
+  "높음 ▲": "fail 원소의 값이 good 원소보다 높음",
+  "낮음 ▼": "fail 원소의 값이 good 원소보다 낮음",
+  "유의 신호": "설명력 점수 > 0 인 (등급 × 평가 아이템) 쌍의 수",
+  "물량 기준": "신호 강도 × 해당 등급 발생량을 합친 순위. 실제 영향이 큰 아이템",
+  "강한 신호": "가장 강한 단일 신호 기준 순위. 발생량이 적어도 뚜렷한 아이템",
+  "기여율": "이 등급 불합격 중 해당 판정 아이템에서 처음 걸린 비율",
+  "AUC": "기준값 하나로 fail 원소와 good 원소를 가르는 능력. 0.5 = 무작위, 1 = 완전 분리",
+  "검출": "fail 원소 중 제안 기준에 걸리는 비율",
+  "과검": "good 원소 중 제안 기준에 잘못 걸리는 비율",
   "검증 10구간": "기간을 10구간으로 나눠 다시 계산한 검출률의 최소 ~ 최대",
   "권장점": "모든 목표를 만족하는 구간 안에서 권장점 기준에 따라 고른 기준값",
   "최소 위반점": "목표를 동시에 만족할 수 없을 때 목표 초과량이 가장 작은 기준값",
@@ -86,7 +86,7 @@ const GLOSS = {
   "기준 범위 내": "기준값을 범위 끝에서 끝까지 움직였을 때의 최저 ~ 최고",
   "변화율": "권장점에서의 값 ÷ 현행 − 1",
   "부작용": "현행보다 0.1% 넘게 늘어난 등급",
-  "정상 손실": "기준 변경으로 새로 불량 판정되는 정상 원소의 비율",
+  "good 손실": "기준 변경으로 새로 불량 판정되는 good 원소의 비율",
   "워커": "tray를 병렬로 처리하는 프로세스. 최대 개수(설정) 안에서 메모리 상황에 따라 자동으로 늘거나 줄어듦",
   "메모리": "PC 전체 메모리 사용률. 표시선: 85% 신규 투입 보류 · 90% 워커 축소 · 95% 가장 큰 작업 정지 후 재대기",
   "단위당 예상": "tray 하나를 처리할 때 워커가 쓰는 메모리의 최근 상위값. 여유 메모리가 이보다 커야 새 tray를 시작",
@@ -96,7 +96,7 @@ const GLOSS = {
   "신규 투입 보류": "메모리 사용률이 보류선을 넘어 새 tray 시작을 멈춤. 진행 중인 작업은 계속",
   "워커 축소": "메모리 사용률이 축소선을 넘어 목표 워커 수를 1개 줄임. 다음에 비는 워커부터 정리",
   "긴급 정지": "메모리 사용률이 위험선을 넘어 메모리를 가장 많이 쓰는 작업을 멈추고 다시 대기열에 넣음",
-  "판정 등급": "이 평가항목이 판정항목으로 쓰이는 등급",
+  "판정 등급": "이 평가 아이템이 판정 아이템으로 쓰이는 등급",
   "조임": "제안 기준이 현행보다 좁아짐 → 더 많이 걸러냄",
   "완화": "제안 기준이 현행보다 넓어짐 → 덜 걸러냄",
   "변경": "한쪽은 좁아지고 다른 쪽은 넓어짐 (범위 이동)",
@@ -105,7 +105,7 @@ const GLOSS = {
   "보존 기간": "집계 대상 기간(최근 tray 기준). 지난 주차는 월 요약으로 줄이고 tray 결과는 지움",
   "처리 속도": "최근 5분 동안 완료된 tray로 계산한 분당 처리 수. 워커 수 · 조회 속도 변화가 5분 안에 반영됨 (tray가 아주 느려 5분에 3개 미만이면 최근 완료 40개 간격으로 계산)",
   "tray당 조회": "tray 1개를 데이터 소스에서 받아오는 시간(최근 값 쪽에 무게를 둔 평균)",
-  "꼬리 거리 σ": "정상군 상·하위 0.1% 꼬리에서 기준선까지의 거리 (정상군 σ 단위). 평균 거리(마지널 σ)보다 작으면 꼬리가 기준선에 붙어 있음",
+  "꼬리 거리 σ": "good 원소 상·하위 0.1% 꼬리에서 판정 기준까지의 거리 (good 원소 σ 단위). 평균 거리(마지널 σ)보다 작으면 꼬리가 판정 기준에 붙어 있음",
   "주별 추세": "주별 기여율 변화. 불합격이 적은 주는 빼고 건수로 가중해 계산하며, 잡음보다 뚜렷할 때만 증가·감소로 표시",
   "환경 덮어쓰기": "환경1에서 양품 판정인 원소만 환경2 결과로 덮어씀. 환경1의 다른 등급은 그대로 최종",
   "최종 양품률": "양품 등급의 최종 비율. 높을수록 좋으며 목표·유지 대상이 아님",
@@ -277,7 +277,7 @@ function histCompare(el, dist) {
     });
     // name each curve at its peak instead of sending the eye to a legend
     const peak = (g) => dens[g].reduce((m, b) => (b.d > (m ? m.d : -1) ? b : m), null);
-    const pk = [[O, "정상", C.tealHi], [G, G, C.coralHi]].map(([g, nm, col]) => { const b = peak(g); return b && b.d > 0 ? { nm, col, x: (x(b.lo) + x(b.hi)) / 2, y: y(b.d) - 7 } : null; }).filter(Boolean);
+    const pk = [[O, "good", C.tealHi], [G, G, C.coralHi]].map(([g, nm, col]) => { const b = peak(g); return b && b.d > 0 ? { nm, col, x: (x(b.lo) + x(b.hi)) / 2, y: y(b.d) - 7 } : null; }).filter(Boolean);
     if (pk.length === 2 && Math.abs(pk[0].x - pk[1].x) < 64 && Math.abs(pk[0].y - pk[1].y) < 15) pk[1].x += pk[1].x >= pk[0].x ? 40 : -40;
     const lims = [dist.lower, dist.upper].filter((v) => v != null && v >= vlo && v <= vhi).map((v) => x(v));
     pk.forEach((q) => {
@@ -289,8 +289,8 @@ function histCompare(el, dist) {
   rate.forEach((r) => {
     const g0 = gbin[r.i] || { share: 0, n: 0 };
     s += `<rect x="${x(r.lo)}" y="${T}" width="${Math.max(x(r.hi) - x(r.lo), 1)}" height="${Hp - B - T}" fill="transparent"${tip(
-      `${fmt(r.rlo, 3)} ~ ${fmt(r.rhi, 3)}<br>정상 ${g0.n.toLocaleString()}개 (${fmt(g0.share * 100, 2)}%)<br>${esc(G)} ${r.n.toLocaleString()}개 (${fmt(r.share * 100, 2)}%)` +
-      (r.p != null ? `<br>등급 비율 ${fmt(r.p * 100, 2)}% (${fmt(r.plo * 100, 1)}~${fmt(r.phi * 100, 1)}%)${r.m < 20 ? " · 표본 적음" : ""}` : ""))}/>`;
+      `${fmt(r.rlo, 3)} ~ ${fmt(r.rhi, 3)}<br>good ${g0.n.toLocaleString()}개 (${fmt(g0.share * 100, 2)}%)<br>${esc(G)} ${r.n.toLocaleString()}개 (${fmt(r.share * 100, 2)}%)` +
+      (r.p != null ? `<br>이 구간 내 ${fmt(r.p * 100, 2)}% 원소가 ${esc(G)} (${fmt(r.plo * 100, 1)}~${fmt(r.phi * 100, 1)}%)${r.m < 20 ? " · 표본 적음" : ""}` : ""))}/>`;
   });
   [["하한", dist.lower], ["상한", dist.upper]].forEach(([lab, v]) => {
     if (v == null || v < vlo || v > vhi) return;
@@ -299,7 +299,7 @@ function histCompare(el, dist) {
   if (dist.mline != null && dist.mline >= vlo && dist.mline <= vhi) {
     const mx = x(dist.mline), right = mx > (L + W - R) / 2;
     s += `<line x1="${mx}" x2="${mx}" y1="${T}" y2="${Hp - B}" stroke="${C.tealHi}" stroke-width="2"/><circle cx="${mx}" cy="${T}" r="3.5" fill="${C.tealHi}"/>`;
-    s += `<text class="lab" x="${mx + (right ? -6 : 6)}" y="${T + 26}" text-anchor="${right ? "end" : "start"}" style="fill:${C.tealHi};paint-order:stroke;stroke:${C.panel};stroke-width:3px">모니터링 선 ${fmt(dist.mline, 3)}</text>`;
+    s += `<text class="lab" x="${mx + (right ? -6 : 6)}" y="${T + 26}" text-anchor="${right ? "end" : "start"}" style="fill:${C.tealHi};paint-order:stroke;stroke:${C.panel};stroke-width:3px">모니터링선 ${fmt(dist.mline, 3)}</text>`;
   }
   // edge bars: values outside the view, by group, height by share
   ["l", "r"].forEach((side) => {
@@ -311,7 +311,7 @@ function histCompare(el, dist) {
     let total = 0, tipTxt = `${side === "l" ? "◀ 보이는 구간보다 작은 값" : "보이는 구간보다 큰 값 ▶"}${range ? "<br>" + range : ""}${beyond}`;
     groups.forEach((g, j) => {
       const c = o.n[g], sh = c / tot[g], h = c ? Math.max(3, Math.min(1, Math.sqrt(sh / 0.05)) * (base - T) * 0.8) : 0; // full height at 5% of the group
-      total += c; tipTxt += `<br>${j ? esc(dist.grade) : "정상"} ${c.toLocaleString()}개 (${fmt(sh * 100, 2)}%)`;
+      total += c; tipTxt += `<br>${j ? esc(dist.grade) : "good"} ${c.toLocaleString()}개 (${fmt(sh * 100, 2)}%)`;
       if (h) s += `<rect x="${x0 + j * 9}" y="${base - h}" width="8" height="${h}" rx="2" fill="${j ? C.coral : C.teal}" fill-opacity=".75"/>`;
     });
     s += `<text x="${x0 + 8.5}" y="${Hp - 8}" text-anchor="middle">${side === "l" ? "◀" : "▶"}</text>`;
@@ -331,12 +331,12 @@ function histCompare(el, dist) {
   }
   const rbtn = (k2, lab, ok, tipText) => (ok ? `<button data-hm="${k2}" class="${mode === k2 ? "on" : ""}"${tip(tipText)}>${lab}</button>` : "");
   const toggle = `<div class="seg mini histmode">${rbtn("near", "기준 근처", nearOk, "기울어진 쪽 판정 기준에서 안쪽 6σ ~ 바깥 1.5σ")}${rbtn("core", "핵심 구간", zoomable, "두 분포의 몸통과 판정 기준이 들어오는 구간")}${rbtn("full", "전체 범위", true, "모든 값")}</div>`;
-  const VTIP = { self: "정상과 등급 곡선을 각자 자기 최고점에 맞춰 그립니다. 등급 원소가 적거나 넓게 퍼져 있어도 어디로 쏠렸는지 보입니다 (세로축은 각 곡선의 최고점 대비 %)",
-    dens: "두 곡선을 같은 세로축(비율 밀도)에 그립니다. 높이를 그대로 비교할 수 있지만 넓게 퍼진 쪽은 낮게 깔립니다", log: "같은 척도를 로그 세로축으로. 꼬리의 작은 값까지 보입니다", rate: "구간마다 (정상 + 등급) 중 등급 원소의 비율" };
+  const VTIP = { self: "good과 fail 곡선을 각자 자기 최고점에 맞춰 그립니다. fail 원소가 적거나 넓게 퍼져 있어도 어디로 쏠렸는지 보입니다 (세로축은 각 곡선의 최고점 대비 %)",
+    dens: "두 곡선을 같은 세로축(비율 밀도)에 그립니다. 높이를 그대로 비교할 수 있지만 넓게 퍼진 쪽은 낮게 깔립니다", log: "같은 척도를 로그 세로축으로. 꼬리의 작은 값까지 보입니다", rate: "구간마다 (good + fail) 원소 중 fail 원소가 차지하는 비율" };
   const vbtn = (k2, lab) => `<button data-hv="${k2}" class="${view === k2 ? "on" : ""}"${tip(VTIP[k2])}>${lab}</button>`;
-  const views = `<div class="seg mini histmode">${vbtn("self", "자체 높이")}${vbtn("dens", "같은 척도")}${vbtn("log", "로그")}${vbtn("rate", "등급 비율")}</div>`;
+  const views = `<div class="seg mini histmode">${vbtn("self", "자체 높이")}${vbtn("dens", "같은 척도")}${vbtn("log", "로그")}${vbtn("rate", "구간별 fail[%]")}</div>`;
   const leg = view === "rate"
-    ? legend([{ label: `${G} 비율 (정상+${G} 중)`, color: C.coral, line: true }, { label: "95% 범위", color: C.coral }, { label: `마지널 ±${k}σ`, color: C.amberHi }])
+    ? legend([{ label: `구간별 ${G}[%] (good + ${G} 중)`, color: C.coral, line: true }, { label: "95% 범위", color: C.coral }, { label: `마지널 ±${k}σ`, color: C.amberHi }])
     : legend([{ label: dist.mline != null ? "마지널 구간 (선 ~ 기준)" : `마지널 구간 (기준 안쪽 ${k}σ)`, color: C.amberHi }]);
   el.innerHTML = `<div class="histhead">${leg}${views}${toggle}</div>` + s + "</svg>" + zoneStrip(e, cnt, dist, k, sd);
   el.querySelectorAll("[data-hm]").forEach((b) => b.onclick = () => { HISTMODE = b.dataset.hm; histKeep(); histCompare(el, dist); });
@@ -365,10 +365,10 @@ function zoneStrip(e, cnt, dist, k, sd) {
   const sh = (g, j) => tab[g][j] / tot(g), ps = (v) => fmt(v * 100, v && v < 0.001 ? 3 : v < 0.1 ? 2 : 1) + "%";
   // one 100% bar per group; every segment keeps its true width (2px floor so a non-empty zone stays visible)
   const bar = (g, name) => `<div class="zb-l${g === G ? " g" : ""}">${name}</div><div class="zb-b">${Z.map((z, j) => tab[g][j] ? `<span class="${z[3]}" style="flex:${sh(g, j).toFixed(5)} 1 0"${tip(
-    `<b>${name} · ${z[0]}</b><br>${tab[g][j].toLocaleString()}개 (${ps(sh(g, j))})<br>이 구간의 등급 비율 ${rate(j)}`)}>${sh(g, j) >= 0.14 ? `${z[0]} ${ps(sh(g, j))}` : ""}</span>` : "").join("")}</div>`;
+    `<b>${name} · ${z[0]}</b><br>${tab[g][j].toLocaleString()}개 (${ps(sh(g, j))})${rate(j) === "–" ? "" : `<br>이 구간 내 ${rate(j)} 원소가 fail`}`)}>${sh(g, j) >= 0.14 ? `${z[0]} ${ps(sh(g, j))}` : ""}</span>` : "").join("")}</div>`;
   const small = (g) => Z.map((z, j) => (z[3] !== "in" && tab[g][j] && sh(g, j) < 0.14 ? `${z[0]} ${ps(sh(g, j))}` : "")).filter(Boolean).join(" · ");
-  const notes = [[O, "정상"], [G, G]].map(([g, nm]) => (small(g) ? `${esc(nm)}: ${small(g)}` : "")).filter(Boolean).join("　");
-  return `<div class="zbars">${bar(O, "정상")}${bar(G, esc(G))}</div>
+  const notes = [[O, "good"], [G, G]].map(([g, nm]) => (small(g) ? `${esc(nm)}: ${small(g)}` : "")).filter(Boolean).join("　");
+  return `<div class="zbars">${bar(O, "good")}${bar(G, esc(G))}</div>
     <div class="zkey"><span><i class="in"></i>기준 안쪽</span><span><i class="mg"></i>마지널 구간</span><span><i class="out"></i>기준 밖</span>${notes ? `<span class="zn">${notes}</span>` : ""}</div>`;
 }
 
@@ -625,7 +625,7 @@ function distPos(dist, theta) {
 }
 function distPosText(p) {
   if (!p) return { main: "–", sub: "", cls: "" };
-  if (p.none) return { main: "기준선 없음", sub: `${p.name} 미설정`, cls: "dim" };
+  if (p.none) return { main: "판정 기준 없음", sub: `${p.name} 미설정`, cls: "dim" };
   const pc = (v) => fmt(v * 100, v < 0.1 ? 1 : 0) + "%";
   const sub = p.out >= 0.5 ? `${pc(p.out)}가 ${p.name} 밖` : p.out + p.marg >= 0.005 ? `마지널 ${pc(p.marg)} · 밖 ${pc(p.out)}` : "마지널 구간 밖";
   if (p.d == null) return { main: `${p.name} 밖 ${pc(p.out)}`, sub: "", cls: "" };
@@ -641,7 +641,7 @@ function miniDist(dist, w, h, opts = {}) {
   groups.forEach((g) => { cnt[g] = dist.counts[g] || []; tot[g] = cnt[g].reduce((a, b) => a + b, 0) || 1; });
   const [vlo, vhi] = histCore(e, groups, cnt, tot, dist, k, sd);
   const lab = !!opts.label, T = lab ? 15 : 3, base = h - 1.5, x = scale(vlo, vhi, 1, w - 1);
-  let s = `<svg class="mini" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="정상과 ${esc(dist.grade)} 분포">`;
+  let s = `<svg class="mini" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="good과 ${esc(dist.grade)} 분포">`;
   const zone = (a, b) => { const lo = Math.max(Math.min(a, b), vlo), hi = Math.min(Math.max(a, b), vhi); if (hi > lo) s += `<rect x="${x(lo).toFixed(1)}" y="${T - 2}" width="${(x(hi) - x(lo)).toFixed(1)}" height="${(base - T + 2).toFixed(1)}" fill="${C.margin}"/>`; };
   if (sd && dist.lower != null) zone(dist.lower, dist.lower + k * sd);
   if (sd && dist.upper != null) zone(dist.upper - k * sd, dist.upper);

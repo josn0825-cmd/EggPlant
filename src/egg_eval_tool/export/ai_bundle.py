@@ -40,13 +40,13 @@ def export_ai_bundle(job: Job, out: Path | None = None, top: int = 200) -> Path:
     }
     (tmp / "methodology.json").write_text(json.dumps(methodology, ensure_ascii=False, indent=2, default=str),
                                           encoding="utf-8")
-    lines = ["# 결과 요약", "", f"- 집계 tray: {info.get('units')} · 등급×평가항목 쌍: {info.get('pairs')} · "
+    lines = ["# 결과 요약", "", f"- 집계 tray: {info.get('units')} · 등급×평가 아이템 쌍: {info.get('pairs')} · "
              f"유의 쌍: {info.get('scored')}", ""]
-    lines += ["## 상위 연관 (score A)", "", "| 등급 | 평가항목 | CASE | score A | δ(축소) |", "|---|---|---|---|---|"]
+    lines += ["## 상위 연관 (설명력 점수)", "", "| 등급 | 평가 아이템 | CASE | 설명력 점수 | δ(축소) |", "|---|---|---|---|---|"]
     for r in f.head(20).itertuples():
         lines.append(f"| {r.group_grade} | {r.check_code} | {r.case_type} | {r.score:.3f} | {r.theta_shrunk:+.3f} |")
     if len(p):
-        lines += ["", "## 모니터링 정의 (기본값)", "", "| 등급 | 항목 | 유형 | 선(σ 안쪽) | Warning률 | 부담률 |", "|---|---|---|---|---|---|"]
+        lines += ["", "## 모니터링 정의 (기본값)", "", "| 등급 | 아이템 | 유형 | 선(σ 안쪽) | Warning률 | 부담률 |", "|---|---|---|---|---|---|"]
         for r in p[p["capture"].notna()].sort_values("capture", ascending=False).head(30).itertuples():
             lines.append(f"| {r.group_grade} | {r.check_code} | {r.type} | {'' if pd.isna(r.line_k) else r.line_k} | {r.capture:.0%} | {r.burden:.0%} |")
     ra = (info.get("s8") or {}).get("rank_agreement") or {}

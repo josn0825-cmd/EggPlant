@@ -627,7 +627,7 @@ def egg_detail(sm: Sample, grade: str, check: str, theta: float, e: int) -> dict
     """The map of any one sample egg (the card carries one; the others are asked for when picked)."""
     sl, sd = sm.side(check, theta), sm.sd(check)
     if sl is None or sd is None or sm.positions() is None:
-        raise ValueError("이 항목은 맵을 그릴 수 없습니다")
+        raise ValueError("이 아이템은 맵을 그릴 수 없습니다")
     if not 0 <= int(e) < sm.n_eggs:
         raise ValueError("표본에 없는 egg입니다")
     return egg_map(sm, sm.shares(check, sl[0], sl[1], sd), grade, int(e))
@@ -644,7 +644,7 @@ def eggs_overlay(sm: Sample, grade: str, check: str, theta: float, eggs: list[in
     sl, sd = sm.side(check, theta), sm.sd(check)
     pos = sm.positions()
     if sl is None or sd is None or pos is None:
-        raise ValueError("이 항목은 맵을 그릴 수 없습니다")
+        raise ValueError("이 아이템은 맵을 그릴 수 없습니다")
     eggs = sorted({int(e) for e in eggs})
     if not eggs or eggs[0] < 0 or eggs[-1] >= sm.n_eggs:
         raise ValueError("표본에 없는 egg입니다")
@@ -715,7 +715,7 @@ def detail(sm: Sample, grade: str, check: str, theta: float, k: float | None = N
                     "q": {n: [float(f"{x:.5g}") for x in col] for n, col in zip(("p5", "p50", "p95"), eq[use].T)},
                     "shares": {str(q): np.round(s[use], 5).tolist() for q, s in S["shares"].items()},
                     "gshares": {str(q): np.round(s[use], 5).tolist() for q, s in S["gshares"].items()}},
-           "dist": {"edges": np.round(edges, 6).tolist(), "good": sm.rc.grades[good_i] if 0 <= good_i < len(sm.rc.grades) else "정상",
+           "dist": {"edges": np.round(edges, 6).tolist(), "good": sm.rc.grades[good_i] if 0 <= good_i < len(sm.rc.grades) else "good",
                     "good_counts": counts(ok & (sm.rc.label == good_i)), "grade_counts": counts(ok & (sm.rc.label == gi)),
                     "lower": None if c is None or c.lower is None or not np.isfinite(c.lower) else float(c.lower),
                     "upper": None if c is None or c.upper is None or not np.isfinite(c.upper) else float(c.upper)}, "map": None}

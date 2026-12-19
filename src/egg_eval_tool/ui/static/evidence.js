@@ -232,7 +232,7 @@ const EV = (() => {
     const firstS = items.findIndex((x) => x.kind === "s");
     const tagDir = (t) => (t < 0 ? `<span class="tag cw">▼</span>` : `<span class="tag c3">▲</span>`);
     root.innerHTML = `<div class="split">
-      <div class="pa card" id="pa"><div class="pa-h"><b>근거 항목</b><span class="dim mono">${items.length}</span><span class="sp"></span><button class="btn sm" id="exp">내보내기</button></div>
+      <div class="pa card" id="pa"><div class="pa-h"><b>근거 아이템</b><span class="dim mono">${items.length}</span><span class="sp"></span><button class="btn sm" id="exp">내보내기</button></div>
         <div class="pa-g">발견</div>${items.map((it, n) => (n === firstS ? `<div class="pa-g">기준 시나리오</div>` : "") + (it.kind === "f"
           ? `<button class="pa-i" data-i="${n}"><span class="nm">${esc(it.m.group_grade)}</span><span class="nm">${midName(it.m.check_code, 21)}</span>${tagDir(it.m.theta_shrunk)}</button>`
           : `<button class="pa-i" data-i="${n}"><span class="nm" style="grid-column:span 2">${esc(it.checks.map((c) => c.replace("check_", "")).join(" + "))}</span><span class="tag c2">◎</span></button>`)).join("")}</div>
@@ -253,7 +253,7 @@ const EV = (() => {
       if (it.kind === "f") {
         const m = it.m;
         return [`${m.group_grade} × ${m.check_code}`, `CASE ${m.case_type || "-"} · ${m.theta_shrunk < 0 ? "낮음 ▼" : "높음 ▲"}`,
-          `효과 δ ${fmt(m.theta_shrunk, 3)} · score A ${fmt(m.score, 3)} · lfsr ${fmt(m.lfsr, 3)} · 안정성 π ${fmt(m.pi_stability, 3)}`].join("\n");
+          `효과 δ ${fmt(m.theta_shrunk, 3)} · 설명력 점수 ${fmt(m.score, 3)} · 방향 오류 확률 ${fmt(m.lfsr, 3)} · 안정성 π ${fmt(m.pi_stability, 3)}`].join("\n");
       }
       const r = SCN.get(it.key), u = (x, v) => x.metric === "ratio" ? fmt(v * 100, 3) + "%" : fmt(v, 2) + "개";
       const lines = [`기준 시나리오 ${it.checks.join(" + ")}`, r ? (r.feasible ? "모든 목표 달성 가능" : "동시 달성 불가") : ""];
@@ -261,7 +261,7 @@ const EV = (() => {
         if (r.good) lines.push(`${r.good.grade_code} ${fmt(r.good.cur * 100, 2)}% → ${fmt(r.good.new * 100, 2)}%`);
         lines.push("등급\t현행\t변경 후\t목표\t상태");
         r.impact.filter((x) => x.target_type && x.target_type !== "hold" || x.side_effect || x.status === "exceeded")
-          .forEach((x) => lines.push([x.grade_code === "good_loss" ? "정상 손실" : x.grade_code, u(x, x.cur_value), u(x, x.new_value),
+          .forEach((x) => lines.push([x.grade_code === "good_loss" ? "good 손실" : x.grade_code, u(x, x.cur_value), u(x, x.new_value),
             x.target_value == null ? "-" : "≤ " + u(x, x.target_value), (x.status === "met" ? "달성" : x.status === "exceeded" ? "초과" : "") + (x.side_effect ? " 부작용" : "")].join("\t")));
       }
       return lines.filter(Boolean).join("\n");
@@ -327,7 +327,7 @@ const EV = (() => {
       el.className = "card ev vcard " + (kind === "f" ? "evf" : "evs");
       el.innerHTML = kind === "f"
         ? `<div class="ev-h"><h3></h3><span class="tags"></span>${COPY_BTN}</div><div class="stats">${"<div class=\"stat\"><div class=\"k\"></div><div class=\"v\"></div></div>".repeat(4)}</div>
-           <div class="ev-2"><div><div class="ev-t">분포</div><canvas class="cv" data-tip=""></canvas>${legend([{ label: "정상", color: TH.teal, line: true }, { label: "등급", color: TH.coral, line: true }, { label: "마지널", color: TH.amberHi, term: "마지널" }])}</div>
+           <div class="ev-2"><div><div class="ev-t">분포</div><canvas class="cv" data-tip=""></canvas>${legend([{ label: "good", color: TH.teal, line: true }, { label: "등급", color: TH.coral, line: true }, { label: "마지널", color: TH.amberHi, term: "마지널" }])}</div>
            <div><div class="ev-t">${term("기간별 효과")}</div><canvas class="cv" data-tip=""></canvas></div></div>`
         : `<div class="ev-h"><h3></h3><span class="tags"></span>${COPY_BTN}</div><div class="verdict"><i></i><span></span></div><canvas class="cv big" data-tip=""></canvas><div class="tbl"></div>`;
       el._kind = kind; el._h3 = el.querySelector("h3"); el._tags = el.querySelector(".tags");
@@ -363,7 +363,7 @@ const EV = (() => {
         el._v[0].textContent = `${STRENGTH[strengthOf(m.theta_shrunk)]} · ${m.theta_shrunk >= 0 ? "높음" : "낮음"}`;
         el._v[1].textContent = pc(cap); el._v[2].textContent = pc(bur);
         el._v[3].textContent = dc && dc.status && MSTAT[dc.status] ? MSTAT[dc.status][0] : "없음";
-        el._stats.setAttribute("data-tip", `<b>통계 값</b><br>효과 δ ${fmt(m.theta_shrunk, 3)} · 점수 ${fmt(m.score, 3)}<br>부호 오류율 ${m.lfsr != null && m.lfsr < 0.001 ? "< 0.001" : fmt(m.lfsr, 3)} · 기간 안정성 ${fmt(m.pi_stability, 3)}${cap == null ? "<br>Warning · 부담은 등급별 상위 후보에만 계산됩니다" : ""}`);
+        el._stats.setAttribute("data-tip", `<b>통계 값</b><br>효과 δ ${fmt(m.theta_shrunk, 3)} · 점수 ${fmt(m.score, 3)}<br>방향 오류 확률 ${m.lfsr != null && m.lfsr < 0.001 ? "< 0.001" : fmt(m.lfsr, 3)} · 기간 안정성 ${fmt(m.pi_stability, 3)}${cap == null ? "<br>Warning · 부담은 등급별 상위 후보에만 계산됩니다" : ""}`);
       } else {
         el._h3.textContent = it.checks.join(" + ");
         el._tags.innerHTML = `<span class="tag c2">기준 시나리오</span>`;
@@ -475,9 +475,9 @@ const EV = (() => {
       const cv = e.currentTarget, g = cv._geo; if (!g) { cv.dataset.tip = ""; return; }
       const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
       let tip = "";
-      if (g.type === "hist") { const bn = g.bins.find((q) => px >= q.px0 && px < q.px1); if (bn) tip = `${fmt(bn.lo, 3)} ~ ${fmt(bn.hi, 3)}<br>정상 ${bn.ng.toLocaleString()} · ${esc(g.grade)} ${bn.nx.toLocaleString()}`; }
+      if (g.type === "hist") { const bn = g.bins.find((q) => px >= q.px0 && px < q.px1); if (bn) tip = `${fmt(bn.lo, 3)} ~ ${fmt(bn.hi, 3)}<br>good ${bn.ng.toLocaleString()} · ${esc(g.grade)} ${bn.nx.toLocaleString()}`; }
       else if (g.type === "trend") { let best = null; g.pts.forEach((p) => { if (!best || Math.abs(p.px - px) < Math.abs(best.px - px)) best = p; }); if (best) tip = `${esc(best.lab)}<br>δ ${fmt(best.e)} · n ${best.n}`; }
-      else if (g.type === "curves") { let best = null; g.ts.forEach((p) => { if (!best || Math.abs(p.px - px) < Math.abs(best.px - px)) best = p; }); if (best) tip = `기준선 ${fmt(best.t, 3)}<br>${best.rows.join("<br>")}`; }
+      else if (g.type === "curves") { let best = null; g.ts.forEach((p) => { if (!best || Math.abs(p.px - px) < Math.abs(best.px - px)) best = p; }); if (best) tip = `판정 기준 ${fmt(best.t, 3)}<br>${best.rows.join("<br>")}`; }
       else if (g.type === "heat") {
         const i = Math.floor((px - g.ox) / g.cw), j = g.ny - 1 - Math.floor((py - g.oy) / g.ch);
         const c = g.cells.find((q) => q.t1 === g.t1s[i] && q.t2 === g.t2s[j]);

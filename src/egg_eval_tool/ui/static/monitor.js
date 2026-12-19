@@ -7,15 +7,15 @@
 const MON = { grade: null, key: null, data: null, det: null, k: null, alert: null, unit: "egg", gen: 0 };
 const GTYPE = { fixed: "고정 그리드형", inner: "그리드 내 위치형", whole: "그리드형" };
 const posName = (r) => GTYPE[r.grid_type] || (r.position === "random" ? "산발형" : r.position === "region" ? "영역형" : "");
-const MTYPE = { new: ["신규 아이템", "판정항목이 아닌 항목", "c3"], tighten: ["기존 기준 강화", "이 등급의 판정항목 안쪽", "c1"],
-  other: ["타 아이템", "다른 등급의 판정항목", "c2"], mix: ["혼합", "여러 항목의 가중 합", "cw"] };
+const MTYPE = { new: ["신규 아이템", "판정 아이템이 아닌 아이템", "c3"], tighten: ["기존 기준 강화", "이 등급의 판정 아이템 안쪽", "c1"],
+  other: ["타 아이템", "다른 등급의 판정 아이템", "c2"], mix: ["혼합", "여러 아이템의 가중 합", "cw"] };
 const MSTAT = { candidate: ["후보", "st-c"], confirmed: ["확정", "st-ok"], hold: ["보류", "st-h"], excluded: ["제외", "st-x"] };
 const MNOTE = { no_limit: "그 방향에 판정 기준이 없어 선을 둘 수 없습니다", no_sigma: "산포를 알 수 없습니다",
   few_eggs: "비교할 egg 수가 부족합니다", no_margin: "선을 둘 구간(기준 안쪽 3σ)에 값이 없습니다", no_split: "기준 근처 값이 등급 유무로 갈리지 않습니다" };
 /* a candidate without a default definition that can still be looked at: its values, and why no line works */
 const monOpen = (r) => r.capture == null && (r.note === "no_margin" || r.note === "no_split");
 const monWhy = (r) => (r.note === "no_margin"
-  ? `<b>기본 정의를 만들지 못했습니다.</b> 모니터링 선을 둘 수 있는 구간(판정 기준 안쪽 3σ까지)에 값이 거의 없습니다.${r.gap_sigma != null ? ` 이 등급 원소의 값은 기준에 가장 가까운 쪽(상위 5%)도 기준에서 <b>${r.gap_sigma >= 0 ? `${(+r.gap_sigma).toFixed(1)}σ 안쪽` : `${Math.abs(r.gap_sigma).toFixed(1)}σ 바깥`}</b>에 있습니다.` : ""} 신호는 분포 몸통 안에서 나는 차이이거나, 기준이 분포에서 먼 항목입니다. 아래 분포에서 확인하세요.`
+  ? `<b>기본 정의를 만들지 못했습니다.</b> 모니터링선을 둘 수 있는 구간(판정 기준 안쪽 3σ까지)에 값이 거의 없습니다.${r.gap_sigma != null ? ` 이 fail 원소의 값은 기준에 가장 가까운 쪽(상위 5%)도 기준에서 <b>${r.gap_sigma >= 0 ? `${(+r.gap_sigma).toFixed(1)}σ 안쪽` : `${Math.abs(r.gap_sigma).toFixed(1)}σ 바깥`}</b>에 있습니다.` : ""} 신호는 분포 몸통 안에서 나는 차이이거나, 기준이 분포에서 먼 아이템입니다. 아래 분포에서 확인하세요.`
   : `<b>기본 정의를 만들지 못했습니다.</b> 기준 근처에 값은 있지만, 등급이 나온 egg와 그 외 egg의 마지널 비율이 비슷해 주의 기준을 잡을 수 없습니다. 아래에서 선과 주의 기준을 직접 바꿔 볼 수 있습니다.`);
 const mpc = (v, d = 0) => (v == null || !isFinite(v) ? "–" : (v * 100).toFixed(d) + "%");
 const mdig = (v) => (v < 0.01 ? 2 : v < 0.1 ? 1 : 0);
@@ -109,12 +109,12 @@ function drawMonitor() {
     const k = mkey(r), off = r.capture == null, mix = r.type === "mix", ug = r.unit === "grid";
     const cap = ug ? r.g_capture : r.capture, bur = ug ? r.g_burden : r.burden;
     const bars = off ? `<span class="mrn">${esc(r.note === "no_margin" ? "기준 근처에 값 없음" : r.note === "no_split" ? "egg로 갈리지 않음" : MNOTE[r.note] || "계산할 수 없음")}${monOpen(r) ? " · 분포 보기" : ""}</span>`
-      : `<span class="mshr"${tip(`주의로 잡히는 egg의 비율 (egg 단위${ug ? " · 가장 나쁜 그리드 기준" : ""})<br>등급 나온 egg 중 <b>${mpc(cap)}</b> (Warning) · 그 외 egg 중 <b>${mpc(bur)}</b> (부담)${mix ? "" : `<br>egg별 마지널 비율: 등급 나온 egg ${mpc1(r.share_with)} · 그 외 ${mpc1(r.share_without)}`}`)}><em>${mpc(cap)}</em><i class="w" style="width:${Math.max(1, cap * 100).toFixed(1)}%"></i></span>
+      : `<span class="mshr"${tip(`주의로 잡히는 egg의 비율 (egg 단위${ug ? " · 가장 나쁜 그리드 기준" : ""})<br>등급 나온 egg 중 <b>${mpc(cap)}</b> (Warning) · 그 외 egg 중 <b>${mpc(bur)}</b> (부담)${mix ? "" : `<br>egg 내 마지널 원소: 등급 나온 egg ${mpc1(r.share_with)} · 그 외 ${mpc1(r.share_without)}`}`)}><em>${mpc(cap)}</em><i class="w" style="width:${Math.max(1, cap * 100).toFixed(1)}%"></i></span>
          <span class="mshr"><em>${mpc(bur)}</em><i class="o" style="width:${Math.max(1, bur * 100).toFixed(1)}%"></i></span>`;
-    const famTag = r.family_of ? `<span class="tag tfam"${tip(`대표 <b>${esc(r.family_of)}</b>와 같은 계열이고, 이 항목만 새로 잡는 등급 egg가 ${r.family_new != null ? mpc(r.family_new) : "확인되지 않아"}${r.family_new != null ? "뿐이라" : ""} 대표 아래로 접었습니다`)}>같은 egg</span>`
+    const famTag = r.family_of ? `<span class="tag tfam"${tip(`대표 <b>${esc(r.family_of)}</b>와 같은 계열이고, 이 아이템만 새로 잡는 등급 egg가 ${r.family_new != null ? mpc(r.family_new) : "확인되지 않아"}${r.family_new != null ? "뿐이라" : ""} 대표 아래로 접었습니다`)}>같은 egg</span>`
       : r.family_new != null ? `<span class="tag tfam2"${tip(`같은 계열(<b>${esc(r.family)}</b>)이지만 대표가 못 잡는 등급 egg를 ${mpc(r.family_new)} 더 잡아 별도 후보로 둡니다`)}>같은 계열 · 다른 egg +${mpc(r.family_new)}</span>` : "";
-    const tags = `${famTag}${rec && mkey(rec) === k && !off ? `<span class="tag trec">추천</span>` : ""}${r.similar_to ? `<span class="tag tsim"${tip(`이 등급의 기존 판정항목 <b>${esc(r.similar_to)}</b>와 이름 토큰이 ${(r.similar * 100).toFixed(0)}% 겹칩니다. 후보로 나오는 것이 당연한 항목이라 추천에서 뒤로 둡니다`)}>기존판정 유사 ${(+r.similar).toFixed(2)}</span>` : ""}${GTYPE[r.grid_type] ? `<span class="tag side">${GTYPE[r.grid_type]}</span>` : posName(r) ? `<span class="tag tpos">${posName(r)}</span>` : ""}${r.via === "grid" ? `<span class="tag side">그리드 신호</span>` : ""}${statBadge((dec[k] || {}).status)}`;
-    const sub = off ? "" : mix ? `항목 ${r.check_code.split(" + ").length}개의 가중 합` : `${monDots(r)}${ug ? "<span>그리드 단위</span>" : ""}`;
+    const tags = `${famTag}${rec && mkey(rec) === k && !off ? `<span class="tag trec">추천</span>` : ""}${r.similar_to ? `<span class="tag tsim"${tip(`이 등급의 기존 판정 아이템 <b>${esc(r.similar_to)}</b>와 이름 토큰이 ${(r.similar * 100).toFixed(0)}% 겹칩니다. 후보로 나오는 것이 당연한 아이템이라 추천에서 뒤로 둡니다`)}>기존판정 유사 ${(+r.similar).toFixed(2)}</span>` : ""}${GTYPE[r.grid_type] ? `<span class="tag side">${GTYPE[r.grid_type]}</span>` : posName(r) ? `<span class="tag tpos">${posName(r)}</span>` : ""}${r.via === "grid" ? `<span class="tag side">그리드 신호</span>` : ""}${statBadge((dec[k] || {}).status)}`;
+    const sub = off ? "" : mix ? `아이템 ${r.check_code.split(" + ").length}개의 가중 합` : `${monDots(r)}${ug ? "<span>그리드 단위</span>" : ""}`;
     return `<button class="mrow ${k === MON.key ? "on" : ""} ${off ? "off" : ""} ${r.similar_to ? "sim" : ""} ${r.family_of ? "fam" : ""}" data-k="${esc(k)}">
       <span class="mn"><b class="mono">${mix ? r.check_code.split(" + ").map(wrapName).join(" +<br>") : wrapName(r.check_code)}</b><span class="mtags">${tags}</span><small>${sub}</small></span>
       <span class="mbars">${bars}</span></button>`;
@@ -132,7 +132,7 @@ function drawMonitor() {
     const fold = kin.filter((x) => x.family_of === r.check_code).sort(byGain), fk = `${r.group_grade}|${r.type}|${r.family}`;
     const rest = Math.max(0, r.family_n - kin.length), open = MON.famOpen.has(fk);
     if (!fold.length && !rest) return row(r);
-    return `${row(r)}<div class="mfam ${open ? "open" : ""}"><button class="mfamb" data-f="${esc(fk)}" ${fold.length ? "" : "disabled"}${tip(`이름 앞 ${(d.info || {}).family_tokens || 3}토큰(<b>${esc(r.family)}</b>)이 같은 항목입니다. 잡는 egg가 대표와 겹치는 것은 접고, 다른 egg를 잡는 것만 별도 후보로 둡니다`)}>
+    return `${row(r)}<div class="mfam ${open ? "open" : ""}"><button class="mfamb" data-f="${esc(fk)}" ${fold.length ? "" : "disabled"}${tip(`이름 앞 ${(d.info || {}).family_tokens || 3}토큰(<b>${esc(r.family)}</b>)이 같은 아이템입니다. 잡는 egg가 대표와 겹치는 것은 접고, 다른 egg를 잡는 것만 별도 후보로 둡니다`)}>
         <i>${fold.length ? (open ? "▾" : "▸") : "·"}</i>같은 계열 외 <b>${fold.length + rest}</b>개${rest ? `<small>${fold.length ? `그중 ${rest}개는` : ""} 점수가 낮아 표본에 없음</small>` : ""}</button>
       ${open ? fold.map(row).join("") : ""}</div>`;
   };
@@ -152,8 +152,8 @@ function drawMonitor() {
         <div class="mglist" id="mglist" tabindex="0">${monGradeList()}</div></div>
       <div class="card mlist" id="mlist"><div id="mgates"></div>
         <div class="mlh"><span>${esc(MON.grade)}의 후보</span><span${tip("주의로 잡히는 egg의 비율입니다. Warning은 등급이 나온 egg 중, 부담은 그 외 egg 중. Warning이 길고 부담이 짧을수록 좋은 후보입니다")}><b class="w">▬ Warning</b> <b class="o">▬ 부담</b> (egg)</span></div>${groups}${simBox}<div class="mgrp mreuse" id="mreuse"></div>
-        <div class="mfoot">표본 tray ${d.trays}개의 원본 값 기준 · 판정 기준은 바꾸지 않습니다 · 등급마다 기준을 통과한 쌍 중 종합 점수 상위 ${(d.info || {}).per_grade || 15}개 ${(d.info || {}).family_tokens === 0 ? "쌍" : "계열(이름 앞 " + ((d.info || {}).family_tokens || 3) + "토큰이 같은 항목은 한 계열)"}까지
-          ${(d.info || {}).cut_by_budget ? `<br><b class="warn-t">항목 수 상한(${d.info.max_checks}개) 때문에 점수가 낮은 ${d.info.cut_by_budget}쌍이 빠졌습니다</b> · 설정 파일의 analysis.monitor.max_checks를 올리면 포함됩니다(표본 캐시가 그만큼 커집니다)` : ""}</div></div>
+        <div class="mfoot">표본 tray ${d.trays}개의 원본 값 기준 · 판정 기준은 바꾸지 않습니다 · 등급마다 기준을 통과한 쌍 중 종합 점수 상위 ${(d.info || {}).per_grade || 15}개 ${(d.info || {}).family_tokens === 0 ? "쌍" : "계열(이름 앞 " + ((d.info || {}).family_tokens || 3) + "토큰이 같은 아이템은 한 계열)"}까지
+          ${(d.info || {}).cut_by_budget ? `<br><b class="warn-t">아이템 수 상한(${d.info.max_checks}개) 때문에 점수가 낮은 ${d.info.cut_by_budget}쌍이 빠졌습니다</b> · 설정 파일의 analysis.monitor.max_checks를 올리면 포함됩니다(표본 캐시가 그만큼 커집니다)` : ""}</div></div>
       <div class="mdcol">
         <div class="card mdet" id="mdet"><div class="empty loading"><span class="spin"></span>불러오는 중…</div></div></div>
     </div>`);
@@ -201,8 +201,8 @@ async function drawGradeInfo() {
   const fmtLim = (x) => [x.lower != null ? `하한 ${fmt(x.lower, 3)}` : "", x.upper != null ? `상한 ${fmt(x.upper, 3)}` : ""].filter(Boolean).join(" · ");
   const gates = info.gates || [];
   // occurrence, trend and the alike grades live in the grade card (dock); here only what the list is read against
-  $("#mgates").innerHTML = `<div class="mgatebox"><b>${esc(g)}의 현행 판정항목 ${gates.length}개</b><a class="lnk mgmore" id="mgmore">등급 배경 ›</a>
-    ${gates.length ? gates.map((x) => `<div><span class="mono">${wrapName(x.check)}</span><em>${fmtLim(x)}${x.share != null ? ` · 판정의 ${mpc(x.share)}` : ""}</em></div>`).join("") : `<div><em>기준표에 이 등급의 판정항목이 없습니다</em></div>`}</div>`;
+  $("#mgates").innerHTML = `<div class="mgatebox"><b>${esc(g)}의 현행 판정 아이템 ${gates.length}개</b><a class="lnk mgmore" id="mgmore">등급 배경 ›</a>
+    ${gates.length ? gates.map((x) => `<div><span class="mono">${wrapName(x.check)}</span><em>${fmtLim(x)}${x.share != null ? ` · 판정의 ${mpc(x.share)}` : ""}</em></div>`).join("") : `<div><em>기준표에 이 등급의 판정 아이템이 없습니다</em></div>`}</div>`;
   $("#mgmore").onclick = () => gcOpen(true);
   drawReuse(info);
 }
@@ -222,9 +222,9 @@ async function drawReuse(info) {
     const src = d.rows.find((x) => mkey(x) === k) || {};
     found.push({ o, sim, check, v, side: v.side || src.side || "upper" });
   }));
-  const head = `<h4>닮은 등급에서 정한 것<small>${alike.length ? alike.slice(0, 3).map(([o]) => esc(o)).join(" · ") + (alike.length > 3 ? " 등" : "") + " · 같은 항목이 여기서도 통하는지" : "뚜렷이 닮은 등급 없음"}</small></h4>`;
+  const head = `<h4>닮은 등급에서 정한 것<small>${alike.length ? alike.slice(0, 3).map(([o]) => esc(o)).join(" · ") + (alike.length > 3 ? " 등" : "") + " · 같은 아이템이 여기서도 통하는지" : "뚜렷이 닮은 등급 없음"}</small></h4>`;
   if (!found.length) {
-    box.innerHTML = head + `<div class="mnone">${alike.length ? "닮은 등급에 확정 · 후보로 정한 정의가 아직 없습니다" : "항목 연관이 닮은 정도 0.15 이상인 등급이 없습니다"}</div>`;
+    box.innerHTML = head + `<div class="mnone">${alike.length ? "닮은 등급에 확정 · 후보로 정한 정의가 아직 없습니다" : "아이템 연관이 닮은 정도 0.15 이상인 등급이 없습니다"}</div>`;
     return;
   }
   found.sort((a, b) => (a.v.status === "confirmed" ? 0 : 1) - (b.v.status === "confirmed" ? 0 : 1) || b.sim - a.sim);
@@ -246,7 +246,7 @@ async function drawReuse(info) {
       <div class="mru1"><span class="gn" data-gp="${esc(f.o)}">${gdot(f.o)}${esc(f.o)}</span><span class="mst ${MSTAT[f.v.status][1]}">${MSTAT[f.v.status][0]}</span><small>닮음 ${(+f.sim).toFixed(2)}${line ? " · " + line : ""}</small></div>
       <b class="mono">${wrapName(f.check)}</b>
       <div class="mru2"><span class="mst ${verdict[1]}"${tip(verdict[2])}>${esc(g)}에서 ${verdict[0]}</span>${ok ? `<span>Warning <b>${mpc(r.capture)}</b> · 부담 ${mpc(r.burden)}${r.line_k != null ? ` · ${r.side === "lower" ? "하한 +" : "상한 −"}${r.line_k}σ` : ""}</span>` : ""}
-        ${f.own ? `<em>후보 열기 →</em>` : `<em${tip("이 등급의 후보(점수 상위 계열)에는 들지 않은 항목이라 수치만 보여 줍니다")}>후보 순위 밖</em>`}</div></div>`;
+        ${f.own ? `<em>후보 열기 →</em>` : `<em${tip("이 등급의 후보(점수 상위 계열)에는 들지 않은 아이템이라 수치만 보여 줍니다")}>후보 순위 밖</em>`}</div></div>`;
   }).join("") + (found.length > 8 ? `<div class="mnone">외 ${found.length - 8}건</div>` : "");
   $$("#mreuse .mru.go").forEach((el) => el.onclick = () => { MON.key = el.dataset.k; MON.k = MON.alert = null; drawMonitor(); });
 }
@@ -261,7 +261,7 @@ async function drawOtherGrades(r) {
   if (!box.isConnected || MON.key !== mkey(r)) return;
   const dec = MON.data.decisions || {}, mine = Math.sign(r.theta || 0);
   const gs = MON.itemGrades[c].filter((x) => x.grade !== r.group_grade);
-  box.innerHTML = `<div class="moth"><small class="term"${tip("이 항목이 유의하게 반응하는 다른 등급입니다(가비지 후보 · 재검토 제외). 같은 쪽으로 반응하는 등급이 여럿이면 한 항목의 선 하나로 함께 볼 수 있습니다. 누르면 그 등급의 정의로 갑니다")}>이 항목이 통하는 다른 등급</small>
+  box.innerHTML = `<div class="moth"><small class="term"${tip("이 아이템이 유의하게 반응하는 다른 등급입니다(가비지 후보 · 재검토 제외). 같은 쪽으로 반응하는 등급이 여럿이면 한 아이템의 선 하나로 함께 볼 수 있습니다. 누르면 그 등급의 정의로 갑니다")}>이 아이템이 통하는 다른 등급</small>
     ${gs.length ? gs.slice(0, 10).map((x) => {
       const k = x.grade + "|" + c, row = MON.data.rows.find((y) => mkey(y) === k), same = Math.sign(x.theta || 0) === mine, st = (dec[k] || {}).status;
       return `<a class="mog ${same ? "" : "opp"}" data-k="${esc(k)}" data-row="${row ? 1 : 0}"${tip(`${esc(x.grade)}: ${STRENGTH[strengthOf(x.theta)]} · ${x.theta >= 0 ? "높음" : "낮음"}${same ? " (같은 방향)" : " (반대 방향 · 같은 선으로는 볼 수 없음)"}${row && row.capture != null ? `<br>Warning ${mpc(row.capture)} · 부담 ${mpc(row.burden)}` : row ? "<br>기본 정의 없음" : "<br>이 등급의 후보 순위 밖 · 신호 탐색에서 열립니다"}`)}>
@@ -375,32 +375,32 @@ function paintMon() {
   const ctl = det.mix
     ? `<div class="mctl"><label>egg 주의 기준 <span class="mnum">혼합 지수 ≥ <input id="malert" type="number" step="0.1" value="${shown}"></span></label>
         <button class="btn sm ghost" id="mauto">부담 ${mpc(det.burden_target)}에 맞추기</button></div>`
-    : `<div class="mctl"><label>모니터링 선 <small>${det.side === "upper" ? "상한에서 안쪽으로" : "하한에서 안쪽으로"}</small><span class="seg mini" id="mk">${det.lines.map((k) => `<button class="${k === MON.k ? "on" : ""}" data-k="${k}">${k}σ</button>`).join("")}</span></label>
+    : `<div class="mctl"><label>모니터링선 <small>${det.side === "upper" ? "상한에서 안쪽으로" : "하한에서 안쪽으로"}</small><span class="seg mini" id="mk">${det.lines.map((k) => `<button class="${k === MON.k ? "on" : ""}" data-k="${k}">${k}σ</button>`).join("")}</span></label>
         ${hasGrid ? `<label>세는 단위 <span class="seg mini" id="munit"><button class="${byGrid ? "" : "on"}" data-u="egg">egg 전체</button><button class="${byGrid ? "on" : ""}" data-u="grid">가장 나쁜 그리드</button></span></label>` : ""}
-        <label>egg 주의 기준 <span class="mnum">${byGrid ? "그 그리드의 " : ""}마지널 비율 ≥ <input id="malert" type="number" step="0.1" min="0" value="${shown}">%</span></label>
+        <label>egg 주의 기준 <span class="mnum">${byGrid ? "그 그리드 내 " : "egg 내 "}마지널 원소 ≥ <input id="malert" type="number" step="0.1" min="0" value="${shown}">%</span></label>
         <button class="btn sm ghost" id="mauto">부담 ${mpc(det.burden_target)}에 맞추기</button></div>`;
   const rule = det.with_rule === "above_median" ? "이 등급이 평소보다 많이 나온 egg" : `${esc(det.grade)} 나온 egg`;
   const tiles = [
     ["Warning률", mpc(all.cap), `${rule} ${all.a}개 중 ${all.fa}개 주의${hasVal ? ` · 뒤 기간 ${mpc(val.cap)}` : ""}`],
     ["부담률", mpc(all.bur), `그 외 egg ${all.b}개 중 ${all.fb}개 주의${hasVal ? ` · 뒤 기간 ${mpc(val.bur)}` : ""}`],
     ["농축 배수", isFinite(all.lift) ? all.lift.toFixed(1) + "×" : "–", "주의 egg에서 이 등급이 나오는 비율 ÷ 전체에서의 비율"],
-    det.mix ? ["구성", det.parts.length + "개 항목", "각 항목의 마지널 비율을 그 외 egg 기준으로 맞춰 가중 합"]
+    det.mix ? ["구성", det.parts.length + "개 아이템", "각 아이템의 마지널 비율을 그 외 egg 기준으로 맞춰 가중 합"]
       : ["값 연속성", det.cut_off >= 0.00005 ? "끊김 " + mpc1(det.cut_off) : "모두 이어짐", `egg 분포와 끊긴 값만 제외 · 흩어진 점은 포함${posName(r) ? " · " + posName(r) : ""}`],
   ].map(([k, v, s]) => `<div class="mtile"><small>${k}</small><b>${v}</b><span>${s}</span></div>`).join("");
-  const partsTbl = det.mix ? `<div class="mbox"><h4>혼합 구성<small>가중치는 각 항목이 등급 나온 egg를 가르는 정도에 비례</small></h4>
+  const partsTbl = det.mix ? `<div class="mbox"><h4>혼합 구성<small>가중치는 각 아이템이 등급 나온 egg를 가르는 정도에 비례</small></h4>
       <div class="mparts">${det.parts.map((p) => `<div><b class="mono">${wrapName(p.check)}</b><span class="tag ${MTYPE[p.type][2]}">${MTYPE[p.type][0]}</span>
         <span>${p.side === "upper" ? "상한 −" : "하한 +"}${p.line_k}σ 선</span><span class="mwt"><i style="width:${(p.weight * 100).toFixed(0)}%"></i></span><em class="mono">× ${p.weight.toFixed(2)}</em></div>`).join("")}</div></div>` : "";
   const hasQ = !det.mix && E.q && E.rate, both = !det.mix && det.dist.lower != null && det.dist.upper != null;
   const curveBox = `<div class="mbox qb"><h4>Warning 곡선<small>주의 기준을 옮길 때의 득실 · 곡선을 누르면 그 기준으로</small></h4><div id="mroc"></div></div>`;
   const mapBox = det.map ? `<div class="mbox qd"><h4>egg 한 장에서 본 모습<span class="megg" id="megg"></span></h4><div id="mmap"></div></div>` : "";
   const scBox = hasQ ? `<div class="mbox qc"><h4>egg별 값 · 등급[%]<small>점 = egg${det.map ? " · 누르면 맵 · 끌거나 Shift+클릭으로 여러 개" : ""}</small>
-      <span class="seg mini mxm" id="mxm"><button class="${MON_XMODE === "tail" ? "on" : ""}" data-m="tail"${tip(both ? "egg의 중앙값을 점으로, 양쪽 꼬리(p5 · p95)까지를 띠로 그리고<br>꼬리값으로 본 반응 곡선을 양쪽에 그립니다" : "egg 값의 한계 쪽 꼬리(상위 또는 하위 5%)를 점으로 그립니다.<br>일부 구역만 한계로 밀린 egg도 드러납니다")}>${both ? "양쪽 꼬리" : "꼬리값"}</button><button class="${MON_XMODE === "med" ? "on" : ""}" data-m="med"${tip("egg 값의 중앙값을 점으로 그립니다. egg 전체가 밀린 경우만 드러납니다")}>중앙값</button></span></h4>
+      <span class="seg mini mxm" id="mxm"><button class="${MON_XMODE === "tail" ? "on" : ""}" data-m="tail"${tip(both ? "egg의 중앙값을 점으로, 양쪽 꼬리(p5 · p95)까지를 띠로 그리고<br>꼬리값으로 본 반응 곡선을 양쪽에 그립니다" : "egg 값의 판정 기준 쪽 꼬리(상위 또는 하위 5%)를 점으로 그립니다.<br>일부 구역만 판정 기준 쪽으로 밀린 egg도 드러납니다")}>${both ? "양쪽 꼬리" : "꼬리값"}</button><button class="${MON_XMODE === "med" ? "on" : ""}" data-m="med"${tip("egg 값의 중앙값을 점으로 그립니다. egg 전체가 밀린 경우만 드러납니다")}>중앙값</button></span></h4>
       <div id="mscat"></div></div>` : "";
   el.innerHTML = monHead(r) + (monOpen(r) ? `<div class="mwhy">${monWhy(r)}</div>` : "") + ctl + (det.mix ? partsTbl + curveBox : `<div class="mquad ${mapBox ? "" : "nomap"} ${scBox ? "" : "nosc"}">
-      <div class="mbox qa"><h4>모니터링 선<small>판정 기준은 그대로 두고 안쪽에 선을 더함 · 정상 원소와 비교</small></h4><div id="mhist" class="d-hist mhistc"></div></div>
+      <div class="mbox qa"><h4>모니터링선<small>판정 기준은 그대로 두고 안쪽에 선을 더함 · good 원소와 비교</small></h4><div id="mhist" class="d-hist mhistc"></div></div>
       ${curveBox}${scBox}${mapBox}</div>`)
     + `${det.grid ? `<div class="mbox"><h4>그리드로 본 모습<small>기본 선(${det.side === "upper" ? "상한 −" : "하한 +"}${det.grid.k}σ) 기준 · 표본 egg 전체를 겹침</small></h4><div id="mgrid"></div></div>` : ""}
-    <div class="mbox"><h4>egg별 ${det.mix ? "혼합 지수" : byGrid ? "가장 나쁜 그리드의 마지널 비율" : "마지널 비율"}<small>egg 하나가 점 하나 · 주의 기준을 넘으면 오른쪽</small></h4><div id="mdots"></div></div>
+    <div class="mbox"><h4>egg별 ${det.mix ? "혼합 지수" : byGrid ? "최악 그리드 마지널[%]" : "마지널[%]"}<small>egg 하나가 점 하나 · 주의 기준을 넘으면 오른쪽</small></h4><div id="mdots"></div></div>
     <div class="mtiles">${tiles}</div>
     <div class="mfoot">${hasVal ? "선과 주의 기준의 기본값은 앞 기간 egg로 정했고, '뒤 기간' 값은 나머지 egg에서 다시 잰 것입니다 · " : ""}egg ${x.length.toLocaleString()}개</div>` + monBar(r);
   bindMonHead(r, cur);
@@ -472,7 +472,7 @@ function drawMonMap(det, line) {
   const m = (MON.egg && MON.egg.map) || det.map, r = monMapSvg(det, m, line, 300);
   $("#mmap").innerHTML = `${r.svg}
     <div class="mleg"><span><i class="s"></i>안정범위</span><span><i class="m"></i>마지널</span><span><i class="g"></i>${esc(det.grade)} 원소</span><span><i class="b"></i>기준 밖</span><span><i class="x"></i>끊긴 값</span><span><i class="n"></i>측정 안 함</span>${m.grid ? `<span><i class="gb"></i>그리드 경계</span>` : ""}</div>
-    <div class="mcap2">이 egg의 마지널 비율 <b>${mpc1(r.nm / Math.max(r.nv, 1))}</b> · 위치가 모여 있든 흩어져 있든 모두 셉니다</div>`;
+    <div class="mcap2">해당 egg 내 <b>${mpc1(r.nm / Math.max(r.nv, 1))}</b> 원소가 마지널 · 위치가 모여 있든 흩어져 있든 모두 셉니다</div>`;
   drawMonEggNav(det);
 }
 
@@ -486,13 +486,13 @@ function drawMonMulti(det, line) {
   const top = mg.slice(0, Math.max(1, Math.round(mg.length * 0.1))).reduce((a, b) => a + b, 0);
   let ry = 0, nf = 0; S.ids.forEach((i) => { ry += E.rate[i]; if (MON.share && MON.share[i] != null && MON.share[i] >= MON.alert) nf++; });
   const tiles = `<button class="mth all ${one ? "" : "on"}" data-v="all"${tip("선택한 egg를 모두 겹쳐 보기")}><span>겹침</span><em>${S.ids.length}개</em></button>`
-    + D.maps.map((m) => { const i = E.id.indexOf(m.egg); return `<button class="mth ${S.view === i ? "on" : ""}" data-v="${i}"${tip(`${m.tray ? esc(m.tray) + " · " : ""}egg ${m.no}<br>${esc(det.grade)} 비율 ${mpc1(E.rate[i])}`)}>${monMapSvg(det, m, line, 44).svg}</button>`; }).join("")
+    + D.maps.map((m) => { const i = E.id.indexOf(m.egg); return `<button class="mth ${S.view === i ? "on" : ""}" data-v="${i}"${tip(`${m.tray ? esc(m.tray) + " · " : ""}egg ${m.no}<br>해당 egg 내 ${mpc1(E.rate[i])} 원소가 ${esc(det.grade)}`)}>${monMapSvg(det, m, line, 44).svg}</button>`; }).join("")
     + (S.ids.length > D.maps.length ? `<span class="mthm">외 ${(S.ids.length - D.maps.length).toLocaleString()}개</span>` : "");
   $("#mmap").innerHTML = `${big.svg}
     ${one ? `<div class="mleg"><span><i class="s"></i>안정범위</span><span><i class="m"></i>마지널</span><span><i class="g"></i>${esc(det.grade)} 원소</span><span><i class="b"></i>기준 밖</span><span><i class="x"></i>끊긴 값</span></div>
-      <div class="mcap2">이 egg의 마지널 비율 <b>${mpc1(big.nm / Math.max(big.nv, 1))}</b></div>`
-    : `<div class="mleg"><span class="oramp"><i></i>마지널이었던 egg 비율 0 → 100%</span><span><i class="og"></i>${esc(det.grade)}가 여러 egg에서 나온 자리</span></div>
-      <div class="mcap2">선택 <b>${S.ids.length.toLocaleString()}개</b> · ${esc(det.grade)} 비율 평균 <b>${mpc1(ry / S.ids.length)}</b> · 주의 <b>${nf.toLocaleString()}개</b><br>마지널의 <b>${tot ? mpc(top / tot) : "–"}</b>가 상위 10% 자리에 있음 <small>(고르게 퍼지면 10%)</small></div>`}
+      <div class="mcap2">해당 egg 내 <b>${mpc1(big.nm / Math.max(big.nv, 1))}</b> 원소가 마지널</div>`
+    : `<div class="mleg"><span class="oramp"><i></i>마지널 egg[%] 0 → 100</span><span><i class="og"></i>${esc(det.grade)}가 여러 egg에서 나온 자리</span></div>
+      <div class="mcap2">선택 <b>${S.ids.length.toLocaleString()}개</b> · ${esc(det.grade)} 평균 <b>${mpc1(ry / S.ids.length)}</b> · 주의 <b>${nf.toLocaleString()}개</b><br>마지널의 <b>${tot ? mpc(top / tot) : "–"}</b>가 상위 10% 자리에 있음 <small>(고르게 퍼지면 10%)</small></div>`}
     <div class="mths">${tiles}</div>`;
   $$("#mmap .mth").forEach((b) => b.onclick = () => { S.view = b.dataset.v === "all" ? "all" : +b.dataset.v; drawMonMap(det, MON.line); monScatterMark(det); });
   const box = $("#megg");
@@ -536,7 +536,7 @@ function drawMonEggNav(det) {
   if (!det.eggs.q || i < 0) { box.innerHTML = `<small>표본 중 이 등급이 나온 egg 하나</small>`; return; }
   const o = monEggOrder(det), at = o.indexOf(i), n = o.length;
   box.innerHTML = `<small class="mono">${m.tray ? esc(m.tray) + " · " : ""}egg ${m.no != null ? m.no : ""}</small>
-    <span class="mstep"><button data-d="-1" ${at <= 0 ? "disabled" : ""}${tip("한계에서 더 먼 egg")} aria-label="한계에서 더 먼 egg">‹</button><em class="mono"${tip(`한계 쪽 꼬리값 순서 (${n}이 한계에 가장 가까움)${det.map_eggs ? "<br>데모에는 일부 egg의 맵만 들어 있습니다" : ""}`)}>${at + 1}/${n}</em><button data-d="1" ${at < 0 || at >= n - 1 ? "disabled" : ""}${tip("한계에 더 가까운 egg")} aria-label="한계에 더 가까운 egg">›</button></span>`;
+    <span class="mstep"><button data-d="-1" ${at <= 0 ? "disabled" : ""}${tip("판정 기준에서 더 먼 egg")} aria-label="판정 기준에서 더 먼 egg">‹</button><em class="mono"${tip(`판정 기준 쪽 꼬리값 순서 (${n}이 판정 기준에 가장 가까움)${det.map_eggs ? "<br>데모에는 일부 egg의 맵만 들어 있습니다" : ""}`)}>${at + 1}/${n}</em><button data-d="1" ${at < 0 || at >= n - 1 ? "disabled" : ""}${tip("판정 기준에 더 가까운 egg")} aria-label="판정 기준에 더 가까운 egg">›</button></span>`;
   $$("#megg button").forEach((b) => b.onclick = () => { const k = o[(at < 0 ? 0 : at) + +b.dataset.d]; if (k != null) monPickEgg(k); });
 }
 /* another egg on the map: asked for once, then the map and the ring in the scatter move together */
@@ -753,7 +753,7 @@ function drawMonRoc(det, x, w, cur) {
 
 function drawMonHist(det, line) {
   // the same chart and the same views as the signal explorer; the band runs from the monitoring line to the limit
-  const D = det.dist, good = D.good || "정상";
+  const D = det.dist, good = D.good || "good";
   histCompare($("#mhist"), { edges: D.edges, counts: { [good]: D.good_counts, [det.grade]: D.grade_counts }, good_grade: good, grade: det.grade,
     lower: D.lower, upper: D.upper, sigma_good: det.sigma, k_sigma: MON.k, side: det.side, mline: line });
 }
@@ -782,12 +782,12 @@ function drawMonGrid(det) {
   };
   const lift = (v) => (v != null && isFinite(v) ? v.toFixed(1) + "배" : "–");
   const mate = g.mate_with != null && g.mate_expected != null
-    ? `<div class="mcap2">등급이 나온 그리드의 <b>나머지 원소</b> 마지널 비율 <b>${mpc1(g.mate_with)}</b> · 같은 egg의 다른 그리드 <b>${mpc1(g.mate_expected)}</b>${g.mate_expected > 0 ? ` (${(g.mate_with / g.mate_expected).toFixed(1)}배)` : ""}</div>` : "";
+    ? `<div class="mcap2">등급이 나온 그리드의 <b>나머지 원소</b> 중 <b>${mpc1(g.mate_with)}</b>가 마지널 · 같은 egg의 다른 그리드는 <b>${mpc1(g.mate_expected)}</b>${g.mate_expected > 0 ? ` (${(g.mate_with / g.mate_expected).toFixed(1)}배)` : ""}</div>` : "";
   $("#mgrid").innerHTML = `<div class="mghw">
       ${heat(g.stack, "egg를 겹쳐 그리드별로", `한 칸 = 그리드 하나 · 몇 곳에 몰린 정도 ${lift(g.stack_lift)}`, Math.max(12, Math.min(30, Math.floor(220 / Math.max(g.stack.nx, g.stack.ny)))))}
       ${heat(g.fold, "그리드를 겹쳐 한 장으로", `한 칸 = 그리드 안의 한 자리 · 몰린 정도 ${lift(g.fold_lift)}`, g.fold ? Math.max(12, Math.min(34, Math.floor(220 / Math.max(g.fold.nx, g.fold.ny)))) : 0)}
       <div class="mgt"><span class="tag side">${GTYPE[g.grid_type] || (r && posName(r)) || "그리드와 무관"}</span>
-        <small>칸 색 = 마지널 비율이 평균보다 높은 정도 · 점 = ${esc(det.grade)} 원소가 평균의 2배 넘게 나온 곳<br>이웃끼리 같이 마지널인 정도: 그리드 안이 경계 너머의 ${g.align_ratio != null && isFinite(g.align_ratio) ? g.align_ratio.toFixed(1) + "배" : "–"}</small></div>
+        <small>칸 색 = 마지널[%]이 평균보다 높은 정도 · 점 = ${esc(det.grade)} 원소가 평균의 2배 넘게 나온 곳<br>이웃끼리 같이 마지널인 정도: 그리드 안이 경계 너머의 ${g.align_ratio != null && isFinite(g.align_ratio) ? g.align_ratio.toFixed(1) + "배" : "–"}</small></div>
     </div>${mate}`;
 }
 
@@ -855,8 +855,8 @@ async function overviewMon(rows) {
   if (location.hash !== at || !$("#view")) return;
   const own = rows.filter((r) => r.case_type === "case1" || r.case_type === "case1_weak"), hit = own.filter((r) => r.case_type === "case1");
   const miss = own.filter((r) => r.case_type === "case1_weak").slice(0, 6);
-  const self = own.length ? `<div class="selfchk"><b>자가 점검</b> 등급 자신의 판정항목이 신호로 다시 잡힌 비율
-      <b class="mono">${hit.length}/${own.length}</b> (${(hit.length / own.length * 100).toFixed(0)}%)${tip("이미 아는 관계(등급 × 그 등급의 판정항목)를 이 분석이 다시 찾아내는지 본 것입니다. 낮으면 기간이 짧거나 그 등급의 원소가 적은 경우가 많습니다")}
+  const self = own.length ? `<div class="selfchk"><b>자가 점검</b> 등급 자신의 판정 아이템이 신호로 다시 잡힌 비율
+      <b class="mono">${hit.length}/${own.length}</b> (${(hit.length / own.length * 100).toFixed(0)}%)${tip("이미 아는 관계(등급 × 그 등급의 판정 아이템)를 이 분석이 다시 찾아내는지 본 것입니다. 낮으면 기간이 짧거나 그 등급의 원소가 적은 경우가 많습니다")}
       ${miss.length ? `<small>못 잡은 예: ${miss.map((r) => `<a class="lnk mono" href="#signals?c=case1_weak">${esc(r.group_grade)}×${midName(r.check_code, 26)}</a>`).join(" · ")}${own.length - hit.length > miss.length ? " …" : ""}</small>` : ""}</div>` : "";
   if (d && d.available && (d.rows || []).length) {      // the work as four steps, the one to continue marked
     const P = monProgress(d), strong = rows.filter((r) => r.score > 0 && r.case_type !== "screened"), res = (STATUS && STATUS.results) || {};
@@ -904,7 +904,7 @@ async function viewDecided() {
   const d = await loadMonitor(), dec = d.decisions || {}, keys = Object.keys(dec);
   const { grades, state, done } = monState(d);
   const order = ["confirmed", "candidate", "hold", "excluded"];
-  const defText = (v) => (v.type === "mix" ? `혼합 지수 ≥ ${(+v.alert).toFixed(2)}` : v.line_k != null ? `${v.side === "upper" ? "상한 −" : "하한 +"}${v.line_k}σ (${fmt(v.line, 3)}) · ${v.unit === "grid" ? "가장 나쁜 그리드의 " : ""}마지널 비율 ≥ ${mpc1(v.alert)}` : "–");
+  const defText = (v) => (v.type === "mix" ? `혼합 지수 ≥ ${(+v.alert).toFixed(2)}` : v.line_k != null ? `${v.side === "upper" ? "상한 −" : "하한 +"}${v.line_k}σ (${fmt(v.line, 3)}) · ${v.unit === "grid" ? "최악 그리드 내 " : "egg 내 "}마지널 원소 ≥ ${mpc1(v.alert)}` : "–");
   const tr = (k, s) => {
     const v = dec[k], [g, c] = k.split("|"), t = MTYPE[v.type] || ["", "", ""];
     return `<tr data-k="${esc(k)}"><td>${gdot(g)}<span class="mono">${esc(g)}</span></td><td><a class="lnk mono dopen">${v.type === "mix" ? c.split(" + ").map(wrapName).join(" +<br>") : wrapName(c)}</a></td>
@@ -912,7 +912,7 @@ async function viewDecided() {
       <td class="num">${mpc(v.burden)}${v.val_burden != null ? `<small> · ${mpc(v.val_burden)}</small>` : ""}</td><td class="memo">${esc(v.memo || "")}</td>
       <td><select class="dsel">${order.map((o) => `<option value="${o}" ${o === s ? "selected" : ""}>${MSTAT[o][0]}</option>`).join("")}<option value="">지우기</option></select></td></tr>`;
   };
-  const table = (rows) => `<table class="dtbl"><colgroup><col style="width:84px"><col style="width:27%"><col style="width:112px"><col style="width:24%"><col style="width:104px"><col style="width:104px"><col><col style="width:92px"></colgroup><thead><tr><th>등급</th><th>항목</th><th>유형</th><th>정의</th><th class="num">Warning률<small> · 뒤 기간</small></th><th class="num">부담률<small> · 뒤 기간</small></th><th>메모</th><th>판단</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const table = (rows) => `<table class="dtbl"><colgroup><col style="width:84px"><col style="width:27%"><col style="width:112px"><col style="width:24%"><col style="width:104px"><col style="width:104px"><col><col style="width:92px"></colgroup><thead><tr><th>등급</th><th>아이템</th><th>유형</th><th>정의</th><th class="num">Warning률<small> · 뒤 기간</small></th><th class="num">부담률<small> · 뒤 기간</small></th><th>메모</th><th>판단</th></tr></thead><tbody>${rows}</tbody></table>`;
   let body = "";
   if (!keys.length) body = `<div class="empty">아직 담은 정의가 없습니다 · <a class="lnk" href="#monitor">모니터링 정의</a>에서 후보를 보고 후보 · 확정 · 보류 · 제외로 담으세요</div>`;
   else if (MON.dpivot === "item") {
@@ -938,8 +938,8 @@ async function viewDecided() {
   }
   view(`<div class="card"><h3>등급별 정의 현황<small>${grades.length ? `${grades.length}개 등급 중 ${done}개 확정` : ""}</small><span class="sp"></span>
       <button class="btn sm" id="dxl">엑셀로 내보내기</button></h3>${grades.length ? monProgress(d).html : `<span class="mnone">아직 후보가 계산되지 않았습니다</span>`}<div id="dmsg"></div></div>
-    <div class="card"><div class="bar" style="margin-bottom:10px"><span class="seg mini" id="dpiv"><button class="${MON.dpivot === "item" ? "" : "on"}" data-v="status">판단별</button><button class="${MON.dpivot === "item" ? "on" : ""}" data-v="item">항목별</button></span>
-      <span class="dim" style="font-size:12px">항목을 누르면 이 화면 오른쪽에 정의가 열립니다</span></div>${body}</div>`);
+    <div class="card"><div class="bar" style="margin-bottom:10px"><span class="seg mini" id="dpiv"><button class="${MON.dpivot === "item" ? "" : "on"}" data-v="status">판단별</button><button class="${MON.dpivot === "item" ? "on" : ""}" data-v="item">아이템별</button></span>
+      <span class="dim" style="font-size:12px">아이템을 누르면 이 화면 오른쪽에 정의가 열립니다</span></div>${body}</div>`);
   $$("#dpiv button").forEach((b) => b.onclick = () => { MON.dpivot = b.dataset.v; viewDecided(); });
   $$(".mgs").forEach((a) => { a.removeAttribute("href"); a.style.cursor = "pointer"; a.onclick = () => { const rows = d.rows.filter((r) => r.group_grade === a.querySelector(".mono").textContent), b = monPick(rows); if (b) openDefDrawer(mkey(b), viewDecided); }; });
   $$(".dopen").forEach((a) => a.onclick = () => openDefDrawer(a.closest("tr").dataset.k, viewDecided));
@@ -982,7 +982,7 @@ function drawLadder(box, L, dec) {
       <text x="${sx(0).toFixed(1)}" y="${H - 3}" text-anchor="${up ? "end" : "start"}" font-size="11" font-weight="700" fill="var(--s4-ink)">판정 ${up ? "상한" : "하한"}</text></svg>
     <table class="dladt"><thead><tr><th></th>${L.bands.map((b, i) => `<th>${["가장 먼 무리", "", "", "가장 가까운 무리"][i] || "&nbsp;"}<small>${esc(b)} · egg ${L.eggs[i]}개</small></th>`).join("")}</tr></thead>
       <tbody>${gs.map((g) => `<tr><th>${gdot(g)}<span class="mono">${esc(g)}</span></th>${L.grades[g].map((v) => cell(g, v)).join("")}</tr>`).join("")}</tbody></table>
-    <div class="mcap2">${first.length > 1 ? `값이 기준에 가까워질수록 <b>${first.map((x) => esc(x[0])).join(" → ")}</b> 순으로 나타납니다 (각 등급의 비율이 오르는 폭의 절반에 처음 이르는 무리 기준)${flat.length ? ` · ${flat.map(esc).join(", ")}: 무리에 따른 차이 없음` : ""}` : first.length === 1 ? `<b>${esc(first[0][0])}</b>는 값이 기준에 가까운 무리에서 늘어납니다${flat.length ? ` · ${flat.map(esc).join(", ")}: 무리에 따른 차이 없음` : ""} · egg마다 값이 기준에 가장 가까이 간 정도(원소의 95번째 백분위)로 네 무리로 나눈 것입니다` : "egg마다 값이 기준에 가장 가까이 간 정도(원소의 95번째 백분위)로 네 무리로 나누고, 무리마다 각 등급이 나온 egg의 비율을 잰 것입니다"} · 색 선 = 담아 둔 모니터링 선</div></div>`;
+    <div class="mcap2">${first.length > 1 ? `값이 기준에 가까워질수록 <b>${first.map((x) => esc(x[0])).join(" → ")}</b> 순으로 나타납니다 (각 등급의 비율이 오르는 폭의 절반에 처음 이르는 무리 기준)${flat.length ? ` · ${flat.map(esc).join(", ")}: 무리에 따른 차이 없음` : ""}` : first.length === 1 ? `<b>${esc(first[0][0])}</b>는 값이 기준에 가까운 무리에서 늘어납니다${flat.length ? ` · ${flat.map(esc).join(", ")}: 무리에 따른 차이 없음` : ""} · egg마다 값이 기준에 가장 가까이 간 정도(원소의 95번째 백분위)로 네 무리로 나눈 것입니다` : "egg마다 값이 기준에 가장 가까이 간 정도(원소의 95번째 백분위)로 네 무리로 나누고, 무리마다 각 등급이 나온 egg의 비율을 잰 것입니다"} · 색 선 = 담아 둔 모니터링선</div></div>`;
 }
 
 /* confirmed count next to the menu entry */
