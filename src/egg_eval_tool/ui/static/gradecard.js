@@ -219,7 +219,7 @@ function gcWindow(g) {
 addEventListener("storage", (e) => {
   if (e.key === "eggGradeFocus" && e.newValue && /[?&]follow=1/.test(location.hash)) location.hash = "#gradecard/" + encodeURIComponent(e.newValue.split("|")[0]) + "?follow=1";
 });
-addEventListener("hashchange", () => { if ($("#gdock")) gcApply(); });
+addEventListener("hashchange", () => { gcPeekHide(); if ($("#gdock")) gcApply(); });      // the name the hover card belongs to goes with the sheet
 
 /* ---- the short card on a grade name ---- */
 function gcPeekHide() { clearTimeout(GC.peekT); GC.peekG = null; const p = $("#gpeek"); if (p) p.classList.remove("show"); }
