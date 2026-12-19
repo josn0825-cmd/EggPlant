@@ -260,7 +260,7 @@ const IC_XL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 const IC_PASTE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/></svg>`;
 async function criteriaCard(el) {
   let st;
-  try { st = await api.get("/api/criteria"); } catch (e) { el.innerHTML = `<h3>현행 기준표</h3><div class="bad-t">${esc(e.message)}</div>`; return; }
+  try { st = await api.get("/api/criteria"); } catch (e) { el.innerHTML = `<h3>스크린 디스크립션</h3><div class="bad-t">${esc(e.message)}</div>`; return; }
   const when = (t) => t ? new Date(t * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
   const m = st.merged || {}, E = st.envs || [];
   const chip = (e, i) => `<span class="cchip${e.error ? " bad" : ""}"><span class="badge">E${i + 1}</span>${esc(e.name)} <b>${e.error ? "오류" : e.rows}</b>${e.error ? "" : "행"}</span>`;
@@ -268,10 +268,10 @@ async function criteriaCard(el) {
     ? `${E.map(chip).join(`<span class="carr term"${gtip("환경 덮어쓰기")}>→</span>`)}<span class="dim cwhen">${E[0].source === "excel" ? "엑셀" : "붙여넣기"} · ${when(E[0].saved_at)}</span>`
     : `<span class="dim">미입력 · 카탈로그 기준 사용${m.checks ? ` (아이템 ${m.checks}개)` : ""}</span>`;
   const msg = CRIT.msg;
-  el.innerHTML = `<div class="critrow"><h3>${term("현행 기준표")}</h3><div class="cstate">${state}${m.ok === false ? ` <span class="bad-t">${esc(m.error || "")}</span>` : ""}</div><span class="sp"></span>
+  el.innerHTML = `<div class="critrow"><h3>${term("스크린 디스크립션")}</h3><div class="cstate">${state}${m.ok === false ? ` <span class="bad-t">${esc(m.error || "")}</span>` : ""}</div><span class="sp"></span>
       <label class="btn" for="xlin">${IC_XL}엑셀 불러오기</label><input type="file" id="xlin" accept=".xlsx,.xlsm,.xls" hidden>
       <button class="btn" id="pastebtn">${IC_PASTE}붙여넣기</button>
-      ${E.length ? `<button class="btn ghost sm" id="critclear" title="환경 기준표를 지우고 카탈로그 기준으로 돌아갑니다">비우기</button>` : ""}</div>
+      ${E.length ? `<button class="btn ghost sm" id="critclear" title="스크린 디스크립션을 지우고 카탈로그 기준으로 돌아갑니다">비우기</button>` : ""}</div>
     ${msg ? `<div class="cmsg ${msg.ok ? "ok" : msg.busy ? "" : "bad"}">${msg.html}</div>` : ""}`;
   $("#pastebtn", el).onclick = () => critModal(el);
   $("#xlin", el).onchange = async (ev) => {
@@ -290,7 +290,7 @@ async function criteriaCard(el) {
     if (!cl.dataset.armed) { cl.dataset.armed = 1; cl.textContent = "정말 비우기?"; setTimeout(() => { if (cl.isConnected) { delete cl.dataset.armed; cl.textContent = "비우기"; } }, 2500); return; }
     const r = await pressed(cl, "비우는 중…", () => api.post("/api/criteria/clear").catch((e) => ({ ok: false, message: e.message })));
     if (!r) return;
-    CRIT.msg = null; notify(r.ok ? "기준표를 비웠습니다" : r.message, !r.ok); criteriaCard(el);
+    CRIT.msg = null; notify(r.ok ? "스크린 디스크립션을 비웠습니다" : r.message, !r.ok); criteriaCard(el);
   };
 }
 
@@ -300,8 +300,8 @@ function critModal(card) {
   let tab = 0, P = null, timer = null;
   const text = (g) => g.map((r) => r.map((c) => c ?? "").join("\t")).join("\n");
   const bg = document.createElement("div"); bg.className = "cmodal-bg";
-  bg.innerHTML = `<div class="cmodal" role="dialog" aria-label="기준표 붙여넣기">
-    <div class="cmh"><b>기준표 붙여넣기</b><div class="seg" id="ctabs"></div><span class="sp"></span><button class="btn ghost sm" id="cmx" aria-label="닫기">✕</button></div>
+  bg.innerHTML = `<div class="cmodal" role="dialog" aria-label="스크린 디스크립션 붙여넣기">
+    <div class="cmh"><b>스크린 디스크립션 붙여넣기</b><div class="seg" id="ctabs"></div><span class="sp"></span><button class="btn ghost sm" id="cmx" aria-label="닫기">✕</button></div>
     <div class="cmhint dim">엑셀에서 <b>머리글(등급 · 아이템 · 하한 · 상한 · 단위)부터</b> 셀을 복사한 뒤 표를 클릭하고 <kbd>Ctrl</kbd>+<kbd>V</kbd>. 셀을 직접 고칠 수도 있습니다.
       <span class="term"${gtip("환경 덮어쓰기")}>환경2는 환경1 양품만 덮어씀</span></div>
     <div class="xwrap" id="xwrap" tabindex="0"></div>
@@ -340,7 +340,7 @@ function critModal(card) {
   };
   const status = () => {
     const e = P && P.envs && P.envs[tab], box = $("#cstat", bg);
-    box.innerHTML = !CRIT.grid[tab].length ? `<span class="dim">${tab ? "비워 두면 환경2는 쓰지 않습니다" : "환경1 기준표를 붙여넣으세요"}</span>`
+    box.innerHTML = !CRIT.grid[tab].length ? `<span class="dim">${tab ? "비워 두면 환경2는 쓰지 않습니다" : "환경1 스크린 디스크립션을 붙여넣으세요"}</span>`
       : !P ? `<span class="dim">확인 중…</span>` : P.error ? `<span class="bad-t">${esc(P.error)}</span>`
       : !e ? "" : e.errors.length ? `<span class="bad-t"><b>오류 ${e.errors.length}</b></span> <span class="cerr">${e.errors.slice(0, 3).map(esc).join(" · ")}${e.errors.length > 3 ? ` 외 ${e.errors.length - 3}` : ""}</span>`
       : `<span class="ok-t"><b>✓ 정상</b></span> · ${e.rows}행 · 등급 ${e.grades} · 아이템 ${e.items}${e.warnings.length ? ` <span class="pw"${tip(e.warnings.map(esc).join("<br>"))}>· 참고 ${e.warnings.length}</span>` : ""}`;
@@ -697,7 +697,7 @@ const V = {
       };
       const when = B && B.generated ? new Date(B.generated * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
       const staleTip = B ? `<b>이전 설정으로 완료된 결과</b><br>${B.diff.map((d) => `${esc(d.label)} ${esc(d.old)} → <b>${esc(d.new)}</b>`).join("<br>")}<br>${when} 집계` : "";
-      const needTip = B ? (B.diff.some((d) => ["criteria", "profile"].includes(d.part)) ? "기준표·구간 설정이 바뀌어 재개하면 tray 통계를 다시 계산합니다"
+      const needTip = B ? (B.diff.some((d) => ["criteria", "profile"].includes(d.part)) ? "스크린 디스크립션·구간 설정이 바뀌어, 다시 실행하면 tray 통계를 다시 계산합니다"
         : "분석 범위가 바뀌어 재개하면 tray 목록을 다시 확인합니다 · 이미 처리한 tray는 다시 씁니다") : "";
       const step = (code, name, done, now) => {
         const m = now ? null : mark(code, done), k = m || (done ? "done" : now ? "now" : "wait");

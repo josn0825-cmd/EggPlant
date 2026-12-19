@@ -1168,7 +1168,7 @@ aside .credit.hide { display: none; } aside .credit:not(.hide) + .foot { margin-
 .hbterms dt { font-size: 13px; font-weight: 700; } .hbterms dd { margin: 2px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
 .hbzoom { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-start; justify-content: center; padding: 28px; overflow: auto; background: rgba(51, 48, 46, .62); cursor: zoom-out; }
 .hbzoom[hidden] { display: none; } .hbzoom img { max-width: none; border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, .3); margin: auto; }
-.rcline .lnk { margin-left: 6px; }
+.rcline .lnk { margin-left: 6px; text-decoration: none; } .rcline .lnk:hover { text-decoration: underline; }
 @media (max-width: 1180px) {
   .hb { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .hbindex { position: static; flex-direction: row; flex-wrap: wrap; max-height: none; gap: 4px; padding: 0; } .hbip, .hbih { display: none; }

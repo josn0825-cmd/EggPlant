@@ -99,7 +99,7 @@ def export_excel(job: Job, path: str | Path | None = None) -> Path:
                  "n_units_present": "tray 수", "tau2": "tray 간 차이", "i2": "I²", "margin_sigma": "마지널 σ",
                  "coverage": "도달률", "known_grades": "판정 등급"}
     readme = pd.DataFrame({"아이템": [
-        "설정 상태", "분석 기간", "기준표 지문", "생성", "집계 tray", "등급 × 평가 아이템 쌍", "경로", "안정성 블록", "방법", "점수", "모니터링 정의(S7)",
+        "설정 상태", "분석 기간", "스크린 디스크립션 지문", "생성", "집계 tray", "등급 × 평가 아이템 쌍", "경로", "안정성 블록", "방법", "점수", "모니터링 정의(S7)",
         "순위 일치도(S8)"],
         "내용": [
         ("이전 설정 결과 · 바뀐 설정: " + ", ".join(f"{d['label']} {d['old']} → {d['new']}" for d in cmp["diff"])) if stale
