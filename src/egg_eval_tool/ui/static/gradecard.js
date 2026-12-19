@@ -101,7 +101,7 @@ function gcHead(info, mode) {
 }
 function gcGateRows(info, big) {
   const gs = gcGates(info);
-  if (!gs.length) return `<div class="gcnone">기준표에 이 등급의 판정 아이템이 없습니다</div>`;
+  if (!gs.length) return `<div class="gcnone">스크린 디스크립션에 이 등급의 판정 아이템이 없습니다</div>`;
   return gs.map((x) => {
     const rep = (x.reps || [])[0];
     return `<div class="gcgi">${rep ? `<div${tip(`이 아이템에서 판정된 원소가 가장 많은 표본 egg<br>tray ${esc(rep.tray)} · 원소 ${rep.n}개`)}>${gcEgg(info, rep.cells, big ? 64 : 52, "var(--lo)")}</div>` : `<div class="gcnoegg"${tip("표본 tray에서 이 아이템으로 판정된 원소가 없거나 좌표가 없습니다")}></div>`}

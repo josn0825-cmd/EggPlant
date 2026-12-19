@@ -12,7 +12,7 @@ from typing import Any
 
 # result steps and the settings parts each one depends on (later steps inherit earlier ones)
 STEP_PARTS = {"S3": ["scope", "criteria", "profile", "analysis"], "S7": ["monitor"], "S8": ["validate"]}
-PART_LABEL = {"scope": "분석 범위", "criteria": "기준표", "profile": "구간 설정", "analysis": "분석 설정", "monitor": "모니터링 정의 설정",
+PART_LABEL = {"scope": "분석 범위", "criteria": "스크린 디스크립션", "profile": "구간 설정", "analysis": "분석 설정", "monitor": "모니터링 정의 설정",
               "validate": "검증 설정"}
 
 
@@ -99,7 +99,7 @@ def compare(info: dict | None, cur: dict, units_now: int | None) -> dict:
             if old.get(k) != new.get(k):
                 diff.append({"part": "scope", "label": lab, "old": _s(old.get(k)) or "전체", "new": _s(new.get(k)) or "전체"})
     if cur["criteria"] is not None and s3.get("criteria") != cur["criteria"]:      # None: catalog not read (yet)
-        diff.append({"part": "criteria", "label": "기준표", "old": f"{s3.get('n_checks') or '–'}개 아이템 · {_s(s3.get('criteria'))[:6]}",
+        diff.append({"part": "criteria", "label": "스크린 디스크립션", "old": f"{s3.get('n_checks') or '–'}개 아이템 · {_s(s3.get('criteria'))[:6]}",
                      "new": f"{cur['n_checks'] or '–'}개 아이템 · {_s(cur['criteria'])[:6]}"})
     if s3.get("profile") is not None and s3.get("profile") != cur["profile"]:
         diff.append({"part": "profile", "label": "구간 설정", "old": _s(s3.get("profile"))[:6], "new": _s(cur["profile"])[:6]})

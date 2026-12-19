@@ -202,7 +202,7 @@ async function drawGradeInfo() {
   const gates = info.gates || [];
   // occurrence, trend and the alike grades live in the grade card (dock); here only what the list is read against
   $("#mgates").innerHTML = `<div class="mgatebox"><b>${esc(g)}의 현행 판정 아이템 ${gates.length}개</b><a class="lnk mgmore" id="mgmore">등급 배경 ›</a>
-    ${gates.length ? gates.map((x) => `<div><span class="mono">${wrapName(x.check)}</span><em>${fmtLim(x)}${x.share != null ? ` · 판정의 ${mpc(x.share)}` : ""}</em></div>`).join("") : `<div><em>기준표에 이 등급의 판정 아이템이 없습니다</em></div>`}</div>`;
+    ${gates.length ? gates.map((x) => `<div><span class="mono">${wrapName(x.check)}</span><em>${fmtLim(x)}${x.share != null ? ` · 판정의 ${mpc(x.share)}` : ""}</em></div>`).join("") : `<div><em>스크린 디스크립션에 이 등급의 판정 아이템이 없습니다</em></div>`}</div>`;
   $("#mgmore").onclick = () => gcOpen(true);
   drawReuse(info);
 }
