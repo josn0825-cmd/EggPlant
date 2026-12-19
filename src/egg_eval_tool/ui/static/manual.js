@@ -3,7 +3,7 @@
    by tools/build_manual_shots.py, which also rewrites the size table below. */
 const MAN_BASE = "/static/manual/";
 /* sizes:begin */
-const MAN_SIZE = { "01_run_start": [1012, 524], "01b_run_period": [604, 444], "02_run_progress": [1172, 849], "03_overview": [1016, 723], "04_signals_list": [1176, 574], "05_signal_detail": [938, 920], "05b_signal_open": [900, 117], "06_grade_dock": [772, 900], "07_monitor_pick": [678, 660], "08_monitor_line": [660, 772], "09_monitor_charts": [618, 844], "09b_monitor_multi": [618, 973], "10_monitor_decide": [650, 104], "11_decided": [1172, 623], "12_export": [1176, 560], "12b_storage": [1176, 768], "13_config": [711, 1184] };
+const MAN_SIZE = { "01_run_start": [1012, 524], "01b_run_period": [604, 444], "02_run_progress": [1172, 849], "03_overview": [1016, 723], "04_signals_list": [1176, 574], "05_signal_detail": [938, 920], "05b_signal_open": [900, 117], "06_grade_dock": [772, 900], "07_monitor_pick": [678, 660], "08_monitor_line": [660, 772], "09_monitor_charts": [618, 844], "09b_monitor_multi": [618, 973], "10_monitor_decide": [650, 104], "11_decided": [1172, 623], "12_export": [1176, 560], "12b_storage": [1176, 768], "13_config": [711, 1184], "13b_rework_confirm": [584, 335] };
 /* sizes:end */
 const manSrc = (n) => (window.MANUAL_IMG && window.MANUAL_IMG[n]) || MAN_BASE + n + ".webp";
 
@@ -149,10 +149,17 @@ const MANUAL = [
       "<kbd>설정 저장</kbd> — 형식만 확인하고 바로 끝납니다. 이전 파일은 .bak으로 남습니다."] },
     { table: { head: ["바꾼 것", "반영하려면"], rows: [
       ["가비지 판정 기준 · 등급별 후보 수 · 이름 토큰 수 · 부담률 목표", "저장한 뒤 실행 시트에서 <kbd>다시 집계</kbd> (tray를 다시 조회하지 않음)"],
+      ["기존 tray 다시 처리 · 그리드 통계 채우기", "실행 시트에서 <kbd>시작</kbd> — 다시 처리할 tray 수를 보여 주고 한 번 더 확인함 · 끝나면 자동으로 꺼짐"],
       ["좌표 · 그리드 컬럼 이름 · 표본 tray 수", "다음 실행부터 반영"],
       ["분석 기간 · 스크린 디스크립션", "실행 시트에서 다시 실행 (이미 처리한 tray를 다시 처리한 뒤 자동으로 다시 집계)"],
       ["최대 워커 · 메모리 한도 · DB 동시 조회 상한", "다음 실행부터 반영 (결과는 바뀌지 않음)"]] } },
-    { text: "결과가 이전 설정으로 계산된 것이면 결과 시트 위에 띠가 뜨고, 무엇을 눌러야 하는지 알려 줍니다." }] },
+    { text: "결과가 이전 설정으로 계산된 것이면 결과 시트 위에 띠가 뜨고, 무엇을 눌러야 하는지 알려 줍니다." },
+    { shot: "13b_rework_confirm", alt: "실행 시트 · 기존 tray 다시 처리 확인", items: [
+      "이미 처리한 tray 가운데 몇 개를 지우고 다시 처리하는지, 예상 시간과 함께 보여 줍니다.",
+      "왜 다시 처리하는지입니다. 설정의 <em>기존 tray 다시 처리</em> · <em>그리드 통계 채우기</em>를 켰거나, 평가 아이템 목록 · 구간 수 · 마지널 폭 · good 등급을 바꾸면 나옵니다.",
+      "<kbd>다시 처리하고 시작</kbd> — 진행합니다. <kbd>다시 처리 없이 시작</kbd> — 설정을 끄고, 처리한 tray는 그대로 둔 채 새 tray만 처리합니다. <kbd>취소</kbd> — 아무것도 하지 않습니다."] },
+    { note: "실행 시트에서 <kbd>시작</kbd> · <kbd>이어서 실행</kbd>을 눌렀을 때 이미 처리한 tray를 지우게 되면, 바로 시작하지 않고 이 창으로 한 번 더 묻습니다." },
+    { text: "<em>기존 tray 다시 처리</em> · <em>그리드 통계 채우기</em>는 다시 처리가 모두 끝나면 자동으로 꺼집니다. 중간에 멈췄다가 이어서 실행하면 다시 묻지 않고 이어서 처리합니다. 실행 중에 설정을 저장했다면 자동으로 끄지 않습니다." }] },
 ];
 
 const MAN_FAQ = [

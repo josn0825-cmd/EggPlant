@@ -1189,3 +1189,11 @@ aside .credit.hide { display: none; } aside .credit:not(.hide) + .foot { margin-
 .pmday input:focus { outline: none; border-color: var(--hi); }
 .pmsum { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: 9px; background: var(--hi-bg); font-size: 13px; line-height: 1.5; min-height: 40px; }
 .pmsum .mono { font-size: 12.5px; } .pmnote { font-size: 12px; line-height: 1.45; max-width: 300px; }
+
+/* asking before trays already processed are processed again */
+.rwmodal { width: min(540px, 100%); }
+.rwlead { margin: 2px 0 0 !important; font-size: 13.5px !important; color: var(--ink) !important; line-height: 1.6 !important; } .rwlead .rwn { color: var(--bad, #b3452f); }
+.rwwhy { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 9px; background: var(--panel-2); font-size: 12.5px; line-height: 1.5; }
+.rwwhy > div { display: flex; gap: 10px; justify-content: space-between; flex-wrap: wrap; } .rwwhy > div > span { color: var(--ink-2); } .rwwhy b { font-weight: 650; white-space: nowrap; }
+.rwnote { margin: 0 0 4px !important; font-size: 12px !important; }
+.btn.pri.warn { background: var(--bad, #b3452f); border-color: var(--bad, #b3452f); }

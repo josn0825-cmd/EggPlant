@@ -39,6 +39,9 @@ def current(job, wait: bool = True) -> dict:
     except Exception:  # noqa: BLE001 - an unreadable catalog must not break the status view
         crit = None
     core = {k: v for k, v in an.items() if k not in ("replay", "validation", "monitor")}
+    for k in ("screen", "grid"):   # the fill-in switches say which trays to process again, not what a result is
+        if isinstance(core.get(k), dict) and "backfill" in core[k]:
+            core[k] = {**core[k], "backfill": False}
     return {
         "scope": scope,
         "criteria": crit[0] if crit is not None else None,

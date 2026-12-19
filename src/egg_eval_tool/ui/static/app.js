@@ -63,7 +63,7 @@ const SCREEN = {
   small: ["효과 작음", "효과 크기가 최소 효과 기준을 넘지 못합니다"],
 };
 const screenTag = (x) => x && SCREEN[x] ? `<span class="tag sg term"${tip(SCREEN[x][1])}>${SCREEN[x][0]}</span>` : "";
-let STATUS = null, TIMER = null, SRC = "";
+let STATUS = null, TIMER = null, SRC = "", BACKFILL_SEEN = null;
 
 
 function gtip(k) { const t = GLOSS[k]; return t ? ` data-tip="<b>${esc(k)}</b><br>${esc(t)}"` : ""; }
@@ -217,6 +217,9 @@ function paintCredit(c) {
 async function refreshHeader(have) {
   try {
     STATUS = have && have.status ? have : await api.get("/api/status");
+    const br = STATUS.backfill_reset;
+    if (br && br.at !== BACKFILL_SEEN) { BACKFILL_SEEN = br.at;
+      notify(`기존 tray ${(br.trays || 0).toLocaleString()}개 다시 처리를 마쳐서 설정의 ‘${br.switches.map((k) => k === "grid" ? "기존 tray에 그리드 통계 채우기" : "기존 tray 다시 처리").join("’ · ‘")}’를 껐습니다`, false); }
     const st = STATUS.status || {};
     const moving = !!st.updated && Date.now() / 1000 - st.updated < 30;
     const s = STATUS.worker_alive ? (st.state || "running") : ["running", "paused", "stopping"].includes(st.state) && !moving ? "cut" : (st.state || "idle");
@@ -534,18 +537,57 @@ function runControls(st) {
     <div class="rcline ${line[0]}" role="status"><i></i><span>${esc(line[1])}</span>${M.mode === "off" && M.kind === "idle" ? `<a class="lnk" href="#manual">처음이면 매뉴얼 보기 →</a>` : ""}</div>`;
 }
 /* a control button was pressed: show it at once, send it, and keep the controls locked until the server has taken it */
-async function runCommand(cmd, label, draw) {
+async function runCommand(cmd, label, draw, opts) {
   if (RUNCMD) return;
   const key = cmd === "pause" ? "pause" : cmd === "stop" ? "stop" : "main";
   RUNCMD = { cmd, key, label: label || cmd, t: Date.now(), sent: false, wasAlive: !!(STATUS && STATUS.worker_alive) };
   const top = $("#run-top .rcbar");
   if (top && STATUS) { const box = top.parentElement, tmp = document.createElement("div"); tmp.innerHTML = runControls(STATUS); box.querySelector(".rcline").remove(); top.replaceWith(...tmp.children); }
   try {
-    const r = await api.post("/api/control", { command: cmd });
+    const r = await api.post("/api/control", { command: cmd, ...(opts || {}) });
+    if (r && r.need_confirm) {   // committed trays would be processed again: ask first, send nothing yet
+      RUNCMD = null; draw().catch(() => {});
+      reworkModal(r.rework, (o) => runCommand(cmd, label, draw, o));
+      return;
+    }
     if (r && r.ok === false) { RUNCMD.failed = true; notify(r.message === "already running" ? "이미 실행 중이에요" : r.message || "요청을 처리하지 못했어요"); }
   } catch (e) { if (RUNCMD) RUNCMD.failed = true; notify(e instanceof TypeError ? "요청을 보내지 못했어요 · 서버에 연결할 수 없습니다" : e.message); }
   if (RUNCMD) RUNCMD.sent = true;
   draw().catch(() => {});
+}
+
+/* a start that would throw away the statistics of trays already processed asks first */
+const REWORK_WHY = {
+  screen: (n) => [`설정의 <b>기존 tray 다시 처리</b>가 켜져 있음`, `정밀 통계가 없는 tray ${n.toLocaleString()}개`],
+  grid: (n) => [`설정의 <b>기존 tray에 그리드 통계 채우기</b>가 켜져 있음`, `그리드 통계가 없는 tray ${n.toLocaleString()}개`],
+  edges: (n) => [`평가 아이템 목록 · 구간 수 · 마지널 폭 · good 등급 중 하나가 바뀜`, `처리한 tray 전체 ${n.toLocaleString()}개`],
+  resume_off: (n) => [`설정에서 이어서 처리(<code>work.resume</code>)가 꺼져 있음`, `처리한 tray 전체 ${n.toLocaleString()}개`],
+};
+function reworkModal(plan, go) {
+  $$(".cmodal-bg").forEach((x) => x.remove());
+  const bg = document.createElement("div"); bg.className = "cmodal-bg";
+  // from the pace of the last run: trays per minute, else time per tray over the workers
+  const s = (STATUS && STATUS.status) || {}, P = s.progress || {}, rate = P.rate_overall_per_min || P.rate_recent_per_min;
+  const eta = rate ? hm(plan.redo / rate * 60) : P.per_tray_s ? hm(plan.redo * P.per_tray_s / Math.max(1, P.busy || s.workers || 1)) : null;
+  const fillOnly = plan.reasons.every((r) => r.key === "screen" || r.key === "grid");
+  bg.innerHTML = `<div class="pmodal rwmodal" role="alertdialog" aria-label="기존 tray 다시 처리 확인">
+    <div class="cmh"><b>기존 tray를 다시 처리합니다</b><span class="sp"></span><button class="btn ghost sm" id="rwx" aria-label="닫기">✕</button></div>
+    <div class="pmb">
+      <p class="rwlead">이미 처리한 tray <b>${plan.committed.toLocaleString()}개</b> 중 <b class="rwn">${plan.redo.toLocaleString()}개</b>의 통계를 지우고 다시 조회 · 계산합니다.${eta ? ` 예상 시간은 약 <b>${eta}</b>입니다.` : ""}</p>
+      <div class="rwwhy">${plan.reasons.map((r) => { const [a, b] = REWORK_WHY[r.key] ? REWORK_WHY[r.key](r.trays) : [esc(r.key), `${r.trays}개`]; return `<div><span>${a}</span><b>${b}</b></div>`; }).join("")}</div>
+      <p class="dim rwnote">${fillOnly ? "진행하면 다시 처리가 끝난 뒤 이 설정은 자동으로 꺼집니다. 중간에 멈추면 다음 실행 때 이어서 처리합니다." : "되돌릴 수 없습니다. 지운 통계는 다시 처리해야만 돌아옵니다."}</p>
+    </div>
+    <div class="cmf">${fillOnly ? `<button class="btn" id="rwskip" title="설정을 끄고, 이미 처리한 tray는 그대로 둔 채 시작합니다">다시 처리 없이 시작</button>` : ""}<span class="sp"></span>
+      <button class="btn" id="rwno">취소</button><button class="btn pri warn" id="rwyes">다시 처리하고 시작</button></div></div>`;
+  document.body.appendChild(bg);
+  const close = () => { bg.remove(); document.removeEventListener("keydown", onKey, true); };
+  const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  document.addEventListener("keydown", onKey, true);
+  bg.onclick = (e) => { if (e.target === bg) close(); };
+  $("#rwx", bg).onclick = $("#rwno", bg).onclick = close;
+  $("#rwyes", bg).onclick = () => { close(); go({ confirm_rework: true }); };
+  const sk = $("#rwskip", bg); if (sk) sk.onclick = () => { close(); go({ skip_backfill: true }); };
+  $("#rwno", bg).focus();
 }
 
 function progressBlock(s, st) {
@@ -895,8 +937,8 @@ const V = {
           ${fld("analysis.screen.valley_min", "중간값 비율 하한", "number", "극단값 대비 중간값", 'min="0" step="0.05"')}
           ${fld("analysis.screen.retention_min", "영역형 기준 (평활 유지율)", "number", "이 값 이상이면 영역형, 아니면 산발형 · 표시용", 'min="0" max="1" step="0.05"')}
           ${fld("analysis.screen.mode_mass_max", "한 값 쏠림 상한", "number", "넘으면 이산형", 'min="0.5" max="1" step="0.01"')}
-          <label class="fld chk"><span>기존 tray 다시 처리<small>정밀 통계 · 맵 지표 채우기</small></span><input data-k="analysis.screen.backfill" type="checkbox" ${f["analysis.screen.backfill"] ? "checked" : ""}></label>
-          <label class="fld chk"><span>기존 tray에 그리드 통계 채우기<small>grid_x · grid_y가 있을 때 · 다시 조회</small></span><input data-k="analysis.grid.backfill" type="checkbox" ${f["analysis.grid.backfill"] ? "checked" : ""}></label>
+          <label class="fld chk"><span>기존 tray 다시 처리<small>정밀 통계 · 맵 지표 채우기 · 시작 전에 확인 · 끝나면 자동으로 꺼짐</small></span><input data-k="analysis.screen.backfill" type="checkbox" ${f["analysis.screen.backfill"] ? "checked" : ""}></label>
+          <label class="fld chk"><span>기존 tray에 그리드 통계 채우기<small>grid_x · grid_y가 있을 때 · 다시 조회 · 끝나면 자동으로 꺼짐</small></span><input data-k="analysis.grid.backfill" type="checkbox" ${f["analysis.grid.backfill"] ? "checked" : ""}></label>
         </div>
         <div class="dim note" style="margin-top:6px">판정 기준은 저장 후 ‘다시 집계’ 때 반영됩니다. ‘기존 tray 다시 처리’를 켜고 실행 시트에서 다시 실행하면 정밀 통계가 없는 tray를 전부 다시 조회합니다. 맵 연속성 판정에는 조회 결과에 position_x · position_y 컬럼이 있어야 합니다.</div>
         <div class="tgth"><b>모니터링 정의</b><a class="lnk" href="#monitor">정의 보기 ›</a></div>

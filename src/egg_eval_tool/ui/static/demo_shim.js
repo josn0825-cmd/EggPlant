@@ -151,7 +151,17 @@
         return json({ ok: true, ...critStatus() });
       }
       if (path === "/api/criteria/clear") { CR.envs = []; return json({ ok: true, ...critStatus() }); }
-      if (path === "/api/control" || path === "/api/fixtures") return json({ error: DEMO_MSG }, 400);
+      if (path === "/api/control") {   // demo: the question before trays already processed are processed again
+        const f = D.config.form || {}, on = { screen: !!f["analysis.screen.backfill"], grid: !!f["analysis.grid.backfill"] };
+        if (body.skip_backfill) { f["analysis.screen.backfill"] = false; f["analysis.grid.backfill"] = false; }
+        else if (!body.confirm_rework && (on.screen || on.grid) && ["start", "resume"].includes(body.command)) {
+          const n = (D.status.status || {}).units_done || 0;
+          const reasons = [on.screen && { key: "screen", trays: Math.round(n * 0.62) }, on.grid && { key: "grid", trays: Math.round(n * 0.88) }].filter(Boolean);
+          return json({ ok: false, need_confirm: true, rework: { committed: n, redo: Math.max(...reasons.map((r) => r.trays)), reasons, flags: on, edges: false } });
+        }
+        return json({ error: DEMO_MSG }, 400);
+      }
+      if (path === "/api/fixtures") return json({ error: DEMO_MSG }, 400);
       if (path === "/api/config_form") {   // demo: show the saved message, keep values in this page only
         const f = D.config.form || {}, ch = Object.entries(body.values || {}).filter(([k, v]) => (f[k] ?? null) !== v).map(([k]) => k);
         Object.assign(f, body.values || {});

@@ -230,7 +230,7 @@ python -m egg_eval_tool export-excel --config job.yaml   # 엑셀 보고서만 �
 
 - 계산 위치: 몸통 효과·구간별 개수·맵 통계는 S2에서 tray마다 계산해 `unit_screen`(tray × 등급 × 아이템), `unit_checkshape`(tray × 아이템)로 저장합니다. 맵 통계는 tray마다 고르게 뽑은 egg `map.eggs_per_tray`(10)개에서, element마다 가까운 이웃 `map.neighbors`(8)개로 계산합니다(이웃 간격의 2.5배보다 먼 이웃은 제외). 값은 ±`extreme_sigma`로 잘라서 씁니다.
 - 근거 수준(`screen_basis`): 이 통계가 있는 tray가 `min_coverage`(0.5) 이상이면 `raw`, 아니면 `hist` — 저장된 히스토그램만으로 판정합니다(양 끝 구간을 극단으로 봄). `hist`에서는 이산형과, 차이가 양 끝 구간에만 있는 경우만 잡히고 위치 유형은 나오지 않습니다.
-- 이 기능 이전에 처리한 tray에는 통계가 없습니다. `analysis.screen.backfill: true`(설정 화면의 "이전 tray 다시 계산")로 두고 재개하면 그런 tray만 다시 조회해 채웁니다. 꺼 두면 새로 처리하는 tray부터 쌓입니다.
+- 이 기능 이전에 처리한 tray에는 통계가 없습니다. `analysis.screen.backfill: true`(설정 화면의 "기존 tray 다시 처리")로 두고 실행 시트에서 시작하면 그런 tray만 다시 조회해 채웁니다. 시작 전에 다시 처리할 tray 수 · 이유 · 예상 시간을 보여 주고 한 번 더 확인합니다(아래 "다시 처리 확인"). 꺼 두면 새로 처리하는 tray부터 쌓입니다.
 - 끄기: `analysis.screen.enabled: false`(S2 통계와 S3 판정 모두), 맵 통계만 끄려면 `analysis.screen.map.enabled: false`.
 - 추가 열(`meta_assoc`): `screen, screen_basis, score_raw, core_theta`(몸통 효과), `tail_share`(꼬리 기여율), `ext_share`, `valley_ratio`(중간값 비율), `retention`(평활 유지율), `moran`(Moran's I), `halo`(전이 띠), `ext_adjacent, mode_mass, screen_trays`, `position`(위치 유형). 실행 요약은 `results_info.json`의 `screen`.
 - 비용: tray 계산 시간이 아이템 하나당 약 2 ms 늘어납니다(합성 tray, 2코어 기준. 대부분 맵 통계이며 `map.eggs_per_tray`에 비례).
@@ -445,6 +445,21 @@ S2는 감독(supervisor) 프로세스가 워커를 하나씩 직접 띄워 관�
 | 실행 자동 재개 | 화면 서버로 시작한 실행이 비정상 종료되면 15초→… 간격으로 다시 시작(완료 tray는 건너뜀), 시간당 5회까지 | `work.auto_resume` `work.auto_resume_max_per_hour` |
 
 실행 화면의 "워커" 카드에 워커별 상태·tray·단계·경과·메모리, 메모리 사용률(표시선 포함), 최근 조절 이벤트가 표시됩니다. 메모리 측정은 psutil이 있으면 사용하고, 없으면 Windows API / `/proc`로 대신합니다.
+
+## 다시 처리 확인
+
+이미 처리한 tray의 통계를 지우고 다시 조회 · 계산하게 되는 시작은 바로 실행하지 않고 먼저 묻습니다. 실행 시트의 `시작` · `이어서 실행` · `다시 실행`을 누르면 서버가 다시 처리할 tray를 세어(`pipeline/rework.py`, 마커만 읽고 데이터 소스는 조회하지 않음) 확인 창을 띄웁니다.
+
+| 이유 | 다시 처리하는 tray | 확인 뒤 |
+|---|---|---|
+| `analysis.screen.backfill` 켜짐 | 정밀 통계가 없는 tray | 같은 설정으로 이어서 실행할 때는 다시 묻지 않음 · 모두 끝나면 설정이 자동으로 꺼짐 |
+| `analysis.grid.backfill` 켜짐 | 그리드 통계가 없는 tray | 위와 같음 |
+| 평가 아이템 목록 · `hist_bins` · `k_sigma` · good 등급 변경 | 처리한 tray 전체 | 시작할 때마다 다시 물음 |
+| `work.resume: false` | 처리한 tray 전체 | 시작할 때마다 다시 물음 |
+
+- 창의 `다시 처리 없이 시작`은 두 설정을 끄고, 처리한 tray는 그대로 둔 채 시작합니다.
+- 자동으로 끄는 것은 그 실행이 설정을 마지막으로 저장한 뒤 시작했고 모든 tray를 끝냈을 때뿐입니다. 실행 중에 설정을 저장했다면 그대로 둡니다. 껐을 때는 화면에 한 번 알리고 로그에 `backfill_off`를 남깁니다.
+- 두 설정은 결과의 설정 지문에 들어가지 않습니다. 켜고 끄는 것만으로 결과가 "이전 설정" 결과로 표시되지 않습니다.
 
 ## 스크린 디스크립션 (평가환경별)
 

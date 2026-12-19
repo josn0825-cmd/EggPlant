@@ -51,17 +51,9 @@ class S0Validate:
     def run(self, ctx: StageContext) -> StageResult:
         job = ctx.job
         checks = job.checks()
-        predictors = [c for c in checks if not c.is_composite]
-        requested = job.config["data"].get("checks")
-        stages = job.config["data"].get("stages")
-        if requested:
-            want = {code for codes in requested.values() for code in (codes or [])}
-            unknown = want - {c.check_code for c in checks}
-            if unknown:
-                raise ValueError(f"data.checks contains unknown check codes: {sorted(unknown)[:5]}")
-            predictors = [c for c in predictors if c.check_code in want]
-        if stages:
-            predictors = [c for c in predictors if c.stage_code in stages]
+        from .rework import select_predictors
+
+        predictors = select_predictors(job, checks)
         gates = [c for c in checks if c.is_gate]
         units = job.source.list_units(job.config)
         if not units:
@@ -126,9 +118,9 @@ class S1Coverage:
         units: list[UnitRef] = ctx.shared["units"]
         n_bins = int(cfg["analysis"]["stats"]["hist_bins"])
         k_sigma = float(cfg["analysis"]["margin"]["k_sigma"])
-        signature = hashlib.sha256(json.dumps({
-            "checks": [c.to_dict() for c in predictors], "bins": n_bins, "k": k_sigma,
-            "good": job.policy.good_grade()}, sort_keys=True, default=str).encode()).hexdigest()[:16]
+        from .rework import edge_signature
+
+        signature = edge_signature(job, predictors)
         prev = store.read_global("s1_profile")
         if prev and prev.get("signature") != signature and cfg["work"].get("mode") == "incremental":
             raise RuntimeError("check list / bins / k changed since the frozen histogram edges: incremental mode "
