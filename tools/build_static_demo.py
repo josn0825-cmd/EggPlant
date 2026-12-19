@@ -196,16 +196,21 @@ def build(out: Path, profile: str) -> Path:
     blob = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str).replace("</", "<\\/")
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     css = (STATIC / "style.css").read_text(encoding="utf-8")
-    js = {n: (STATIC / n).read_text(encoding="utf-8") for n in ("charts.js", "evidence.js", "demo_shim.js", "signals.js", "monitor.js", "gradecard.js", "app.js")}
+    js = {n: (STATIC / n).read_text(encoding="utf-8") for n in ("charts.js", "evidence.js", "demo_shim.js", "signals.js", "monitor.js", "gradecard.js", "manual.js", "app.js")}
     for font in ("PretendardVariable.woff2", "GeistMono-Variable.woff2"):
         b64 = base64.b64encode((STATIC / "fonts" / font).read_bytes()).decode()
         css = css.replace(f'url("/static/fonts/{font}")', f'url("data:font/woff2;base64,{b64}")')
     html = html.replace('<link rel="stylesheet" href="/static/style.css">', f"<style>\n{css}\n</style>")
     html = html.replace("<title>Egg Plant</title>", "<title>Egg Plant 데모</title>")
-    scripts = (f"<script>window.DEMO_DATA = {blob};</script>\n"
-               f"<script>\n{js['charts.js']}\n</script>\n<script>\n{js['evidence.js']}\n</script>\n<script>\n{js['demo_shim.js']}\n</script>\n<script>\n{js['signals.js']}\n</script>\n<script>\n{js['monitor.js']}\n</script>\n<script>\n{js['gradecard.js']}\n</script>\n"
+    # the manual's pictures travel inside the file; the manual then asks for none by path
+    shots = {f.stem: "data:image/webp;base64," + base64.b64encode(f.read_bytes()).decode() for f in sorted((STATIC / "manual").glob("*.webp"))}
+    if 'const MAN_BASE = "/static/manual/";' not in js["manual.js"]:
+        raise RuntimeError("manual.js: picture base not found")
+    js["manual.js"] = js["manual.js"].replace('const MAN_BASE = "/static/manual/";', 'const MAN_BASE = "";')
+    scripts = (f"<script>window.DEMO_DATA = {blob};</script>\n<script>window.MANUAL_IMG = {json.dumps(shots)};</script>\n"
+               f"<script>\n{js['charts.js']}\n</script>\n<script>\n{js['evidence.js']}\n</script>\n<script>\n{js['demo_shim.js']}\n</script>\n<script>\n{js['signals.js']}\n</script>\n<script>\n{js['monitor.js']}\n</script>\n<script>\n{js['gradecard.js']}\n</script>\n<script>\n{js['manual.js']}\n</script>\n"
                f"<script>\n{js['app.js']}\n</script>")
-    html = html.replace('<script src="/static/charts.js"></script>\n<script src="/static/evidence.js"></script>\n<script src="/static/signals.js"></script>\n<script src="/static/monitor.js"></script>\n<script src="/static/gradecard.js"></script>\n<script src="/static/app.js"></script>', scripts)
+    html = html.replace('<script src="/static/charts.js"></script>\n<script src="/static/evidence.js"></script>\n<script src="/static/signals.js"></script>\n<script src="/static/monitor.js"></script>\n<script src="/static/gradecard.js"></script>\n<script src="/static/manual.js"></script>\n<script src="/static/app.js"></script>', scripts)
     if "/static/" in html:
         raise RuntimeError("unresolved static reference in demo build")
     out.parent.mkdir(parents=True, exist_ok=True)
