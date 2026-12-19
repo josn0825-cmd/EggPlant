@@ -27,7 +27,7 @@ egg-eval-tool = "egg_eval_tool.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-egg_eval_tool = ["ui/static/*", "ui/static/fonts/*"]
+egg_eval_tool = ["ui/static/*", "ui/static/fonts/*", "ui/static/manual/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

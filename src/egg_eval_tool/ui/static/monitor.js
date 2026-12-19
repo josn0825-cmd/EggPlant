@@ -858,8 +858,8 @@ async function overviewMon(rows) {
   if (location.hash !== at || !$("#view")) return;
   const own = rows.filter((r) => r.case_type === "case1" || r.case_type === "case1_weak"), hit = own.filter((r) => r.case_type === "case1");
   const miss = own.filter((r) => r.case_type === "case1_weak").slice(0, 6);
-  const self = own.length ? `<div class="selfchk"><b>자가 점검</b> 등급 자신의 판정 아이템이 신호로 다시 잡힌 비율
-      <b class="mono">${hit.length}/${own.length}</b> (${(hit.length / own.length * 100).toFixed(0)}%)${tip("이미 아는 관계(등급 × 그 등급의 판정 아이템)를 이 분석이 다시 찾아내는지 본 것입니다. 낮으면 기간이 짧거나 그 등급의 원소가 적은 경우가 많습니다")}
+  const self = own.length ? `<div class="selfchk"${tip("이미 아는 관계(등급 × 그 등급의 판정 아이템)를 이 분석이 다시 찾아내는지 본 것입니다. 낮으면 기간이 짧거나 그 등급의 원소가 적은 경우가 많습니다")}><b>자가 점검</b> 등급 자신의 판정 아이템이 신호로 다시 잡힌 비율
+      <b class="mono">${hit.length}/${own.length}</b> (${(hit.length / own.length * 100).toFixed(0)}%)
       ${miss.length ? `<small>못 잡은 예: ${miss.map((r) => `<a class="lnk mono" href="#signals?c=case1_weak">${esc(r.group_grade)}×${midName(r.check_code, 26)}</a>`).join(" · ")}${own.length - hit.length > miss.length ? " …" : ""}</small>` : ""}</div>` : "";
   if (d && d.available && (d.rows || []).length) {      // the work as four steps, the one to continue marked
     const P = monProgress(d), strong = rows.filter((r) => r.score > 0 && r.case_type !== "screened"), res = (STATUS && STATUS.results) || {};

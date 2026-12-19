@@ -48,7 +48,7 @@ function prefetch(paths, again = true) {
   };
   if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 800 }); else setTimeout(run, 120);
 }
-const TITLES = { overview: "요약", run: "실행", signals: "신호 탐색", gradecard: "등급 카드", monitor: "모니터링 정의", decided: "확정 목록", evidence: "근거 패키지", storage: "저장소", config: "설정" };
+const TITLES = { overview: "요약", run: "실행", signals: "신호 탐색", gradecard: "등급 카드", monitor: "모니터링 정의", decided: "확정 목록", evidence: "근거 패키지", storage: "저장소", config: "설정", manual: "매뉴얼" };
 /* screens that were merged into the signal explorer: old links keep working */
 const MOVED = { proposals: () => "#monitor", sweetspot: () => "#monitor", ranking: () => "#signals", grade: (p) => "#signals/grade" + (p ? "/" + encodeURIComponent(p) : ""), firstfail: (p) => "#signals/fail" + (p ? "/" + encodeURIComponent(p) : ""),
   cases: (p) => "#signals" + (p && p !== "opposite" ? "?c=" + p : "") };
@@ -85,7 +85,7 @@ function staleDiffTable(B) {
   return `<div class="stdet"><span class="h">아이템</span><span class="h">이 결과</span><span class="h">현재</span>
     ${B.diff.map((d) => `<span>${esc(d.label)}</span><span>${esc(d.old)}</span><span class="chg">${esc(d.new)}</span>`).join("")}</div>`;
 }
-const staleAction = (B) => B.needs_run ? "실행에서 ‘재개’를 누르면 tray 목록을 다시 확인하고, 이미 처리한 tray는 다시 쓴 뒤 자동으로 다시 집계합니다"
+const staleAction = (B) => B.needs_run ? "실행 시트에서 다시 실행하면 tray 목록을 다시 확인하고, 이미 처리한 tray는 다시 쓴 뒤 자동으로 다시 집계합니다"
   : "실행에서 ‘다시 집계’만 누르면 됩니다 (tray 재조회 없음)";
 let STALE_OPEN = false;
 function drawStaleBand(show) {
@@ -118,7 +118,7 @@ function view(html) { $("#view").innerHTML = html; }
    It fades in after a moment, so a sheet that is ready at once never flashes it. */
 const EGG_PATH = "M0 -1.3C.75 -1.3 1 -.2 1 .35 1 .95 .55 1.3 0 1.3-.55 1.3-1 .95-1 .35-1-.2-.75-1.3 0-1.3Z";
 const LOADING = { overview: "요약을 준비하고 있어요", run: "실행 상태를 확인하고 있어요", signals: "신호 목록을 불러오고 있어요", gradecard: "등급 카드를 준비하고 있어요",
-  monitor: "후보와 표본을 준비하고 있어요", decided: "확정 목록을 불러오고 있어요", evidence: "근거 패키지를 불러오고 있어요", storage: "저장소 크기를 재고 있어요", config: "설정을 읽고 있어요" };
+  monitor: "후보와 표본을 준비하고 있어요", decided: "확정 목록을 불러오고 있어요", evidence: "근거 패키지를 불러오고 있어요", storage: "저장소 크기를 재고 있어요", config: "설정을 읽고 있어요", manual: "매뉴얼을 펼치고 있어요" };
 function eggLoader(sub, now) {
   return `<div class="eggload${now ? " now" : ""}"><div class="elart"><svg viewBox="-1.5 -1.7 3 3.4" width="92" height="104" aria-hidden="true"><ellipse class="elsh" cx="0" cy="1.42" rx=".85" ry=".13"/>
     <g class="elegg"><path d="${EGG_PATH}" fill="#fff6df" stroke="#33302e" stroke-opacity=".35" stroke-width=".06"/><path class="elcr" d="M-.98 .1l.3-.22 .26 .3 .3-.34 .28 .3 .3-.26 .5 .22" fill="none" stroke="#33302e" stroke-opacity=".55" stroke-width=".07" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/>
@@ -464,7 +464,7 @@ function runControls(st) {
     : M.kind === "done" ? ["ok", "분석이 끝났어요 · ‘다시 실행’은 새로 들어온 tray가 있을 때만 필요합니다"]
     : ["hold", `${STATE[M.state] || M.state} · tray ${done.toLocaleString()} / ${total.toLocaleString()}개까지 처리했어요. ‘이어서 실행’으로 남은 tray를 처리합니다`];
   return `<div class="bar rcbar ${pend ? "pending" : ""}">${btn("main")}${btn("pause")}${btn("stop")}</div>
-    <div class="rcline ${line[0]}" role="status"><i></i><span>${esc(line[1])}</span></div>`;
+    <div class="rcline ${line[0]}" role="status"><i></i><span>${esc(line[1])}</span>${M.mode === "off" && M.kind === "idle" ? `<a class="lnk" href="#manual">처음이면 매뉴얼 보기 →</a>` : ""}</div>`;
 }
 /* a control button was pressed: show it at once, send it, and keep the controls locked until the server has taken it */
 async function runCommand(cmd, label, draw) {
@@ -670,6 +670,7 @@ function workersCard(s, st) {
 /* ------------------------------------------------------------ views */
 const V = {
   gradecard: (p) => viewGradeCard(p),
+  manual: (p) => viewManual(p),
   monitor: (p) => viewMonitor(p),
   decided: () => viewDecided(),
   overview: () => viewOverview(),
@@ -830,7 +831,7 @@ const V = {
           <label class="fld chk"><span>기존 tray 다시 처리<small>정밀 통계 · 맵 지표 채우기</small></span><input data-k="analysis.screen.backfill" type="checkbox" ${f["analysis.screen.backfill"] ? "checked" : ""}></label>
           <label class="fld chk"><span>기존 tray에 그리드 통계 채우기<small>grid_x · grid_y가 있을 때 · 다시 조회</small></span><input data-k="analysis.grid.backfill" type="checkbox" ${f["analysis.grid.backfill"] ? "checked" : ""}></label>
         </div>
-        <div class="dim note" style="margin-top:6px">판정 기준은 저장 후 ‘다시 집계’ 때 반영됩니다. ‘기존 tray 다시 처리’를 켜고 ‘재개’하면 정밀 통계가 없는 tray를 전부 다시 조회합니다. 맵 연속성 판정에는 조회 결과에 position_x · position_y 컬럼이 있어야 합니다.</div>
+        <div class="dim note" style="margin-top:6px">판정 기준은 저장 후 ‘다시 집계’ 때 반영됩니다. ‘기존 tray 다시 처리’를 켜고 실행 시트에서 다시 실행하면 정밀 통계가 없는 tray를 전부 다시 조회합니다. 맵 연속성 판정에는 조회 결과에 position_x · position_y 컬럼이 있어야 합니다.</div>
         <div class="tgth"><b>모니터링 정의</b><a class="lnk" href="#monitor">정의 보기 ›</a></div>
         <div class="fgrid">
           ${fld("analysis.monitor.per_grade", "등급별 후보 수", "number", "비우면 15", 'min="1" max="40" step="1" placeholder="15"')}
@@ -847,7 +848,7 @@ const V = {
         <div class="bar" style="margin:16px 0 0"><button class="btn pri" id="fsave">설정 저장</button>
           <button class="btn" id="probe" title="저장된 설정으로 평가 아이템 목록과 해당 기간의 tray 목록을 지금 조회해 봅니다 (데이터 소스 접속)">데이터 소스 확인</button></div>
         <div id="fmsg" class="savemsg"></div>
-        <div class="dim note">저장은 형식만 확인하고 바로 끝납니다(데이터 조회 없음). 실제 조회는 실행 화면의 ‘시작’ · ‘재개’ 때 합니다. 폼으로 저장하면 YAML이 다시 쓰여 주석은 남지 않고, 이전 파일은 .bak 으로 보관됩니다.</div></div>
+        <div class="dim note">저장은 형식만 확인하고 바로 끝납니다(데이터 조회 없음). 실제 조회는 실행 시트에서 실행을 시작할 때 합니다. 폼으로 저장하면 YAML이 다시 쓰여 주석은 남지 않고, 이전 파일은 .bak 으로 보관됩니다.</div></div>
       <div class="card s5"><h3>${real ? "" : `<span class="sp"></span>`}${real ? "" : `<button class="btn" id="fx" title="실제 결과가 나오기 전 화면 확인용 샘플 결과를 현재 설정으로 다시 만듭니다">샘플 결과 다시 만들기</button>`}</h3>
         <div class="dim" style="font-size:12.5px;line-height:1.6">${real ? "실제 결과가 있어 샘플 결과는 쓰이지 않습니다." : "집계가 끝나기 전까지 화면은 샘플 결과로 표시됩니다."}</div><span id="msg"></span></div></div>
       <details class="card adv"><summary><b>고급 · YAML 직접 편집</b><span class="dim">모든 설정</span></summary>
@@ -865,7 +866,7 @@ const V = {
       const ch = r.changed || [], names = ch.map((k) => NAMES[k] || k);
       $(el).innerHTML = `<div class="ok-t"><b>✓ 설정을 저장했습니다</b> · ${t}</div>
         <div class="dim">${ch.length ? `바뀐 설정: ${names.slice(0, 6).map(esc).join(", ")}${ch.length > 6 ? ` 외 ${ch.length - 6}개` : ""}` : "바뀐 설정 없음"} ·
-        ${r.running ? "실행 중인 작업에는 다음 ‘시작’ 또는 ‘재개’ 때 적용됩니다" : "실행 화면에서 ‘시작’ 또는 ‘재개’를 누르면 이 설정으로 조회합니다"}</div>`;
+        ${r.running ? "실행 중인 작업에는 다음 실행 때 적용됩니다" : "실행 시트에서 실행을 시작하면 이 설정으로 조회합니다"}</div>`;
       notify("설정을 저장했습니다", false);
     };
     const saving = (b, on) => { b.disabled = on; b.textContent = on ? "저장 중…" : "설정 저장"; };
@@ -894,7 +895,7 @@ const V = {
 /* Sheets load on their own time, so one that was left can come back with its answer after the next sheet has drawn.
    Every route gets a number: a sheet that finishes (or fails) after a newer one has drawn is not shown, and the
    current sheet is drawn again over whatever the late one left. */
-let ROUTE_SEQ = 0, ROUTE_DONE = 0;
+let ROUTE_SEQ = 0, ROUTE_DONE = 0, ROUTE_KEY = null;
 async function route() {
   if (TIMER) { clearInterval(TIMER); TIMER = null; }
   closeDrawer();
@@ -902,6 +903,7 @@ async function route() {
   const [name, ...rest] = (location.hash || "#overview").slice(1).split("?")[0].split("/"), param = rest.join("/");
   if (MOVED[name]) { location.replace(MOVED[name](param ? decodeURIComponent(param) : "")); return; }
   const key = V[name] ? name : "overview";
+  if (ROUTE_KEY !== key) { ROUTE_KEY = key; scrollTo(0, 0); }                 // another sheet starts at its top, wherever the last one was left
   const navKey = key === "storage" ? "evidence" : key;   // one menu entry for sharing and storage
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + navKey));
   $("#title").textContent = TITLES[key];

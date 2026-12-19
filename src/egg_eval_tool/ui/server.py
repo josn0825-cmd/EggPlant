@@ -33,6 +33,7 @@ from ..state.store import atomic_write_json, FileStateStore, read_json, safe_rep
 
 STATIC = Path(__file__).parent / "static"
 mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("image/webp", ".webp")
 
 
 def _clean(v):
