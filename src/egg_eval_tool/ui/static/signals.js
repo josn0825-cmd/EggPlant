@@ -335,7 +335,7 @@ async function renderDetail(el, grade, check, opts = {}) {
         cont.none ? "좌표 컬럼(position_x · position_y)이 있는 tray부터 계산됩니다"
           : cont.bad ? (SCREEN[m.screen] || ["", ""])[1]
             : m.retention != null ? `이웃과 고른 뒤 남는 효과 ${fmt(m.retention, 2)} · 점선(${fmt(retMin, 2)}) 위는 영역형, 아래는 산발형 · 어느 쪽이든 모니터링 대상` : "")].join("");
-    const st1 = [["효과 δ", m.theta_shrunk], ["설명력 점수", m.score], ["마지널 점수", m.score_C], ["방향 오류 확률", m.lfsr], ["안정성 π", m.pi_stability], ["n", m.n_total], ["유효 표본 수", m.n_eff_total], ["tray 간 차이", m.tau2],
+    const st1 = [["효과 δ", m.theta_shrunk], ["설명력 점수", m.score], ["마지널 점수", m.score_C], ["방향 오류 확률", m.lfsr], ["안정성 π", m.pi_stability], ["n", m.n_total], ["유효 표본 수", m.n_eff_total == null ? null : Math.round(m.n_eff_total)], ["tray 간 차이", m.tau2],
       ["마지널 σ", m.margin_sigma], ["꼬리 거리 σ", m.margin_tail_sigma]];
     const st2 = m.screen_basis ? [["몸통 효과", m.core_theta], ["꼬리 기여율", m.tail_share], ["중간값 비율", m.valley_ratio], ["평활 유지율", m.retention], ["Moran's I", m.moran], ["전이 띠", m.halo],
       ...(m.score_raw > 0 && !(m.score > 0) ? [["걸러지기 전 설명력 점수", m.score_raw]] : [])] : [];

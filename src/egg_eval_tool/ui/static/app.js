@@ -891,9 +891,14 @@ const V = {
 };
 
 /* ------------------------------------------------------------ router */
+/* Sheets load on their own time, so one that was left can come back with its answer after the next sheet has drawn.
+   Every route gets a number: a sheet that finishes (or fails) after a newer one has drawn is not shown, and the
+   current sheet is drawn again over whatever the late one left. */
+let ROUTE_SEQ = 0, ROUTE_DONE = 0;
 async function route() {
   if (TIMER) { clearInterval(TIMER); TIMER = null; }
   closeDrawer();
+  const tipEl = $("#tooltip"); if (tipEl) tipEl.style.display = "none";      // what it pointed at is about to go
   const [name, ...rest] = (location.hash || "#overview").slice(1).split("?")[0].split("/"), param = rest.join("/");
   if (MOVED[name]) { location.replace(MOVED[name](param ? decodeURIComponent(param) : "")); return; }
   const key = V[name] ? name : "overview";
@@ -901,8 +906,14 @@ async function route() {
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + navKey));
   $("#title").textContent = TITLES[key];
   $("#subnav").innerHTML = navKey === "evidence" ? `<div class="seg mini"><a class="${key === "evidence" ? "on" : ""}" href="#evidence">근거 패키지</a><a class="${key === "storage" ? "on" : ""}" href="#storage">저장소</a></div>` : "";
+  const my = ++ROUTE_SEQ;
   view(eggLoader(LOADING[key], !STATUS));
-  try { await V[key](param ? decodeURIComponent(param) : undefined); } catch (e) { view(`<div class="card"><div class="bad-t">${esc(e.message)}</div></div>`); }
+  let failed = null;
+  try { await V[key](param ? decodeURIComponent(param) : undefined); } catch (e) { failed = e; }
+  if (my === ROUTE_SEQ) { ROUTE_DONE = my; if (failed) view(`<div class="card"><div class="bad-t">${esc(failed.message)}</div></div>`); return; }
+  // a sheet that was left: if the current one had already drawn, this one has just drawn over it
+  if (ROUTE_DONE === ROUTE_SEQ) return route();
+  if (TIMER && !location.hash.startsWith("#run")) { clearInterval(TIMER); TIMER = null; }     // the run sheet's refresh, started late
 }
 addEventListener("hashchange", route);
 /* the four workflow sections as one life cycle: egg, cracked egg, hatching, chick */

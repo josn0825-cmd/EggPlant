@@ -948,7 +948,8 @@ a.fl:hover, .splitk a:hover { outline: 1.5px solid var(--hi); }
 .shell.dock { grid-template-columns: var(--side-w) minmax(0, 1fr) var(--dock-w); }
 .shell.solo { grid-template-columns: 0 minmax(0, 1fr); } .shell.solo > aside { display: none; }
 #gdock { display: none; } .shell.dock > #gdock { display: block; position: sticky; top: 0; height: 100vh; border-left: 1px solid var(--line-2); background: var(--panel); box-shadow: -6px 0 20px rgba(80,50,20,.07); z-index: 5; }
-@media (max-width: 1499px) { .shell.dock { grid-template-columns: var(--side-w) minmax(0, 1fr); } .shell.dock > #gdock { position: fixed; right: 0; width: min(var(--dock-w), 92vw); box-shadow: -10px 0 30px rgba(60,35,10,.22); z-index: 40; } }
+/* beside the sheet only where the sheet keeps its working width; on narrower windows it lies over the right edge instead */
+@media (max-width: 1699px) { .shell.dock { grid-template-columns: var(--side-w) minmax(0, 1fr); } .shell.dock > #gdock { position: fixed; right: 0; width: min(var(--dock-w), 92vw); box-shadow: -10px 0 30px rgba(60,35,10,.22); z-index: 40; } }
 .gcin { display: flex; flex-direction: column; height: 100%; } .gcb2 { padding: 2px 14px 16px; overflow-y: auto; flex: 1; min-height: 0; }
 #gdocktab { display: none; position: fixed; right: 0; top: 46%; z-index: 30; border: 1px solid var(--line-2); border-right: 0; background: var(--panel); border-radius: 9px 0 0 9px; padding: 12px 6px; cursor: pointer; box-shadow: -3px 2px 10px rgba(60,35,10,.12); color: var(--ink-2); font-size: 12px; }
 #gdocktab.show { display: block; } #gdocktab span { writing-mode: vertical-rl; letter-spacing: .08em; } #gdocktab:hover { color: var(--ink); background: var(--panel-2); }
@@ -1121,3 +1122,10 @@ aside .credit.hide { display: none; } aside .credit:not(.hide) + .foot { margin-
 
 /* ---- scatter: the spread of values inside an egg, for the egg under the pointer ---- */
 .mscat .hovb { stroke: var(--ink); stroke-width: 3; opacity: .32; stroke-linecap: round; pointer-events: none; } .mscat .hovc { fill: none; stroke: var(--ink); stroke-width: 1.4; opacity: .7; pointer-events: none; }
+
+/* ---- long labels: wrap inside their own box instead of running into the next one ---- */
+.gt { flex-wrap: wrap; row-gap: 2px; } .gt > span { min-width: 0; }
+.stats.compact .stat, .ev .stat { flex-wrap: wrap; row-gap: 2px; } .stats.compact .stat .k, .ev .stat .k { white-space: normal; min-width: 0; } .stats.compact .stat .v, .ev .stat .v { white-space: nowrap; margin-left: auto; }
+.splitk { flex-wrap: wrap; } .splitk a { min-width: 132px; } .splitk small { display: inline-block; max-width: 100%; }
+.fm > div { flex-wrap: wrap; row-gap: 2px; min-width: 0; } .fm .mg { margin-left: auto; white-space: nowrap; }
+.wt .wh { min-width: 0; } .wt .wh > b, .wt .wh .wr { flex: none; } .wt .wn { flex: 1 1 0; }

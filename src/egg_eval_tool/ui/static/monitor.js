@@ -296,7 +296,10 @@ async function loadMonDetail() {
   clearTimeout(wait);
   if (gen !== MON.gen || !$("#mdet")) return;
   el.classList.remove("busy");
-  MON.det = det; MON.egg = null; MON.sel = null;
+  // the egg (or eggs) picked for the map belong to this card: kept when the same card is drawn again
+  // (the sheet redraws itself when the sidebar is folded), dropped when another card opens
+  if (MON.pickedFor !== MON.key) { MON.egg = null; MON.sel = null; MON.pickedFor = MON.key; }
+  MON.det = det;
   const saved = (MON.data.decisions || {})[MON.key] || {};
   const hasGrid = !det.mix && det.eggs.gshares && Object.keys(det.eggs.gshares).length > 0;
   if (MON.k == null && monOpen(r) && saved.line_k == null) {      // no default: start from the widest line
